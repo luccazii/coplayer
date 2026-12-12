@@ -471,7 +471,7 @@ fn v1_migration_preserves_attachment_files_and_is_atomic() {
             .connection
             .pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))
             .unwrap(),
-        3
+        4
     );
 }
 
@@ -798,4 +798,139 @@ fn v3_migration_failure_preserves_v2_campaigns_and_recovers_on_retry() {
     assert_eq!(state.chats[0].draft_generation, 0);
     assert!(state.attachments.is_empty());
     assert!(state.messages.is_empty());
+}
+
+#[test]
+fn chat_analysis_keeps_attachments_and_history_in_the_origin_chat() {
+    let directory = TestDirectory::new();
+    let mut store = directory.open();
+    store.create_campaign(campaign_input("Origem")).unwrap();
+    let origin = store.selected_draft().unwrap();
+    let capture = store
+        .add_chat_capture(&origin, pending("capture.png"))
+        .unwrap();
+    let ids = [capture.id];
+
+    store
+        .create_campaign(campaign_input("Outra campanha"))
+        .unwrap();
+    let other = store.selected_draft().unwrap();
+    assert!(
+        store
+            .prepare_chat_analysis(submission(&other, 0, "Outra pergunta", &ids), "model")
+            .is_err()
+    );
+    let prepared = store
+        .prepare_chat_analysis(submission(&origin, 0, "Qual o saldo?", &ids), "model")
+        .unwrap()
+        .unwrap();
+    assert_eq!(prepared.images.len(), 1);
+    assert!(
+        store
+            .prepare_chat_analysis(submission(&origin, 0, "Qual o saldo?", &ids), "model")
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        store
+            .prepare_chat_analysis(submission(&other, 0, "Em paralelo", &[]), "model")
+            .is_err()
+    );
+    assert!(store.workspace().unwrap().messages.is_empty());
+    assert!(
+        store
+            .chat_analysis(&other.campaign_id, &other.chat_id, &prepared.message_id)
+            .is_err()
+    );
+    store
+        .finish_chat_analysis(&prepared.message_id, "completed", "Saldo +100", "Concluída")
+        .unwrap();
+    store
+        .finish_chat_analysis(&prepared.message_id, "failed", "resposta tardia", "Falhou")
+        .unwrap();
+
+    let other_question = store
+        .prepare_chat_analysis(submission(&other, 0, "Em outro chat", &[]), "model")
+        .unwrap()
+        .unwrap();
+    assert!(!other_question.prompt.contains("Saldo +100"));
+    assert!(other_question.images.is_empty());
+    store
+        .finish_chat_analysis(&other_question.message_id, "failed", "parcial", "Falhou")
+        .unwrap();
+    store
+        .select_chat(&origin.campaign_id, &origin.chat_id)
+        .unwrap();
+    let follow_up = store.selected_draft().unwrap();
+    let prepared_follow_up = store
+        .prepare_chat_analysis(
+            submission(&follow_up, 1, "O que isso significa?", &[]),
+            "model",
+        )
+        .unwrap()
+        .unwrap();
+    assert!(prepared_follow_up.prompt.contains("Saldo +100"));
+    assert!(!prepared_follow_up.prompt.contains("Em outro chat"));
+    assert!(prepared_follow_up.images.is_empty());
+    drop(store);
+
+    let store = directory.open();
+    let state = store.workspace().unwrap();
+    assert_eq!(state.messages[0].attachment_count, 1);
+    assert_eq!(
+        state.messages[0].analysis.as_ref().unwrap().text,
+        "Saldo +100"
+    );
+    assert_eq!(
+        state.messages[1].analysis.as_ref().unwrap().status,
+        "cancelled"
+    );
+    assert!(state.attachments.is_empty());
+}
+
+#[test]
+fn v4_migration_preserves_local_messages_without_creating_analysis_jobs() {
+    let directory = TestDirectory::new();
+    let mut store = directory.open();
+    store.create_campaign(campaign_input("Existente")).unwrap();
+    let target = store.selected_draft().unwrap();
+    store
+        .submit_message(submission(&target, 0, "Antes da migração", &[]))
+        .unwrap();
+    store
+        .connection
+        .execute_batch("DROP TABLE chat_analyses; PRAGMA user_version = 3;")
+        .unwrap();
+    drop(store);
+
+    let store = directory.open();
+    let state = store.workspace().unwrap();
+    assert_eq!(state.messages.len(), 1);
+    assert_eq!(state.messages[0].text, "Antes da migração");
+    assert_eq!(state.messages[0].status, "local_only");
+    assert!(state.messages[0].analysis.is_none());
+    let saved = &state.messages[0];
+    let job = store
+        .prepare_saved_analysis(
+            &saved.campaign_id,
+            &saved.chat_id,
+            saved.id.clone(),
+            "model",
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(job.message_id, saved.id);
+    assert!(job.prompt.contains("Antes da migração"));
+    assert!(
+        store
+            .prepare_saved_analysis(
+                &saved.campaign_id,
+                &saved.chat_id,
+                saved.id.clone(),
+                "model"
+            )
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(store.workspace().unwrap().messages.len(), 1);
 }

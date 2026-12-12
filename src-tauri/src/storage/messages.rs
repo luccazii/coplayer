@@ -1,6 +1,15 @@
 use super::campaigns::{entity_id, now};
 use super::*;
-use crate::campaign::{DraftTarget, LocalMessage, SubmitMessage, Workspace};
+use crate::campaign::{
+    ChatAnalysis, Configuration, DraftTarget, LocalMessage, SubmitMessage, Workspace,
+};
+use serde_json::{Value, json};
+
+pub(crate) struct PreparedAnalysis {
+    pub message_id: String,
+    pub prompt: String,
+    pub images: Vec<PathBuf>,
+}
 
 impl Store {
     #[cfg(any(target_os = "macos", test))]
@@ -59,9 +68,26 @@ impl Store {
         self.workspace()
     }
     pub(super) fn messages(&self, chat_id: &str) -> Result<Vec<LocalMessage>, String> {
-        let mut statement = self.connection.prepare("SELECT id, campaign_id, chat_id, configuration_id, text, status, created_at_ms, (SELECT count(*) FROM attachments WHERE message_id=messages.id) FROM messages WHERE chat_id=?1 ORDER BY created_at_ms, rowid").map_err(failure)?;
+        let mut statement = self.connection.prepare(
+            "SELECT m.id, m.campaign_id, m.chat_id, m.configuration_id, m.text,
+                    CASE WHEN a.message_id IS NULL THEN m.status ELSE 'analysis_requested' END, m.created_at_ms,
+                    (SELECT count(*) FROM attachments WHERE message_id=m.id), a.status, a.model, a.response, a.detail
+             FROM messages m LEFT JOIN chat_analyses a ON a.message_id=m.id
+             WHERE m.chat_id=?1 ORDER BY m.created_at_ms, m.rowid",
+        ).map_err(failure)?;
         let messages = statement
             .query_map([chat_id], |row| {
+                let analysis = row
+                    .get::<_, Option<String>>(8)?
+                    .map(|status| {
+                        Ok::<_, rusqlite::Error>(ChatAnalysis {
+                            status,
+                            model: row.get(9)?,
+                            text: row.get(10)?,
+                            detail: row.get(11)?,
+                        })
+                    })
+                    .transpose()?;
                 Ok(LocalMessage {
                     id: row.get(0)?,
                     campaign_id: row.get(1)?,
@@ -71,6 +97,7 @@ impl Store {
                     status: row.get(5)?,
                     created_at_ms: row.get(6)?,
                     attachment_count: row.get(7)?,
+                    analysis,
                 })
             })
             .map_err(failure)?
@@ -92,6 +119,88 @@ impl Store {
         self.previews(self.scoped_rows(None, Some(chat_id), Some(message_id))?)
     }
     pub fn submit_message(&mut self, input: SubmitMessage) -> Result<Workspace, String> {
+        self.record_message(input, None)?;
+        self.workspace()
+    }
+    pub(crate) fn prepare_chat_analysis(
+        &mut self,
+        input: SubmitMessage,
+        model: &str,
+    ) -> Result<Option<PreparedAnalysis>, String> {
+        self.record_message(input, Some(model))
+    }
+
+    pub(crate) fn prepare_saved_analysis(
+        &self,
+        campaign_id: &str,
+        chat_id: &str,
+        message_id: String,
+        model: &str,
+    ) -> Result<Option<PreparedAnalysis>, String> {
+        let configuration = self.analysis_context(campaign_id, chat_id)?;
+        let (text, analyzed) = self.connection.query_row(
+            "SELECT m.text, EXISTS(SELECT 1 FROM chat_analyses WHERE message_id=m.id)
+             FROM messages m WHERE m.id=?1 AND m.campaign_id=?2 AND m.chat_id=?3 AND m.configuration_id=?4",
+            params![message_id, campaign_id, chat_id, configuration.id],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)),
+        ).optional().map_err(failure)?.ok_or("Mensagem indisponível neste chat.")?;
+        if analyzed {
+            return Ok(None);
+        }
+        let rows = self.scoped_rows(None, Some(chat_id), Some(&message_id))?;
+        let job = self.prepare_request(
+            message_id,
+            &configuration,
+            chat_id,
+            &text,
+            self.verified_paths(&rows)?,
+        )?;
+        self.connection
+            .execute(
+                "INSERT INTO chat_analyses (message_id, model, status) VALUES (?1,?2,'pending')",
+                params![job.message_id, model],
+            )
+            .map_err(failure)?;
+        Ok(Some(job))
+    }
+
+    fn verified_paths(&self, rows: &[(Attachment, String)]) -> Result<Vec<PathBuf>, String> {
+        rows.iter()
+            .map(|(attachment, hash)| {
+                self.verified_bytes(attachment, hash)?;
+                self.path(&attachment.id, &attachment.mime)
+            })
+            .collect()
+    }
+
+    fn prepare_request(
+        &self,
+        message_id: String,
+        configuration: &Configuration,
+        chat_id: &str,
+        text: &str,
+        images: Vec<PathBuf>,
+    ) -> Result<PreparedAnalysis, String> {
+        Ok(PreparedAnalysis {
+            message_id,
+            prompt: json!({
+                "playerConfirmedConfiguration": {
+                    "game": "Victoria 3",
+                    "version": configuration.game_version,
+                    "activeDlcs": configuration.active_dlcs,
+                },
+                "previousExchangeInThisChat": self.previous_exchange(chat_id)?,
+                "currentPlayerMessage": text,
+            })
+            .to_string(),
+            images,
+        })
+    }
+    fn record_message(
+        &mut self,
+        input: SubmitMessage,
+        model: Option<&str>,
+    ) -> Result<Option<PreparedAnalysis>, String> {
         let target = &input.target;
         let text = input.text.trim();
         if input.text.len() > 16_000 || input.text.contains('\0') {
@@ -107,19 +216,23 @@ impl Store {
         }
         let configuration = self.analysis_context(&target.campaign_id, &target.chat_id)?;
         // Retry of the same explicit submission must not duplicate the message.
-        let existing: Option<(String, String)> = self
+        let existing: Option<(String, String, bool)> = self
             .connection
             .query_row(
-                "SELECT id,text FROM messages WHERE chat_id=?1 AND draft_generation=?2",
+                "SELECT id,text,EXISTS(SELECT 1 FROM chat_analyses WHERE message_id=m.id)
+                 FROM messages m WHERE chat_id=?1 AND draft_generation=?2",
                 params![target.chat_id, target.generation],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()
             .map_err(failure)?;
-        if let Some((id, stored_text)) = existing {
+        if let Some((id, stored_text, analyzed)) = existing {
             let rows = self.scoped_rows(None, Some(&target.chat_id), Some(&id))?;
-            if stored_text == text && same_ids(&rows, &input.attachment_ids) {
-                return self.workspace();
+            if analyzed == model.is_some()
+                && stored_text == text
+                && same_ids(&rows, &input.attachment_ids)
+            {
+                return Ok(None);
             }
             return Err("Esta versão do rascunho já foi registrada com outro conteúdo.".into());
         }
@@ -133,10 +246,13 @@ impl Store {
         if text.is_empty() && rows.is_empty() {
             return Err("Escreva uma mensagem ou adicione uma captura.".into());
         }
-        for (attachment, hash) in &rows {
-            self.verified_bytes(attachment, hash)?;
-        }
+        let images = self.verified_paths(&rows)?;
         let id = entity_id("message");
+        let prepared = if model.is_some() {
+            Some(self.prepare_request(id.clone(), &configuration, &target.chat_id, text, images)?)
+        } else {
+            None
+        };
         let tx = self.connection.transaction().map_err(failure)?;
         let changed = tx.execute("UPDATE chats SET draft='', revision=revision+1, draft_generation=draft_generation+1 WHERE id=?1 AND campaign_id=?2 AND revision=?3 AND draft_generation=?4", params![target.chat_id,target.campaign_id,input.revision,target.generation]).map_err(failure)?;
         if changed != 1 {
@@ -158,8 +274,53 @@ impl Store {
         for attachment in &input.attachment_ids {
             tx.execute("UPDATE attachments SET message_id=?1 WHERE id=?2 AND owner_chat_id=?3 AND message_id IS NULL AND deleted=0", params![id,attachment,target.chat_id]).map_err(failure)?;
         }
+        if let Some(model) = model {
+            tx.execute(
+                "INSERT INTO chat_analyses (message_id, model, status) VALUES (?1,?2,'pending')",
+                params![id, model],
+            )
+            .map_err(failure)?;
+        }
         tx.commit().map_err(failure)?;
-        self.workspace()
+        Ok(prepared)
+    }
+
+    fn previous_exchange(&self, chat_id: &str) -> Result<Option<Value>, String> {
+        self.connection.query_row(
+            "SELECT m.text, substr(a.response, 1, 4000) FROM messages m
+             JOIN chat_analyses a ON a.message_id=m.id WHERE m.chat_id=?1 AND a.status='completed'
+             ORDER BY m.created_at_ms DESC, m.rowid DESC LIMIT 1",
+            [chat_id],
+            |row| Ok(json!({"playerMessage": row.get::<_, String>(0)?, "assistantResponse": row.get::<_, String>(1)?})),
+        ).optional().map_err(failure)
+    }
+
+    pub(crate) fn chat_analysis(
+        &self,
+        campaign_id: &str,
+        chat_id: &str,
+        message_id: &str,
+    ) -> Result<ChatAnalysis, String> {
+        self.connection.query_row(
+            "SELECT a.status, a.model, a.response, a.detail FROM chat_analyses a JOIN messages m ON m.id=a.message_id
+             WHERE m.id=?1 AND m.campaign_id=?2 AND m.chat_id=?3",
+            params![message_id, campaign_id, chat_id],
+            |row| Ok(ChatAnalysis { status: row.get(0)?, model: row.get(1)?, text: row.get(2)?, detail: row.get(3)? }),
+        ).optional().map_err(failure)?.ok_or("Análise indisponível neste chat.".into())
+    }
+
+    pub(crate) fn finish_chat_analysis(
+        &self,
+        message_id: &str,
+        status: &str,
+        response: &str,
+        detail: &str,
+    ) -> Result<(), String> {
+        self.connection.execute(
+            "UPDATE chat_analyses SET status=?2, response=?3, detail=?4 WHERE message_id=?1 AND status='pending'",
+            params![message_id, status, response, detail],
+        ).map_err(failure)?;
+        Ok(())
     }
 }
 fn same_ids(rows: &[(Attachment, String)], ids: &[String]) -> bool {

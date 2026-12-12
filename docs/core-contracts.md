@@ -79,3 +79,10 @@ Atalho ⌘⇧9 agora sempre captura para o chat selecionado, inclusive com outra
 
 
 O bundle macOS agora usa assinatura ad hoc explícita (`bundle.macOS.signingIdentity="-"`), conforme a [configuração oficial do Tauri](https://v2.tauri.app/distribute/sign/macos/#ad-hoc-signing). `verify:bundle` também verifica assinatura estrita, identificador `dev.coplayer.desktop`, vínculo do Info.plist e selo dos recursos, preservando o hash oficial do runtime. É um pacote local sem certificado Apple/notarização; autorizações do macOS podem precisar ser renovadas após rebuild. Uma assinatura válida não comprova autorização de captura.
+
+## Envio e análise no chat — 1.3
+
+- A migração v4 cria `chat_analyses`, vinculada à mensagem, e limita o banco a um pedido pendente. As mensagens anteriores continuam disponíveis como registros locais. Ao abrir o banco, um pedido ainda pendente é marcado como interrompido.
+- `chat_send` aceita um rascunho revisado ou uma mensagem local escolhida explicitamente. O núcleo resolve a configuração de origem, verifica os arquivos, valida o modelo e registra o pedido antes de chamar o provedor. Um envio repetido com a mesma origem não cria nova análise. Atalhos e outras ações de captura continuam apenas locais.
+- Para cada pedido, o adaptador confirma a conta ChatGPT e abre um thread efêmero. O pedido inclui a configuração informada, o texto, as imagens selecionadas e a última troca bem-sucedida do mesmo chat, quando houver. O contexto histórico usa somente texto e limita a resposta anterior a 4.000 caracteres. O pedido não inclui o nome local da campanha.
+- `chat_analysis_status` e `chat_cancel_analysis` verificam o vínculo entre campanha, chat e mensagem. O resultado terminal é persistido apenas uma vez. Texto de pedidos com falha ou interrupção é exibido como parcial. A prova técnica usa a mesma exclusão de execução do runtime e conserva a própria coleção de anexos.

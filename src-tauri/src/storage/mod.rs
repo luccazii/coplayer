@@ -3,6 +3,7 @@ mod campaigns;
 mod messages;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use image::{ImageFormat, ImageReader, Limits};
+pub(crate) use messages::PreparedAnalysis;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -154,7 +155,7 @@ impl Store {
         let version: u32 = connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .map_err(failure)?;
-        if version > 3 {
+        if version > 4 {
             return Err("Este banco foi criado por uma versão mais recente do Coplayer.".into());
         }
         if version == 0 {
@@ -175,6 +176,18 @@ impl Store {
                 .map_err(failure)?;
             tx.commit().map_err(failure)?;
         }
+        if version < 4 {
+            let tx = connection.transaction().map_err(failure)?;
+            tx.execute_batch(include_str!("analyses.sql"))
+                .map_err(failure)?;
+            tx.commit().map_err(failure)?;
+        }
+        connection
+            .execute(
+                "UPDATE chat_analyses SET status='cancelled', detail=?1 WHERE status='pending'",
+                ["Aplicativo encerrado antes da conclusão. A mensagem não foi reenviada."],
+            )
+            .map_err(failure)?;
         let store = Self {
             connection,
             directory,

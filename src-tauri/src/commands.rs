@@ -39,9 +39,12 @@ pub fn get_app_info() -> AppInfo {
     }
 }
 
-use crate::campaign::{NewCampaign, Workspace};
+use crate::campaign::{
+    ANALYSIS_INSTRUCTIONS, ChatAnalysis, ChatSubmission, NewCampaign, SubmitMessage, Workspace,
+};
+use crate::provider::{AnalysisJob, ProviderState};
 use storage::StorageState;
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 
 #[tauri::command]
 pub fn campaign_workspace(state: State<'_, StorageState>) -> Result<Workspace, String> {
@@ -122,7 +125,7 @@ pub fn chat_remove_attachment(
 }
 #[tauri::command]
 pub fn chat_submit_message(
-    input: crate::campaign::SubmitMessage,
+    input: SubmitMessage,
     state: State<'_, StorageState>,
 ) -> Result<Workspace, String> {
     state
@@ -130,6 +133,117 @@ pub fn chat_submit_message(
         .lock()
         .map_err(|e| e.to_string())?
         .submit_message(input)
+}
+
+#[tauri::command]
+pub async fn chat_send(
+    source: ChatSubmission,
+    model: String,
+    app: AppHandle,
+    provider: State<'_, ProviderState>,
+    storage: State<'_, StorageState>,
+) -> Result<Workspace, String> {
+    let storage_app = app.clone();
+    let selected_model = model.clone();
+    let prepared = provider
+        .prepare_job(model, move || {
+            let prepared = {
+                let state = storage_app.state::<StorageState>();
+                let mut store = state.0.lock().map_err(|e| e.to_string())?;
+                match source {
+                    ChatSubmission::Draft(input) => {
+                        store.prepare_chat_analysis(input, &selected_model)
+                    }
+                    ChatSubmission::Saved {
+                        campaign_id,
+                        chat_id,
+                        message_id,
+                    } => store.prepare_saved_analysis(
+                        &campaign_id,
+                        &chat_id,
+                        message_id,
+                        &selected_model,
+                    ),
+                }?
+            };
+            let Some(storage::PreparedAnalysis {
+                message_id,
+                prompt,
+                images,
+            }) = prepared
+            else {
+                return Ok(None);
+            };
+            Ok(Some(AnalysisJob {
+                request_id: message_id,
+                prompt,
+                images,
+                instructions: ANALYSIS_INSTRUCTIONS,
+                completion: Some(Box::new(move |result| {
+                    storage_app
+                        .state::<StorageState>()
+                        .0
+                        .lock()
+                        .map_err(|e| e.to_string())?
+                        .finish_chat_analysis(
+                            &result.request_id,
+                            &result.status,
+                            &result.text,
+                            &result.message,
+                        )
+                })),
+            }))
+        })
+        .await?;
+    if let Some(prepared) = prepared {
+        tauri::async_runtime::spawn(async move {
+            // Terminal results, including startup failures, are recorded by the completion callback.
+            let _ = app.state::<ProviderState>().run_job(&app, prepared).await;
+        });
+    }
+    storage.0.lock().map_err(|e| e.to_string())?.workspace()
+}
+
+#[tauri::command]
+pub async fn chat_analysis_status(
+    campaign_id: String,
+    chat_id: String,
+    message_id: String,
+    provider: State<'_, ProviderState>,
+    storage: State<'_, StorageState>,
+) -> Result<ChatAnalysis, String> {
+    let mut result = storage.0.lock().map_err(|e| e.to_string())?.chat_analysis(
+        &campaign_id,
+        &chat_id,
+        &message_id,
+    )?;
+    if result.status == "pending"
+        && let Some(progress) = provider.chat_progress(&message_id).await
+    {
+        result.status = progress.status;
+        result.detail = progress.message;
+        result.text = progress.text;
+    }
+    Ok(result)
+}
+
+#[tauri::command]
+pub async fn chat_cancel_analysis(
+    campaign_id: String,
+    chat_id: String,
+    message_id: String,
+    provider: State<'_, ProviderState>,
+    storage: State<'_, StorageState>,
+) -> Result<(), String> {
+    let analysis = storage.0.lock().map_err(|e| e.to_string())?.chat_analysis(
+        &campaign_id,
+        &chat_id,
+        &message_id,
+    )?;
+    if analysis.status == "pending" {
+        provider.cancel(Some(&message_id)).await?;
+    }
+    Ok(())
 }
 
 #[tauri::command]

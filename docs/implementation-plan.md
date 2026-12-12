@@ -1,6 +1,6 @@
 # Plano de implementação por subfases
 
-Planejamento aprovado em 2026-11-07. Subfases **0.1–0.3 concluídas**; 0.3 aceita pelo jogador no escopo de janela comum, com limitações registradas. **0.5 concluída no macOS**; **0.4 retomada, em andamento**, para preparar e avaliar o pacote no Legion Go S com SteamOS. **1.1 concluída**, com campanhas, configuração de origem e rascunhos por chat persistentes; **1.2 concluída no escopo sintético acordado**, com captura/composição e persistência verificadas no aplicativo nativo; regressão no Victoria 3 pendente. Envio à IA permanece na 1.3. Este documento organiza entregas; as regras de produto continuam em [Produto e MVP](product-decisions.md) e seus testes em [Aceitação](acceptance-criteria.md).
+Planejamento aprovado em 2026-11-07. Subfases **0.1–0.3 concluídas**; 0.3 aceita pelo jogador no escopo de janela comum, com limitações registradas. **0.5 concluída no macOS**; **0.4 retomada, em andamento**, para preparar e avaliar o pacote no Legion Go S com SteamOS. **1.1 concluída**, com campanhas, configuração de origem e rascunhos por chat persistentes; **1.2 concluída no escopo sintético acordado**, com captura/composição e persistência verificadas no aplicativo nativo; regressão no Victoria 3 pendente. **1.3 em andamento no macOS**, para integrar o envio pela assinatura ao chat da campanha. Este documento organiza entregas; as regras de produto continuam em [Produto e MVP](product-decisions.md) e seus testes em [Aceitação](acceptance-criteria.md).
 
 ## Estratégia e decisões
 
@@ -28,7 +28,7 @@ Planejamento aprovado em 2026-11-07. Subfases **0.1–0.3 concluídas**; 0.3 ace
 | --- | --- | --- | --- |
 | 1.1 | Criar/selecionar campanhas; exigir nome, versão e confirmação de DLCs antes da análise; persistir chats e configuração histórica. C01–C02. | 0.5 | Concluída |
 | 1.2 | Capturar por botão/atalho, reunir/remover anexos e registrar explicitamente a mensagem local; envio à IA na 1.3. Prova sintética parcial de O01–O03; regressão no jogo pendente. | 1.1 | Concluída |
-| 1.3 | Pergunta e resposta real pela assinatura, progresso, cancelamento e estados terminais distintos. Uma execução por vez, ainda sem enfileiramento. T01/T03, C03/C05, A01/A06/A08/A09. | 1.2 | Pendente |
+| 1.3 | Pergunta e resposta real pela assinatura, progresso, cancelamento e estados terminais distintos. Uma execução por vez, ainda sem enfileiramento. T01/T03, C03/C05, A01/A06/A08/A09. | 1.2 | Em andamento |
 | 1.4 | Reabrir preservando campanhas, conversas e referências; pacote macOS com runtime incluído; fluxo completo durante uma partida. H07; primeira evidência de T04, ainda sem instalação limpa. | 1.3 | Pendente |
 
 **Marco:** capturar, perguntar, receber orientação e retomar o histórico. Protótipo parcial, não MVP concluído. Desde 1.3, distinguir observações, inferências, declarações e lacunas, impedir mistura entre campanhas e pedir contexto para decisões importantes.
@@ -75,6 +75,18 @@ Os contratos definitivos de UI/núcleo, provedor, plataforma e persistência per
 Testes automatizados focam regras e contratos; simuladores servem a cenários determinísticos, nunca à prova de assinatura. Verificação nativa no jogo é obrigatória para captura/foco/atalhos. Builds e previews não comprovam esses comportamentos.
 
 ## Registro de execução
+
+### 1.3 — Análise pela assinatura no chat da campanha
+
+- **Escopo autorizado em 2026-12-12:** integrar pergunta e capturas no chat, com teste real pela assinatura no aplicativo macOS. Usar capturas sintéticas para a validação.
+- **Implementação:** envio explícito valida em Rust a configuração de origem, o destino, a revisão e os anexos do rascunho. Mensagem e pedido são gravados na mesma transação. Um novo thread efêmero é aberto para cada envio, com a configuração informada pelo jogador e, quando houver, a última troca concluída no mesmo chat, identificada como histórica. Somente os anexos do pedido atual vão ao modelo. O nome local da campanha fica no aplicativo.
+- **Estados:** progresso e cancelamento pertencem à mensagem de origem. A prova anterior e os chats compartilham uma única execução por vez. O resultado terminal é salvo com o modelo e o motivo, inclusive em falha ou interrupção. Uma mensagem pendente ao abrir o banco é marcada como interrompida, sem reenvio. A cobrança pela API não foi adicionada nesta subfase.
+- **Gates:** `npm run build`, `npm run check:rust`, `npm run test:rust` (**32 testes**) e `npm run build:desktop` passaram. Bundle de **235,68 MiB**, macOS ARM64 14+, assinatura ad hoc e integridade do runtime 0.159.3 verificadas. Casos automatizados incluem migração de mensagens locais, idempotência de envio, rejeição de anexo de outra campanha, isolamento do histórico e recuperação de pedido interrompido.
+- **Inspeção inicial:** o bundle abriu em `tauri://localhost` com `Núcleo conectado · macos / aarch64`. A campanha sintética `Validação 1.3 — Sintética` foi criada com versão 1.15.0 e confirmação de lista vazia de DLCs. O runtime recuperou a sessão da assinatura. O macOS indicou que Gravação da Tela exige nova autorização para o bundle reconstruído.
+- **Primeira análise real no chat:** no chat sintético `Economia A`, a mensagem local `Validacao 1.2: texto e captura sintetica.` foi enviada explicitamente com uma captura já registrada da janela de teste. A UI mostrou andamento e depois **Concluída / Resposta concluída pela assinatura** (`gpt-6.1-terra`). O modelo identificou AZUL 42, tesouro 1200, receita 300, despesa 200 e saldo +100. A campanha não contém capturas de jogo real. Este teste exercitou o envio de mensagens locais anteriores à 1.3.
+- **Pergunta nova pelo rascunho:** no mesmo chat, perguntado se deveria comprometer todo o tesouro, o modelo recuperou o saldo +100 da troca anterior, identificou a origem histórica e pediu país e objetivo antes de recomendar uma decisão. A captura não foi reenviada. Alternar para `Primeira conversa` manteve seu próprio rascunho e não exibiu o histórico de `Economia A`.
+- **Cancelamento e reinício:** outro pedido sintético foi cancelado pelo chat antes do envio ao modelo e apareceu como **Interrompida**. Após ⌘Q e reabertura, as duas respostas concluídas, a captura anexada e o estado interrompido reapareceram, com o runtime parado.
+- **Limites desta rodada:** por orientação do jogador, foi usada a captura sintética já salva. Nova captura e regressão no Victoria 3 não foram exercitadas neste bundle. Permanecem pendentes a prova integrada com múltiplas imagens, cancelamento após iniciar a geração, perda/limite da assinatura e os demais cenários para aceite integral da 1.3.
 
 ### 1.2 — Capturas e composição por chat
 

@@ -23,6 +23,7 @@ export interface ProviderStatus {
   loginUrl: string | null;
   message: string;
   models: ModelOption[];
+  busy: boolean;
   analysis: ProofAnalysis | null;
 }
 export const providerStatus = () => invoke<ProviderStatus>("provider_status");

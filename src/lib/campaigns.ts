@@ -28,12 +28,27 @@ export const chatSaveDraft = (campaignId: string, chatId: string, revision: numb
 export interface DraftTarget { campaignId: string; chatId: string; generation: number }
 export interface LocalMessage {
   id: string; campaignId: string; chatId: string; configurationId: string;
-  text: string; status: "local_only"; createdAtMs: number; attachmentCount: number;
+  text: string; status: "local_only" | "analysis_requested"; createdAtMs: number; attachmentCount: number;
+  analysis: ChatAnalysis | null;
+}
+export interface ChatAnalysis {
+  status: "pending" | "starting" | "running" | "cancelling" | "completed" | "cancelled" | "failed";
+  model: string;
+  text: string;
+  detail: string;
 }
 export interface ChatCaptureEvent { target: DraftTarget; attachment: Attachment }
 export const chatCapture = (target: DraftTarget) => invoke<Attachment>("chat_capture", { target });
 export const chatRemoveAttachment = (target: DraftTarget, id: string) => invoke<Workspace>("chat_remove_attachment", { target, id });
 export const chatSubmitMessage = (target: DraftTarget, revision: number, text: string, attachmentIds: string[]) =>
   invoke<Workspace>("chat_submit_message", { input: { target, revision, text, attachmentIds } });
+export const chatSend = (target: DraftTarget, revision: number, text: string, attachmentIds: string[], model: string) =>
+  invoke<Workspace>("chat_send", { source: { kind: "draft", message: { target, revision, text, attachmentIds } }, model });
+export const chatSendSaved = (campaignId: string, chatId: string, messageId: string, model: string) =>
+  invoke<Workspace>("chat_send", { source: { kind: "saved", message: { campaignId, chatId, messageId } }, model });
+export const chatAnalysisStatus = (campaignId: string, chatId: string, messageId: string) =>
+  invoke<ChatAnalysis>("chat_analysis_status", { campaignId, chatId, messageId });
+export const chatCancelAnalysis = (campaignId: string, chatId: string, messageId: string) =>
+  invoke<void>("chat_cancel_analysis", { campaignId, chatId, messageId });
 export const chatMessageAttachments = (campaignId: string, chatId: string, messageId: string) =>
   invoke<Attachment[]>("chat_message_attachments", { campaignId, chatId, messageId });

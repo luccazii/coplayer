@@ -4,7 +4,8 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { attachmentPolicy, mebibytes, type Attachment, type AttachmentPolicy } from "../lib/attachments";
 import ChatCaptureControls from "./ChatCaptureControls.vue";
-import { chatCapture, chatRemoveAttachment, chatSubmitMessage, chatMessageAttachments, type DraftTarget, type ChatCaptureEvent, campaignCreate, campaignSelect, campaignWorkspace, chatCreate, chatSaveDraft, chatSelect, type Workspace } from "../lib/campaigns";
+import { chatAnalysisStatus, chatCancelAnalysis, chatCapture, chatRemoveAttachment, chatSubmitMessage, chatSend, chatSendSaved, chatMessageAttachments, type ChatAnalysis, type DraftTarget, type ChatCaptureEvent, campaignCreate, campaignSelect, campaignWorkspace, chatCreate, chatSaveDraft, chatSelect, type Workspace } from "../lib/campaigns";
+import { providerCancelLogin, providerLogin, providerStart, providerStatus, type ProviderStatus } from "../lib/provider";
 
 const workspace = ref<Workspace | null>(null);
 const busy = ref(false);
@@ -24,6 +25,21 @@ const historyMessageId = ref("");
 const preview = ref<Attachment | null>(null);
 const previewDialog = ref<HTMLDialogElement>();
 const policy = ref<AttachmentPolicy | null>(null);
+const provider = ref<ProviderStatus | null>(null);
+const providerError = ref("");
+const model = ref("");
+const ready = computed(() => provider.value?.runtime === "ready");
+const canSend = computed(() => !!model.value && ready.value && provider.value?.authenticated && !provider.value.busy);
+const canSubmit = computed(() => !!workspace.value && (!!draft.value.trim() || workspace.value.attachments.length > 0)
+  && workspace.value.attachments.every(item => item.available));
+const analysisLabels: Record<ChatAnalysis["status"], string> = {
+  pending: "Preparando", starting: "Preparando", running: "Em andamento", cancelling: "Cancelamento solicitado",
+  completed: "Concluída", cancelled: "Interrompida", failed: "Falhou",
+};
+function analysisActive(analysis: ChatAnalysis | null) {
+  return !!analysis && ["pending", "starting", "running", "cancelling"].includes(analysis.status);
+}
+let pollTimer: ReturnType<typeof setTimeout> | undefined;
 async function openPreview(image: Attachment) {
   preview.value = image; await nextTick(); previewDialog.value?.showModal();
 }
@@ -42,7 +58,7 @@ function apply(value: Workspace, preserveDraft = false) {
   workspace.value = value;
   draft.value = preserveDraft && sameDraft ? previousDraft : value.chats.find(chat => chat.id === value.chatId)?.draft ?? "";
 }
-async function run(action: () => Promise<void>) {
+async function run(action: () => Promise<unknown>) {
   if (busy.value) return;
   busy.value = true; error.value = ""; notice.value = "";
   try { await action(); }
@@ -96,15 +112,40 @@ async function removeAttachment(id: string) {
   apply(await chatRemoveAttachment(target.value, id), true);
   notice.value = "Anexo removido do rascunho e do armazenamento local.";
 }
-async function submit() {
+async function submit(sendToProvider = false) {
   if (!target.value || !active.value || !workspace.value) return;
-  apply(await chatSubmitMessage(target.value, active.value.revision, draft.value, workspace.value.attachments.map(item => item.id)));
-  notice.value = "Mensagem registrada localmente. Ainda não enviada à IA; a análise será integrada na próxima etapa.";
+  const ids = workspace.value.attachments.map(item => item.id);
+  const value = sendToProvider
+    ? await chatSend(target.value, active.value.revision, draft.value, ids, model.value)
+    : await chatSubmitMessage(target.value, active.value.revision, draft.value, ids);
+  apply(value);
+  if (!sendToProvider) notice.value = "Mensagem registrada neste dispositivo.";
 }
 async function showHistoryImages(messageId: string) {
   if (!target.value) return;
   historyImages.value = await chatMessageAttachments(target.value.campaignId, target.value.chatId, messageId);
   historyMessageId.value = messageId;
+}
+async function sendSaved(message: Workspace["messages"][number]) {
+  apply(await chatSendSaved(message.campaignId, message.chatId, message.id, model.value), true);
+}
+async function pollAnalysis() {
+  try {
+    const status = await providerStatus();
+    if (disposed) return;
+    provider.value = status;
+    if (!status.models.some(option => option.id === model.value)) {
+      model.value = status.models.find(option => option.isDefault)?.id ?? status.models[0]?.id ?? "";
+    }
+    const message = workspace.value?.messages.find(item => analysisActive(item.analysis));
+    if (message) {
+      const analysis = await chatAnalysisStatus(message.campaignId, message.chatId, message.id);
+      const current = workspace.value?.messages.find(item => item.id === message.id);
+      if (!disposed && current) current.analysis = analysis;
+    }
+    providerError.value = "";
+  } catch (cause) { providerError.value = String(cause); }
+  finally { if (!disposed) pollTimer = setTimeout(pollAnalysis, 650); }
 }
 onMounted(() => run(async () => {
   const webview = getCurrentWebviewWindow();
@@ -115,8 +156,9 @@ onMounted(() => run(async () => {
   if (disposed) return;
   policy.value = await attachmentPolicy();
   apply(await campaignWorkspace()); creating.value = !workspace.value?.campaigns.length;
+  void pollAnalysis();
 }));
-onUnmounted(() => { disposed = true; subscriptions.forEach(stop => stop()); });
+onUnmounted(() => { disposed = true; clearTimeout(pollTimer); subscriptions.forEach(stop => stop()); });
 </script>
 
 <template>
@@ -167,12 +209,12 @@ onUnmounted(() => { disposed = true; subscriptions.forEach(stop => stop()); });
         </form>
         <template v-else-if="active">
           <p class="eyebrow">{{ campaign?.name }}</p><h2>{{ active.title }}</h2>
-          <div v-if="!workspace.messages.length" class="empty-chat"><h3>Sua conversa começa aqui.</h3><p>Reúna capturas e escreva sua pergunta. O registro é local; a análise pela assinatura será integrada na próxima etapa.</p></div>
-          <ol v-else class="messages" aria-label="Mensagens locais">
+          <ol v-if="workspace.messages.length" class="messages" aria-label="Mensagens do chat">
             <li v-for="message in workspace.messages" :key="message.id">
               <p class="message-text">{{ message.text || 'Mensagem com capturas' }}</p>
-              <p class="muted">Registrada localmente · ainda não enviada à IA</p>
+              <p v-if="!message.analysis" class="muted">Registrada apenas neste dispositivo</p>
               <button v-if="message.attachmentCount" type="button" :disabled="busy" @click="run(() => showHistoryImages(message.id))">Ver {{ message.attachmentCount }} anexo(s) da mensagem</button>
+              <button v-if="!message.analysis && canSend" type="button" :disabled="busy" @click="run(() => sendSaved(message))">Enviar esta mensagem ao ChatGPT</button>
               <div v-if="historyMessageId === message.id" class="attachments">
                 <figure v-for="image in historyImages" :key="image.id">
                   <button v-if="image.available" type="button" @click="openPreview(image)"><img :src="image.previewDataUrl" :alt="image.name" /></button>
@@ -180,6 +222,12 @@ onUnmounted(() => { disposed = true; subscriptions.forEach(stop => stop()); });
                   <figcaption>{{ image.name }}</figcaption>
                 </figure>
               </div>
+              <section v-if="message.analysis" class="analysis" aria-label="Análise do Coplayer">
+                <p role="status" class="muted">{{ analysisLabels[message.analysis.status] }} · {{ message.analysis.model }}<template v-if="message.analysis.detail"> · {{ message.analysis.detail }}</template></p>
+                <button v-if="analysisActive(message.analysis)" type="button" :disabled="busy || message.analysis.status === 'cancelling'" @click="run(() => chatCancelAnalysis(message.campaignId, message.chatId, message.id))">Cancelar análise</button>
+                <p v-if="message.analysis.text && message.analysis.status !== 'completed'" class="muted">Resposta parcial</p>
+                <p v-if="message.analysis.text" class="message-text" aria-label="Resposta do Coplayer">{{ message.analysis.text }}</p>
+              </section>
             </li>
           </ol>
           <ChatCaptureControls :disabled="busy" :at-limit="!policy || workspace.attachments.length >= policy.maxAttachments" @capture="run(capture)" />
@@ -196,8 +244,29 @@ onUnmounted(() => { disposed = true; subscriptions.forEach(stop => stop()); });
             <label for="chat-draft">Rascunho local</label>
             <textarea id="chat-draft" v-model="draft" rows="6" maxlength="16000" :disabled="busy" placeholder="O que você quer entender sobre a partida?"></textarea>
             <div class="actions"><button type="submit" :disabled="busy || !dirty" class="primary">Salvar rascunho</button><span role="status" class="muted">{{ dirty ? 'Alterações ainda não salvas' : 'Rascunho salvo' }}</span></div>
-            <button type="button" class="primary submit-message" :disabled="busy || (!draft.trim() && !workspace.attachments.length) || workspace.attachments.some(item => !item.available)" @click="run(submit)">Registrar mensagem local</button>
-            <p class="muted">Ao trocar de campanha ou chat, o rascunho é salvo. Antes de fechar o aplicativo, use Salvar rascunho. Nada é enviado ao provedor.</p>
+            <fieldset class="send-controls">
+              <legend>Assinatura ChatGPT</legend>
+              <p v-if="providerError" role="alert" class="muted">{{ providerError }}</p>
+              <p role="status" class="muted">{{ provider?.message ?? "Consultando conexão…" }}</p>
+              <div class="actions">
+                <button v-if="!ready && provider" type="button" :disabled="busy || provider.runtime === 'starting'" @click="run(providerStart)">Iniciar conexão</button>
+                <button v-if="ready && !provider?.authenticated && !provider?.loginPending" type="button" :disabled="busy || provider?.busy" @click="run(providerLogin)">Conectar assinatura ChatGPT</button>
+                <button v-if="provider?.loginPending" type="button" :disabled="busy" @click="run(providerCancelLogin)">Cancelar login</button>
+              </div>
+              <template v-if="ready && provider?.authenticated">
+                <label for="chat-model">Modelo</label>
+                <select id="chat-model" v-model="model" :disabled="busy || provider.busy">
+                  <option value="" disabled>Nenhum modelo visual disponível</option>
+                  <option v-for="option in provider.models" :key="option.id" :value="option.id">{{ option.name }}</option>
+                </select>
+              </template>
+              <p class="muted">O envio usa sua assinatura e compartilha a mensagem, as capturas anexadas, a versão e DLCs da campanha e a última troca concluída deste chat, quando houver.</p>
+              <p v-if="provider?.busy" role="status" class="muted">Há uma análise em andamento. Aguarde a conclusão para enviar outra.</p>
+              <div class="actions">
+                <button type="button" class="primary" :disabled="busy || !canSubmit || !canSend" @click="run(() => submit(true))">Enviar ao ChatGPT</button>
+                <button type="button" :disabled="busy || !canSubmit" @click="run(() => submit())">Registrar mensagem local</button>
+              </div>
+            </fieldset>
           </form>
         </template>
       </section>
@@ -218,12 +287,13 @@ onUnmounted(() => { disposed = true; subscriptions.forEach(stop => stop()); });
 .messages { list-style:none; padding:0; }
 .messages > li { border-bottom:1px solid #46554b; padding:14px 0; }
 .message-text { white-space:pre-wrap; }
+.analysis { margin-top:12px; padding:4px 12px; border-left:2px solid #627450; }
 .attachments { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
 .attachments figure { min-width:0; margin:0; padding:8px; border:1px solid #46554b; border-radius:8px; }
 .attachments figure > button:first-child { display:block; width:100%; padding:0; border:0; }
 .attachments img { width:100%; height:120px; object-fit:contain; }
 .attachments figcaption { font-size:11px; margin:8px 0; }
-.submit-message { margin-top:16px; }
+.send-controls { margin-top:20px; }
 .image-preview[open] { position:fixed; margin:0; width:100vw; height:100vh; max-width:none; max-height:none; border:0; inset:0; z-index:20; background:rgba(0,0,0,.92); padding:24px; display:flex; flex-direction:column; align-items:center; gap:16px; }
 .image-preview img { max-width:100%; min-height:0; max-height:calc(100vh - 100px); object-fit:contain; }
 .workspace-grid { display:grid; grid-template-columns:210px minmax(0,1fr); gap:14px; align-items:start; }

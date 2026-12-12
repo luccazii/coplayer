@@ -103,9 +103,9 @@ onUnmounted(() => { disposed = true; if (pollTimer) clearTimeout(pollTimer); });
     <template v-else>
       <div class="proof-actions">
         <button type="button" :disabled="busy || ready || status?.runtime === 'starting'" @click="run(providerStart)">Iniciar runtime</button>
-        <button type="button" :disabled="busy || !ready || active || status?.loginPending" @click="run(providerLogin)">{{ status?.authenticated ? "Reconectar assinatura" : "Conectar assinatura ChatGPT" }}</button>
+        <button type="button" :disabled="busy || !ready || status?.busy || status?.loginPending" @click="run(providerLogin)">{{ status?.authenticated ? "Reconectar assinatura" : "Conectar assinatura ChatGPT" }}</button>
         <button v-if="status?.loginPending" type="button" :disabled="busy" @click="run(providerCancelLogin)">Cancelar login</button>
-        <button v-if="ready || status?.runtime === 'starting'" type="button" @click="stop">Encerrar runtime</button>
+        <button v-if="ready || status?.runtime === 'starting'" type="button" :disabled="status?.busy && !active" @click="stop">Encerrar runtime</button>
       </div>
       <p class="proof-status" role="status" aria-live="polite">{{ status?.message ?? "Consultando o núcleo…" }}</p>
       <div v-if="status?.loginPending && status.loginUrl" class="proof-login">
@@ -139,7 +139,7 @@ onUnmounted(() => { disposed = true; if (pollTimer) clearTimeout(pollTimer); });
         <textarea id="proof-prompt" v-model="prompt" rows="4" maxlength="16000" :disabled="busy || active"></textarea>
         <p class="proof-copy">Ao enviar, sua pergunta e as imagens selecionadas serão compartilhadas com a OpenAI usando a assinatura conectada. Cópias locais de teste e dados internos do runtime podem permanecer no dispositivo.</p>
         <div class="proof-actions">
-          <button class="proof-primary" type="submit" :disabled="busy || active || !ready || !status?.authenticated || !model || !prompt.trim() || images.some((image) => !image.available)">Enviar prova pela assinatura</button>
+          <button class="proof-primary" type="submit" :disabled="busy || status?.busy || !ready || !status?.authenticated || !model || !prompt.trim() || images.some((image) => !image.available)">Enviar prova pela assinatura</button>
           <button v-if="active" type="button" :disabled="status?.analysis?.status === 'cancelling'" @click="interrupt">Cancelar análise</button>
         </div>
       </form>
