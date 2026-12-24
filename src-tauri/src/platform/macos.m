@@ -4,6 +4,11 @@
 
 // This bridge runs inside Coplayer: capture permission belongs to the application,
 // not a command-line helper. Rust calls it only from a blocking worker thread.
+static void on_main(void (^block)(void)) {
+    if ([NSThread isMainThread]) block();
+    else dispatch_sync(dispatch_get_main_queue(), block);
+}
+
 static NSDictionary *failure(NSString *message) {
     return @{ @"error": message };
 }
@@ -34,17 +39,78 @@ static NSDictionary *perform(NSDictionary *request) {
         if (@available(macOS 14.0, *)) supported = YES;
         BOOL granted = CGPreflightScreenCaptureAccess();
         if ([action isEqualToString:@"permission"] && !granted) {
-            dispatch_sync(dispatch_get_main_queue(), ^{ CGRequestScreenCaptureAccess(); });
+            on_main(^{ CGRequestScreenCaptureAccess(); });
             granted = CGPreflightScreenCaptureAccess();
         }
         return @{ @"supported": @(supported), @"permissionGranted": @(granted) };
+    }
+    if ([action isEqualToString:@"screen"]) {
+        __block BOOL hasCenter = NO;
+        __block CGFloat centerX = 0;
+        __block CGFloat centerY = 0;
+        if (@available(macOS 14.0, *)) {
+            NSNumber *windowId = request[@"windowId"];
+            NSNumber *pid = request[@"pid"];
+            if ([windowId isKindOfClass:NSNumber.class] && [pid isKindOfClass:NSNumber.class] && CGPreflightScreenCaptureAccess()) {
+                NSError *screenError = nil;
+                SCShareableContent *available = content(&screenError);
+                for (SCWindow *window in available.windows) {
+                    if (window.windowID == windowId.unsignedIntValue &&
+                        window.owningApplication.processID == pid.intValue &&
+                        window.owningApplication.processID != getpid()) {
+                        centerX = CGRectGetMidX(window.frame);
+                        centerY = CGRectGetMidY(window.frame);
+                        hasCenter = YES;
+                        break;
+                    }
+                }
+            }
+        }
+        __block NSDictionary *bounds = nil;
+        on_main(^{
+            NSArray<NSScreen *> *screens = NSScreen.screens;
+            NSScreen *primary = screens.firstObject;
+            CGFloat primaryHeight = primary ? primary.frame.size.height : 900.0;
+            NSScreen *target = nil;
+            if (hasCenter && primary) {
+                NSPoint appkitPoint = NSMakePoint(centerX, primaryHeight - centerY);
+                for (NSScreen *screen in screens) {
+                    if (NSPointInRect(appkitPoint, screen.frame)) {
+                        target = screen;
+                        break;
+                    }
+                }
+            }
+            if (!target) target = NSScreen.mainScreen ?: primary;
+            if (target) {
+                NSRect vf = target.visibleFrame;
+                bounds = @{
+                    @"x": @(vf.origin.x),
+                    @"y": @(primaryHeight - (vf.origin.y + vf.size.height)),
+                    @"width": @(vf.size.width),
+                    @"height": @(vf.size.height)
+                };
+            }
+        });
+        return bounds ?: failure(@"Não foi possível obter a área visível da tela.");
+    }
+    if ([action isEqualToString:@"hide"]) {
+        on_main(^{ [NSApp hide:nil]; });
+        return @{ @"hidden": @YES };
+    }
+    if ([action isEqualToString:@"unhide"]) {
+        on_main(^{
+            [NSApp unhide:nil];
+            if (@available(macOS 14.0, *)) [NSApp activate];
+        });
+        return @{ @"visible": @YES };
     }
     if (@available(macOS 14.0, *)) {
         if ([action isEqualToString:@"activate"]) {
             pid_t pid = [request[@"pid"] intValue];
             if (pid <= 0 || pid == getpid()) return failure(@"Selecione uma janela externa ao Coplayer.");
             __block BOOL activated = NO;
-            dispatch_sync(dispatch_get_main_queue(), ^{
+            on_main(^{
                 NSRunningApplication *target = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
                 if (target && !target.terminated) {
                     activated = [target activateFromApplication:[NSRunningApplication currentApplication] options:0];

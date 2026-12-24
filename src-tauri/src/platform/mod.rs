@@ -115,6 +115,91 @@ fn selection(app: &AppHandle) -> Result<WindowTarget, String> {
         .ok_or_else(|| "Selecione uma janela antes de capturar ou devolver o foco.".into())
 }
 
+#[cfg(any(target_os = "macos", test))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ScreenBounds {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn parse_screen_bounds(value: &Value) -> Option<ScreenBounds> {
+    let x = value.get("x")?.as_f64()?;
+    let y = value.get("y")?.as_f64()?;
+    let width = value.get("width")?.as_f64()?;
+    let height = value.get("height")?.as_f64()?;
+    if !x.is_finite() || !y.is_finite() || !width.is_finite() || !height.is_finite() {
+        return None;
+    }
+    if width < 320.0 || height < 240.0 {
+        return None;
+    }
+    Some(ScreenBounds {
+        x,
+        y,
+        width,
+        height,
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn query_screen_bounds(target: Option<&WindowTarget>) -> Option<ScreenBounds> {
+    let request = match target {
+        Some(target) => json!({"action": "screen", "windowId": target.id, "pid": target.pid}),
+        None => json!({"action": "screen"}),
+    };
+    native(request)
+        .ok()
+        .and_then(|value| parse_screen_bounds(&value))
+}
+
+#[cfg(target_os = "macos")]
+fn fit_overlay_to_screen(app: &AppHandle, target: Option<&WindowTarget>) {
+    let Some(panel) = app.get_webview_window("main") else {
+        return;
+    };
+    let Some(bounds) = query_screen_bounds(target) else {
+        return;
+    };
+    let _ = panel.set_position(tauri::LogicalPosition::new(bounds.x, bounds.y));
+    let _ = panel.set_size(tauri::LogicalSize::new(bounds.width, bounds.height));
+}
+
+fn hide_panel_surface(app: &AppHandle, panel: &tauri::WebviewWindow) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(target) = selection(app) {
+            panel.hide().map_err(|e| e.to_string())?;
+            if let Err(error) = native(json!({"action": "activate", "pid": target.pid})) {
+                let _ = panel.show();
+                let _ = panel.set_focus();
+                return Err(error);
+            }
+        } else {
+            panel.hide().map_err(|e| e.to_string())?;
+            let _ = native(json!({"action": "hide"}));
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        panel.minimize().map_err(|e| e.to_string())?;
+        Ok(())
+    }
+}
+
+fn hide_overlay(app: &AppHandle) -> Result<(), String> {
+    let state = app.state::<PlatformState>();
+    let _guard = begin(&state)?;
+    let panel = app
+        .get_webview_window("main")
+        .ok_or("Painel indisponível.")?;
+    hide_panel_surface(app, &panel)
+}
+
 fn toggle_panel(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<PlatformState>();
     let _guard = begin(&state)?;
@@ -122,14 +207,13 @@ fn toggle_panel(app: &AppHandle) -> Result<(), String> {
         .get_webview_window("main")
         .ok_or("Painel indisponível.")?;
     if panel.is_visible().map_err(|e| e.to_string())? {
-        let target = selection(app)?;
-        panel.hide().map_err(|e| e.to_string())?;
-        if let Err(error) = native(json!({"action": "activate", "pid": target.pid})) {
-            let _ = panel.show();
-            let _ = panel.set_focus();
-            return Err(error);
-        }
+        hide_panel_surface(app, &panel)?;
     } else {
+        #[cfg(target_os = "macos")]
+        {
+            let _ = native(json!({"action": "unhide"}));
+            fit_overlay_to_screen(app, selection(app).ok().as_ref());
+        }
         panel.show().map_err(|e| e.to_string())?;
         panel.set_focus().map_err(|e| e.to_string())?;
     }
@@ -291,6 +375,8 @@ pub async fn platform_select_window(
             .find(|window| window.id == window_id && window.pid == pid)
             .ok_or("A janela não está mais disponível. Atualize a lista.")?;
         *state.selected.lock().map_err(|e| e.to_string())? = Some(selected.clone());
+        #[cfg(target_os = "macos")]
+        fit_overlay_to_screen(&app, Some(&selected));
         Ok(selected)
     })
     .await
@@ -309,6 +395,11 @@ pub async fn chat_capture(app: AppHandle, target: DraftTarget) -> Result<Capture
 #[tauri::command]
 pub async fn platform_toggle_panel(app: AppHandle) -> Result<(), String> {
     worker(move || toggle_panel(&app)).await
+}
+
+#[tauri::command]
+pub async fn platform_hide_overlay(app: AppHandle) -> Result<(), String> {
+    worker(move || hide_overlay(&app)).await
 }
 
 #[tauri::command]
@@ -417,6 +508,23 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
                 .lock()
                 .map_err(|e| e.to_string())? = Some(errors.join("; "));
         }
+        let bounds = query_screen_bounds(None).unwrap_or(ScreenBounds {
+            x: 60.0,
+            y: 60.0,
+            width: 1280.0,
+            height: 800.0,
+        });
+        tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
+            .title("Coplayer")
+            .position(bounds.x, bounds.y)
+            .inner_size(bounds.width, bounds.height)
+            .transparent(true)
+            .decorations(false)
+            .shadow(false)
+            .resizable(false)
+            .visible(true)
+            .focused(true)
+            .build()?;
         tauri::WebviewWindowBuilder::new(
             app,
             "coplayer-icon",
@@ -425,7 +533,9 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         .title("Coplayer · Ícone")
         .inner_size(60.0, 92.0)
         .position(24.0, 140.0)
+        .transparent(true)
         .decorations(false)
+        .shadow(false)
         .resizable(false)
         .always_on_top(true)
         .skip_taskbar(true)
@@ -434,7 +544,14 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         .build()?;
     }
     #[cfg(not(target_os = "macos"))]
-    let _ = app;
+    {
+        tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
+            .title("Coplayer")
+            .inner_size(1180.0, 760.0)
+            .min_inner_size(480.0, 560.0)
+            .visible(true)
+            .build()?;
+    }
     Ok(())
 }
 
@@ -466,5 +583,48 @@ mod tests {
         assert!(begin(&state).is_err());
         drop(first);
         assert!(begin(&state).is_ok());
+    }
+
+    #[test]
+    fn parse_screen_bounds_accepts_valid_and_multi_monitor_coordinates() {
+        let primary = parse_screen_bounds(&json!({
+            "x": 0.0,
+            "y": 37.0,
+            "width": 1512.0,
+            "height": 945.0
+        }))
+        .unwrap();
+        assert_eq!(
+            primary,
+            ScreenBounds {
+                x: 0.0,
+                y: 37.0,
+                width: 1512.0,
+                height: 945.0
+            }
+        );
+
+        let left_monitor = parse_screen_bounds(&json!({
+            "x": -1920.0,
+            "y": 25.0,
+            "width": 1920.0,
+            "height": 1055.0
+        }))
+        .unwrap();
+        assert_eq!(left_monitor.x, -1920.0);
+        assert_eq!(left_monitor.width, 1920.0);
+    }
+
+    #[test]
+    fn parse_screen_bounds_rejects_too_small_or_missing_values() {
+        assert!(
+            parse_screen_bounds(&json!({"x": 0.0, "y": 0.0, "width": 200.0, "height": 400.0}))
+                .is_none()
+        );
+        assert!(
+            parse_screen_bounds(&json!({"x": 0.0, "y": 0.0, "width": 800.0, "height": 120.0}))
+                .is_none()
+        );
+        assert!(parse_screen_bounds(&json!({"x": 0.0, "y": 0.0})).is_none());
     }
 }

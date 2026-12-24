@@ -50,6 +50,8 @@ Pode explicar quais telas, menus e controles consultar, especialmente para ensin
 
 O painel completo abre sob demanda por atalho de teclado ou ícone flutuante persistente e reposicionável. Ao abrir, recebe o foco de entrada; ao fechar, devolve-o ao jogo. Não pausa a partida.
 
+As [referências de interface](interface-reference.md) preservam o layout compacto adotado no aplicativo ([`overlay-releitura.jpg`](referencias/overlay-compacto/overlay-releitura.jpg) / [`overlay.png`](referencias/overlay-compacto/overlay.png), painéis laterais recolhíveis `F1`/`F2`, card compacto de resposta e barra de chat com chips de captura) e o protótipo exploratório anterior em tela inteira (`prototypes/fullscreen-overlay/`). A direção visual não comprova compatibilidade com jogos em tela cheia nativa nem altera as limitações de plataforma registradas.
+
 Recomendações compactas podem permanecer fixadas, apenas visíveis enquanto o jogador interage com o jogo.
 
 O jogador captura por atalho dedicado ou botão. O botão oculta temporariamente o overlay, captura o jogo e retorna ao chat. A imagem deve excluir painel, ícone e recomendações fixadas. Indicar o anexo e permitir removê-lo antes de enviar.
