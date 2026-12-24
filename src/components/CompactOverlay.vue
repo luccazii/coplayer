@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { attachmentPolicy, type Attachment, type AttachmentPolicy } from "../lib/attachments";
@@ -27,6 +27,7 @@ import { bindDialogLightDismiss } from "../lib/dialog";
 import { hideOverlay, platformStatus, type PlatformStatus } from "../lib/platform";
 import { providerStatus, type ProviderStatus } from "../lib/provider";
 import CreateCampaignDialog from "./CreateCampaignDialog.vue";
+import MarkdownContent from "./MarkdownContent.vue";
 import OverlayIcons from "./OverlayIcons.vue";
 import OverlaySettingsDialog from "./OverlaySettingsDialog.vue";
 
@@ -54,6 +55,8 @@ const historyImages = ref<Attachment[]>([]);
 const historyMessageId = ref("");
 const preview = ref<Attachment | null>(null);
 const previewDialog = ref<HTMLDialogElement | null>(null);
+const threadListEl = ref<HTMLOListElement | null>(null);
+const responseBodyEl = ref<HTMLDivElement | null>(null);
 const settingsDialog = ref<InstanceType<typeof OverlaySettingsDialog> | null>(null);
 const createCampaignDialog = ref<InstanceType<typeof CreateCampaignDialog> | null>(null);
 
@@ -199,6 +202,52 @@ const cardCautionNote = computed(() => {
 function formatIndex(index: number): string {
   return String(index + 1).padStart(2, "0");
 }
+
+function isNearBottom(element: HTMLElement | null): boolean {
+  if (!element) return true;
+  return element.scrollHeight - element.scrollTop - element.clientHeight < 48;
+}
+
+function scrollToBottom(element: HTMLElement | null) {
+  if (element) element.scrollTop = element.scrollHeight;
+}
+
+watch(threadOpen, async (open) => {
+  if (open) {
+    await nextTick();
+    scrollToBottom(threadListEl.value);
+  }
+});
+
+watch(
+  () => workspace.value?.chatId,
+  async () => {
+    await nextTick();
+    if (threadOpen.value) {
+      scrollToBottom(threadListEl.value);
+    } else if (responseBodyEl.value) {
+      responseBodyEl.value.scrollTop = 0;
+    }
+  },
+);
+
+watch(
+  () => workspace.value?.messages.length,
+  async () => {
+    if (!threadOpen.value) return;
+    await nextTick();
+    scrollToBottom(threadListEl.value);
+  },
+);
+
+watch(
+  () => featuredAnalysisMessage.value?.id,
+  async () => {
+    if (threadOpen.value) return;
+    await nextTick();
+    if (responseBodyEl.value) responseBodyEl.value.scrollTop = 0;
+  },
+);
 
 function applyWorkspace(value: Workspace, preserveDraft = false) {
   const previousDraft = draft.value;
@@ -389,7 +438,17 @@ async function refreshProviderAndAnalysis() {
         activeMsg.id,
       );
       const current = workspace.value?.messages.find((item) => item.id === activeMsg.id);
-      if (!disposed && current) current.analysis = analysis;
+      if (!disposed && current) {
+        const shouldFollowThread = threadOpen.value && isNearBottom(threadListEl.value);
+        const shouldFollowCard = !threadOpen.value && isNearBottom(responseBodyEl.value);
+        const textChanged = current.analysis?.text !== analysis.text;
+        current.analysis = analysis;
+        if (textChanged && (shouldFollowThread || shouldFollowCard)) {
+          await nextTick();
+          if (shouldFollowThread) scrollToBottom(threadListEl.value);
+          if (shouldFollowCard) scrollToBottom(responseBodyEl.value);
+        }
+      }
     }
   } catch {
     // Polling errors stay non-blocking; explicit user actions surface errors immediately.
@@ -800,7 +859,20 @@ onUnmounted(() => {
           </button>
         </div>
 
-        <ol v-if="workspace.messages.length" class="thread-list">
+        <div v-if="error || notice" class="thread-banner" :class="{ isError: !!error }">
+          <p v-if="error" role="alert" class="response-card-alert">{{ error }}</p>
+          <p v-else role="status" class="response-card-notice">{{ notice }}</p>
+          <button
+            type="button"
+            class="icon-action small"
+            :aria-label="error ? 'Dispensar erro' : 'Dispensar aviso'"
+            @click="error ? (error = '') : (notice = '')"
+          >
+            <OverlayIcons name="close" :size="14" />
+          </button>
+        </div>
+
+        <ol v-if="workspace.messages.length" ref="threadListEl" class="thread-list">
           <li v-for="message in workspace.messages" :key="message.id" class="thread-item">
             <div class="user-turn">
               <p class="turn-text">{{ message.text || "Mensagem com capturas" }}</p>
@@ -879,9 +951,11 @@ onUnmounted(() => {
               >
                 Resposta parcial
               </p>
-              <p v-if="message.analysis.text" class="turn-text assistant-body">
-                {{ message.analysis.text }}
-              </p>
+              <MarkdownContent
+                v-if="message.analysis.text.trim()"
+                class="assistant-body"
+                :source="message.analysis.text"
+              />
             </div>
           </li>
         </ol>
@@ -906,7 +980,7 @@ onUnmounted(() => {
           </div>
 
           <div class="response-card-actions">
-            <span v-if="cardStatusBadge && !error && !notice" class="status-badge">
+            <span v-if="cardStatusBadge" class="status-badge">
               {{ cardStatusBadge }}
             </span>
 
@@ -960,32 +1034,39 @@ onUnmounted(() => {
           </div>
         </header>
 
-        <p v-if="error" role="alert" class="response-card-alert">{{ error }}</p>
-        <p v-else-if="notice" role="status" class="response-card-notice">{{ notice }}</p>
-        <template v-else-if="featuredAnalysisMessage?.analysis">
-          <button
-            type="button"
-            class="response-card-body-btn"
-            @click="threadOpen = true"
-          >
-            <span class="response-card-text">
-              {{
-                featuredAnalysisMessage.analysis.text.trim() ||
-                `${analysisLabels[featuredAnalysisMessage.analysis.status]} · ${featuredAnalysisMessage.analysis.model}`
-              }}
-            </span>
-          </button>
+        <div
+          v-if="error || notice"
+          class="response-card-banner"
+          :class="{ isError: !!error, hasBody: !!featuredAnalysisMessage?.analysis }"
+        >
+          <p v-if="error" role="alert" class="response-card-alert">{{ error }}</p>
+          <p v-else role="status" class="response-card-notice">{{ notice }}</p>
+        </div>
+        <template v-if="featuredAnalysisMessage?.analysis">
+          <div ref="responseBodyEl" class="response-card-body">
+            <MarkdownContent
+              v-if="featuredAnalysisMessage.analysis.text.trim()"
+              :source="featuredAnalysisMessage.analysis.text"
+            />
+            <p v-else class="response-card-pending">
+              {{ analysisLabels[featuredAnalysisMessage.analysis.status] }} ·
+              {{ featuredAnalysisMessage.analysis.model }}
+            </p>
+          </div>
           <p v-if="cardCautionNote" class="response-card-caution">
             <span class="caution-dot" aria-hidden="true"></span>
             <span>{{ cardCautionNote }}</span>
           </p>
         </template>
-        <div v-else-if="!desktop" class="response-card-onboarding">
+        <div v-else-if="!error && !notice && !desktop" class="response-card-onboarding">
           <p class="response-card-notice">
             Prévia visual no navegador · abra o aplicativo desktop para captura, foco e assinatura.
           </p>
         </div>
-        <div v-else-if="workspace && !workspace.campaigns.length" class="response-card-onboarding">
+        <div
+          v-else-if="!error && !notice && workspace && !workspace.campaigns.length"
+          class="response-card-onboarding"
+        >
           <p class="response-card-notice">
             Crie sua primeira campanha para iniciar conversas com contexto isolado.
           </p>
@@ -1676,24 +1757,28 @@ onUnmounted(() => {
   color: #d5e0e5;
   font-size: 11px;
 }
-.response-card-body-btn {
-  display: block;
-  width: 100%;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: #f1f5f7;
-  text-align: left;
+.response-card-body {
+  max-height: min(50vh, 460px);
+  overflow-y: auto;
+  padding-right: 4px;
+  user-select: text;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(159, 176, 184, 0.45) transparent;
 }
-.response-card-text {
-  display: -webkit-box;
-  -webkit-line-clamp: 4;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  font-size: 14px;
+@supports not (scrollbar-color: auto) {
+  .response-card-body { scrollbar-width: auto; }
+  .response-card-body::-webkit-scrollbar { width: 5px; }
+  .response-card-body::-webkit-scrollbar-thumb {
+    background: rgba(159, 176, 184, 0.45);
+    border-radius: 5px;
+  }
+}
+.response-card-pending {
+  margin: 0;
+  font-size: 13.5px;
   line-height: 1.5;
-  color: #f1f5f7;
-  white-space: pre-wrap;
+  color: #b7c6ce;
 }
 .response-card-caution {
   margin: 2px 0 0;
@@ -1709,6 +1794,16 @@ onUnmounted(() => {
   border-radius: 50%;
   background: #f59e0b;
   flex-shrink: 0;
+}
+.response-card-banner.hasBody {
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+}
+.response-card-banner.hasBody.isError {
+  border-color: rgba(251, 113, 133, 0.4);
+  background: rgba(127, 29, 29, 0.25);
 }
 .response-card-alert {
   margin: 0;
@@ -1735,10 +1830,25 @@ onUnmounted(() => {
   border-radius: 16px;
   display: flex;
   flex-direction: column;
-  max-height: min(48vh, 430px);
+  max-height: min(64vh, 580px);
   padding: 14px 16px;
   background: rgba(14, 20, 23, 0.9);
   user-select: text;
+}
+.thread-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+}
+.thread-banner.isError {
+  border-color: rgba(251, 113, 133, 0.4);
+  background: rgba(127, 29, 29, 0.25);
 }
 .thread-header {
   display: flex;
@@ -1770,6 +1880,7 @@ onUnmounted(() => {
   margin: 10px 0 0;
   padding: 0 4px 0 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 14px;
