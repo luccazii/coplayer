@@ -1059,6 +1059,25 @@ mod tests {
     }
 
     #[test]
+    fn parse_resolved_target_uses_direct_target_or_falls_back_to_window_selection() {
+        let vic3 = sample_window(4, 300, "victoria3", "Victoria 3", 1920.0, 1080.0);
+        let preview = sample_window(3, 200, "Preview", "Fixture 1.2", 1600.0, 1100.0);
+
+        assert_eq!(
+            parse_resolved_target(&json!({"target": vic3, "windows": [preview]}), Some(200)),
+            Some(vic3.clone())
+        );
+        assert_eq!(
+            parse_resolved_target(
+                &json!({"target": null, "windows": [preview.clone()]}),
+                Some(200)
+            ),
+            Some(preview)
+        );
+        assert_eq!(parse_resolved_target(&json!({}), Some(200)), None);
+    }
+
+    #[test]
     fn should_auto_detect_preserves_manual_selection_unless_forced() {
         let win = sample_window(10, 42, "Preview", "Fixture", 1200.0, 800.0);
         let empty = TargetState::default();
