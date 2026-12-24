@@ -13,7 +13,7 @@ use std::{
 };
 use tauri::{AppHandle, Emitter, Manager};
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct WindowTarget {
     pub id: u32,
@@ -24,11 +24,28 @@ pub struct WindowTarget {
     pub height: f64,
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum CaptureMode {
+    #[default]
+    Window,
+    Display,
+}
+
+#[derive(Clone, Debug, Default)]
+struct TargetState {
+    selected: Option<WindowTarget>,
+    auto_detected: bool,
+    capture_mode: CaptureMode,
+    #[cfg(any(target_os = "macos", test))]
+    previous_pid: Option<i32>,
+}
+
 pub type CaptureArtifact = Attachment;
 
 #[derive(Default)]
 pub struct PlatformState {
-    selected: Mutex<Option<WindowTarget>>,
+    target: Mutex<TargetState>,
     busy: AtomicBool,
     shortcut_error: Mutex<Option<String>>,
 }
@@ -39,6 +56,8 @@ pub struct PlatformStatus {
     supported: bool,
     permission_granted: bool,
     selected: Option<WindowTarget>,
+    auto_detected: bool,
+    capture_mode: CaptureMode,
     captures: Vec<CaptureArtifact>,
     busy: bool,
     icon_visible: bool,
@@ -106,13 +125,217 @@ fn targets() -> Result<Vec<WindowTarget>, String> {
         .map_err(|e| e.to_string())
 }
 
-fn selection(app: &AppHandle) -> Result<WindowTarget, String> {
+fn target_snapshot(app: &AppHandle) -> Result<TargetState, String> {
     app.state::<PlatformState>()
-        .selected
+        .target
         .lock()
-        .map_err(|e| e.to_string())?
-        .clone()
-        .ok_or_else(|| "Selecione uma janela antes de capturar ou devolver o foco.".into())
+        .map_err(|e| e.to_string())
+        .map(|guard| guard.clone())
+}
+
+fn emit_platform_updated(app: &AppHandle) {
+    let _ = app.emit_to("main", "platform-updated", ());
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum CapturePlan {
+    Window(WindowTarget),
+    Display { hint: Option<WindowTarget> },
+}
+
+fn resolve_capture_request(
+    mode: CaptureMode,
+    selected: Option<&WindowTarget>,
+) -> Result<CapturePlan, String> {
+    match mode {
+        CaptureMode::Window => selected.cloned().map(CapturePlan::Window).ok_or_else(|| {
+            "Nenhuma janela alvo encontrada. Selecione uma janela nas configurações (⚙) ou ative o modo Monitor inteiro.".into()
+        }),
+        CaptureMode::Display => Ok(CapturePlan::Display {
+            hint: selected.cloned(),
+        }),
+    }
+}
+
+fn capture_attachment_name(plan: &CapturePlan) -> String {
+    match plan {
+        CapturePlan::Window(window) => format!("{} · {}", window.app_name, window.title),
+        CapturePlan::Display { .. } => "Monitor inteiro".to_string(),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FocusReturnIntent {
+    HideOverlay,
+    TogglePanel,
+}
+
+#[cfg(any(target_os = "macos", test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FocusReturnAction {
+    Activate { pid: i32, strict: bool },
+    HideApp,
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn resolve_focus_return(state: &TargetState, intent: FocusReturnIntent) -> FocusReturnAction {
+    match intent {
+        FocusReturnIntent::HideOverlay => {
+            if let Some(pid) = state.previous_pid {
+                FocusReturnAction::Activate { pid, strict: false }
+            } else if let Some(selected) = &state.selected {
+                FocusReturnAction::Activate {
+                    pid: selected.pid,
+                    strict: false,
+                }
+            } else {
+                FocusReturnAction::HideApp
+            }
+        }
+        FocusReturnIntent::TogglePanel => {
+            if !state.auto_detected
+                && let Some(selected) = &state.selected
+            {
+                FocusReturnAction::Activate {
+                    pid: selected.pid,
+                    strict: true,
+                }
+            } else if let Some(pid) = state.previous_pid {
+                FocusReturnAction::Activate { pid, strict: false }
+            } else if let Some(selected) = &state.selected {
+                FocusReturnAction::Activate {
+                    pid: selected.pid,
+                    strict: false,
+                }
+            } else {
+                FocusReturnAction::HideApp
+            }
+        }
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn is_victoria3_app(app_name: &str) -> bool {
+    let lower = app_name.trim().to_ascii_lowercase();
+    lower == "victoria 3"
+        || lower == "victoria3"
+        || lower == "victoria 3.app"
+        || lower.starts_with("victoria 3 ")
+        || lower.starts_with("victoria3 ")
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn pick_largest_window<'a>(
+    windows: impl Iterator<Item = &'a WindowTarget>,
+) -> Option<WindowTarget> {
+    windows
+        .max_by(|a, b| {
+            let area_a = a.width * a.height;
+            let area_b = b.width * b.height;
+            area_a.total_cmp(&area_b).then_with(|| b.id.cmp(&a.id))
+        })
+        .cloned()
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn pick_auto_target(windows: &[WindowTarget], frontmost_pid: Option<i32>) -> Option<WindowTarget> {
+    if let Some(pid) = frontmost_pid
+        && let Some(best) = pick_largest_window(
+            windows
+                .iter()
+                .filter(|w| w.pid == pid && is_victoria3_app(&w.app_name)),
+        )
+    {
+        return Some(best);
+    }
+    if let Some(best) =
+        pick_largest_window(windows.iter().filter(|w| is_victoria3_app(&w.app_name)))
+    {
+        return Some(best);
+    }
+    if let Some(pid) = frontmost_pid {
+        return pick_largest_window(windows.iter().filter(|w| w.pid == pid));
+    }
+    None
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn parse_resolved_target(value: &Value, frontmost_pid: Option<i32>) -> Option<WindowTarget> {
+    if let Some(target) = value.get("target")
+        && target.is_object()
+        && let Ok(parsed) = serde_json::from_value::<WindowTarget>(target.clone())
+    {
+        return Some(parsed);
+    }
+    let windows = value
+        .get("windows")
+        .and_then(|raw| serde_json::from_value::<Vec<WindowTarget>>(raw.clone()).ok())?;
+    pick_auto_target(&windows, frontmost_pid)
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn should_auto_detect(state: &TargetState, force: bool) -> bool {
+    force || state.selected.is_none() || state.auto_detected
+}
+
+#[cfg(target_os = "macos")]
+fn refresh_auto_target_locked(
+    app: &AppHandle,
+    force: bool,
+) -> Result<Option<WindowTarget>, String> {
+    let frontmost_pid = native(json!({"action": "frontmost"}))
+        .ok()
+        .and_then(|value| value.get("pid").and_then(Value::as_i64))
+        .and_then(|pid| i32::try_from(pid).ok())
+        .filter(|&pid| pid > 0);
+
+    let (should_detect, existing) = {
+        let state = app.state::<PlatformState>();
+        let mut target = state.target.lock().map_err(|e| e.to_string())?;
+        if let Some(pid) = frontmost_pid {
+            target.previous_pid = Some(pid);
+        }
+        (should_auto_detect(&target, force), target.selected.clone())
+    };
+
+    if !should_detect {
+        return Ok(existing);
+    }
+
+    let resolved_response = native(json!({"action": "resolveTarget", "pid": frontmost_pid}));
+    let value = match resolved_response {
+        Ok(value) => value,
+        Err(error) => {
+            if force {
+                return Err(error);
+            }
+            return Ok(existing);
+        }
+    };
+
+    let resolved = parse_resolved_target(&value, frontmost_pid);
+    let live_windows = value
+        .get("windows")
+        .and_then(|raw| serde_json::from_value::<Vec<WindowTarget>>(raw.clone()).ok())
+        .unwrap_or_default();
+
+    let state = app.state::<PlatformState>();
+    let mut target = state.target.lock().map_err(|e| e.to_string())?;
+    if let Some(found) = resolved {
+        target.selected = Some(found.clone());
+        target.auto_detected = true;
+    } else if force
+        || (target.auto_detected
+            && target.selected.as_ref().is_some_and(|prev| {
+                !live_windows
+                    .iter()
+                    .any(|w| w.id == prev.id && w.pid == prev.pid)
+            }))
+    {
+        target.selected = None;
+        target.auto_detected = false;
+    }
+    Ok(target.selected.clone())
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -167,25 +390,41 @@ fn fit_overlay_to_screen(app: &AppHandle, target: Option<&WindowTarget>) {
     let _ = panel.set_size(tauri::LogicalSize::new(bounds.width, bounds.height));
 }
 
-fn hide_panel_surface(app: &AppHandle, panel: &tauri::WebviewWindow) -> Result<(), String> {
+fn hide_panel_surface(
+    app: &AppHandle,
+    panel: &tauri::WebviewWindow,
+    intent: FocusReturnIntent,
+) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        if let Ok(target) = selection(app) {
-            panel.hide().map_err(|e| e.to_string())?;
-            if let Err(error) = native(json!({"action": "activate", "pid": target.pid})) {
-                let _ = panel.show();
-                let _ = panel.set_focus();
-                return Err(error);
+        let snapshot = target_snapshot(app)?;
+        let action = resolve_focus_return(&snapshot, intent);
+        panel.hide().map_err(|e| e.to_string())?;
+        match action {
+            FocusReturnAction::Activate { pid, strict } => {
+                if let Err(error) = native(json!({"action": "activate", "pid": pid})) {
+                    if strict {
+                        let _ = panel.show();
+                        let _ = panel.set_focus();
+                        return Err(error);
+                    }
+                    if let Ok(mut target) = app.state::<PlatformState>().target.lock()
+                        && target.previous_pid == Some(pid)
+                    {
+                        target.previous_pid = None;
+                    }
+                    let _ = native(json!({"action": "hide"}));
+                }
             }
-        } else {
-            panel.hide().map_err(|e| e.to_string())?;
-            let _ = native(json!({"action": "hide"}));
+            FocusReturnAction::HideApp => {
+                let _ = native(json!({"action": "hide"}));
+            }
         }
         Ok(())
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = app;
+        let _ = (app, intent);
         panel.minimize().map_err(|e| e.to_string())?;
         Ok(())
     }
@@ -197,7 +436,7 @@ fn hide_overlay(app: &AppHandle) -> Result<(), String> {
     let panel = app
         .get_webview_window("main")
         .ok_or("Painel indisponível.")?;
-    hide_panel_surface(app, &panel)
+    hide_panel_surface(app, &panel, FocusReturnIntent::HideOverlay)
 }
 
 fn toggle_panel(app: &AppHandle) -> Result<(), String> {
@@ -207,23 +446,55 @@ fn toggle_panel(app: &AppHandle) -> Result<(), String> {
         .get_webview_window("main")
         .ok_or("Painel indisponível.")?;
     if panel.is_visible().map_err(|e| e.to_string())? {
-        hide_panel_surface(app, &panel)?;
+        hide_panel_surface(app, &panel, FocusReturnIntent::TogglePanel)?;
     } else {
         #[cfg(target_os = "macos")]
         {
+            // Capture frontmost application BEFORE activating Coplayer.
+            let resolved = refresh_auto_target_locked(app, false).ok().flatten();
             let _ = native(json!({"action": "unhide"}));
-            fit_overlay_to_screen(app, selection(app).ok().as_ref());
+            fit_overlay_to_screen(app, resolved.as_ref());
         }
         panel.show().map_err(|e| e.to_string())?;
         panel.set_focus().map_err(|e| e.to_string())?;
+        emit_platform_updated(app);
     }
     Ok(())
+}
+
+#[cfg(target_os = "macos")]
+pub fn reopen_overlay(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<PlatformState>();
+        if let Ok(_guard) = begin(&state) {
+            let resolved = refresh_auto_target_locked(&app, false).ok().flatten();
+            fit_overlay_to_screen(&app, resolved.as_ref());
+            if let Some(panel) = app.get_webview_window("main") {
+                let _ = panel.show();
+                let _ = panel.set_focus();
+            }
+            emit_platform_updated(&app);
+        } else if let Some(panel) = app.get_webview_window("main") {
+            let _ = panel.show();
+            let _ = panel.set_focus();
+        }
+    });
 }
 
 fn capture(app: &AppHandle, destination: Option<DraftTarget>) -> Result<CaptureArtifact, String> {
     let state = app.state::<PlatformState>();
     let _guard = begin(&state)?;
-    let selected = selection(app)?;
+    #[cfg(target_os = "macos")]
+    if destination.is_some() {
+        let snapshot = target_snapshot(app)?;
+        if snapshot.capture_mode == CaptureMode::Window && should_auto_detect(&snapshot, false) {
+            let _ = refresh_auto_target_locked(app, false);
+            emit_platform_updated(app);
+        }
+    }
+    let snapshot = target_snapshot(app)?;
+    let plan = resolve_capture_request(snapshot.capture_mode, snapshot.selected.as_ref())?;
     if let Some(target) = &destination {
         app.state::<StorageState>()
             .0
@@ -264,12 +535,29 @@ fn capture(app: &AppHandle, destination: Option<DraftTarget>) -> Result<CaptureA
             hidden.push(window.label().to_owned());
         }
     }
-    // Allow the compositor to remove Coplayer surfaces. The ScreenCaptureKit
-    // filter independently isolates the chosen window even if another app overlaps it.
+    // Allow the compositor to remove Coplayer surfaces before ScreenCaptureKit runs.
     std::thread::sleep(Duration::from_millis(180));
-    let result = native(
-        json!({"action": "capture", "windowId": selected.id, "pid": selected.pid, "path": path, "maxDimension": storage::MAX_DIMENSION, "maxBytes": storage::MAX_IMAGE_BYTES}),
-    );
+    let capture_request = match &plan {
+        CapturePlan::Window(selected) => json!({
+            "action": "capture",
+            "mode": "window",
+            "windowId": selected.id,
+            "pid": selected.pid,
+            "path": path,
+            "maxDimension": storage::MAX_DIMENSION,
+            "maxBytes": storage::MAX_IMAGE_BYTES
+        }),
+        CapturePlan::Display { hint } => json!({
+            "action": "capture",
+            "mode": "display",
+            "windowId": hint.as_ref().map(|w| w.id),
+            "pid": hint.as_ref().map(|w| w.pid),
+            "path": path,
+            "maxDimension": storage::MAX_DIMENSION,
+            "maxBytes": storage::MAX_IMAGE_BYTES
+        }),
+    };
+    let result = native(capture_request);
     let mut restoration_error = None;
     for label in hidden {
         if let Some(window) = app.get_webview_window(&label)
@@ -293,7 +581,7 @@ fn capture(app: &AppHandle, destination: Option<DraftTarget>) -> Result<CaptureA
         }
         let bytes = storage::read_image(&path)?;
         let pending = PendingAttachment {
-            name: format!("{} · {}", selected.app_name, selected.title),
+            name: capture_attachment_name(&plan),
             data: bytes,
         };
         let storage = app.state::<StorageState>();
@@ -327,10 +615,13 @@ pub async fn platform_status(app: AppHandle) -> Result<PlatformStatus, String> {
     worker(move || {
         let status = native(json!({"action": "status"}))?;
         let state = app.state::<PlatformState>();
+        let snapshot = target_snapshot(&app)?;
         Ok(PlatformStatus {
             supported: status["supported"].as_bool().unwrap_or(false),
             permission_granted: status["permissionGranted"].as_bool().unwrap_or(false),
-            selected: state.selected.lock().map_err(|e| e.to_string())?.clone(),
+            selected: snapshot.selected,
+            auto_detected: snapshot.auto_detected,
+            capture_mode: snapshot.capture_mode,
             captures: app
                 .state::<StorageState>()
                 .0
@@ -374,10 +665,47 @@ pub async fn platform_select_window(
             .into_iter()
             .find(|window| window.id == window_id && window.pid == pid)
             .ok_or("A janela não está mais disponível. Atualize a lista.")?;
-        *state.selected.lock().map_err(|e| e.to_string())? = Some(selected.clone());
+        {
+            let mut target = state.target.lock().map_err(|e| e.to_string())?;
+            target.selected = Some(selected.clone());
+            target.auto_detected = false;
+        }
         #[cfg(target_os = "macos")]
         fit_overlay_to_screen(&app, Some(&selected));
+        emit_platform_updated(&app);
         Ok(selected)
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn platform_set_capture_mode(app: AppHandle, mode: CaptureMode) -> Result<CaptureMode, String> {
+    let state = app.state::<PlatformState>();
+    let _guard = begin(&state)?;
+    state.target.lock().map_err(|e| e.to_string())?.capture_mode = mode;
+    emit_platform_updated(&app);
+    Ok(mode)
+}
+
+#[tauri::command]
+pub async fn platform_auto_detect_target(app: AppHandle) -> Result<Option<WindowTarget>, String> {
+    worker(move || {
+        #[cfg(target_os = "macos")]
+        {
+            let state = app.state::<PlatformState>();
+            let _guard = begin(&state)?;
+            let resolved = refresh_auto_target_locked(&app, true)?;
+            if let Some(target) = resolved.as_ref() {
+                fit_overlay_to_screen(&app, Some(target));
+            }
+            emit_platform_updated(&app);
+            Ok(resolved)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = app;
+            native(json!({"action": "resolveTarget"})).map(|_| None)
+        }
     })
     .await
 }
@@ -414,9 +742,6 @@ pub fn platform_drag_icon(app: AppHandle) -> Result<(), String> {
 pub fn platform_set_icon_visible(app: AppHandle, visible: bool) -> Result<(), String> {
     let state = app.state::<PlatformState>();
     let _guard = begin(&state)?;
-    if visible {
-        selection(&app)?;
-    }
     let icon = app
         .get_webview_window("coplayer-icon")
         .ok_or("Ícone disponível apenas no macOS.")?;
@@ -508,6 +833,7 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
                 .lock()
                 .map_err(|e| e.to_string())? = Some(errors.join("; "));
         }
+        let _ = native(json!({"action": "observe"}));
         let bounds = query_screen_bounds(None).unwrap_or(ScreenBounds {
             x: 60.0,
             y: 60.0,
@@ -542,6 +868,16 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         .visible(false)
         .focused(false)
         .build()?;
+        let initial_app = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let state = initial_app.state::<PlatformState>();
+            if let Ok(_guard) = begin(&state)
+                && let Ok(Some(target)) = refresh_auto_target_locked(&initial_app, false)
+            {
+                fit_overlay_to_screen(&initial_app, Some(&target));
+                emit_platform_updated(&initial_app);
+            }
+        });
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -626,5 +962,173 @@ mod tests {
                 .is_none()
         );
         assert!(parse_screen_bounds(&json!({"x": 0.0, "y": 0.0})).is_none());
+    }
+
+    fn sample_window(
+        id: u32,
+        pid: i32,
+        app_name: &str,
+        title: &str,
+        w: f64,
+        h: f64,
+    ) -> WindowTarget {
+        WindowTarget {
+            id,
+            pid,
+            title: title.to_string(),
+            app_name: app_name.to_string(),
+            width: w,
+            height: h,
+        }
+    }
+
+    #[test]
+    fn capture_mode_defaults_to_window_and_serializes_camel_case() {
+        assert_eq!(CaptureMode::default(), CaptureMode::Window);
+        assert_eq!(
+            serde_json::to_value(CaptureMode::Window).unwrap(),
+            json!("window")
+        );
+        assert_eq!(
+            serde_json::to_value(CaptureMode::Display).unwrap(),
+            json!("display")
+        );
+        assert_eq!(
+            serde_json::from_value::<CaptureMode>(json!("display")).unwrap(),
+            CaptureMode::Display
+        );
+    }
+
+    #[test]
+    fn resolve_capture_request_requires_target_in_window_mode_and_allows_fallback_in_display_mode()
+    {
+        let win = sample_window(10, 42, "Victoria 3", "Victoria 3", 1920.0, 1080.0);
+        assert!(resolve_capture_request(CaptureMode::Window, None).is_err());
+        assert_eq!(
+            resolve_capture_request(CaptureMode::Window, Some(&win)).unwrap(),
+            CapturePlan::Window(win.clone())
+        );
+        assert_eq!(
+            resolve_capture_request(CaptureMode::Display, None).unwrap(),
+            CapturePlan::Display { hint: None }
+        );
+        assert_eq!(
+            resolve_capture_request(CaptureMode::Display, Some(&win)).unwrap(),
+            CapturePlan::Display { hint: Some(win) }
+        );
+    }
+
+    #[test]
+    fn capture_attachment_name_reflects_mode() {
+        let win = sample_window(10, 42, "Victoria 3", "Brasil 1836", 1920.0, 1080.0);
+        assert_eq!(
+            capture_attachment_name(&CapturePlan::Window(win.clone())),
+            "Victoria 3 · Brasil 1836"
+        );
+        assert_eq!(
+            capture_attachment_name(&CapturePlan::Display { hint: Some(win) }),
+            "Monitor inteiro"
+        );
+    }
+
+    #[test]
+    fn pick_auto_target_prioritizes_victoria3_and_ignores_browser_titles() {
+        let browser = sample_window(1, 100, "Safari", "Victoria 3 - Wiki", 1600.0, 1000.0);
+        let fixture_small = sample_window(2, 200, "Preview", "Toolbar", 300.0, 200.0);
+        let fixture_main = sample_window(3, 200, "Preview", "Fixture 1.2", 1600.0, 1100.0);
+        let vic3_main = sample_window(4, 300, "victoria3", "Victoria 3", 1920.0, 1080.0);
+
+        // Browser titled "Victoria 3 - Wiki" must NOT be mistaken for the game.
+        assert_eq!(
+            pick_auto_target(
+                &[browser.clone(), fixture_small.clone(), fixture_main.clone()],
+                Some(200)
+            ),
+            Some(fixture_main.clone())
+        );
+        // When Victoria 3 is running, it takes priority even if another app was frontmost.
+        assert_eq!(
+            pick_auto_target(
+                &[browser.clone(), fixture_main.clone(), vic3_main.clone()],
+                Some(100)
+            ),
+            Some(vic3_main.clone())
+        );
+        // Without Victoria 3 or matching frontmost PID, do not pick an unrelated background window.
+        assert_eq!(pick_auto_target(&[browser, fixture_main], None), None);
+    }
+
+    #[test]
+    fn should_auto_detect_preserves_manual_selection_unless_forced() {
+        let win = sample_window(10, 42, "Preview", "Fixture", 1200.0, 800.0);
+        let empty = TargetState::default();
+        assert!(should_auto_detect(&empty, false));
+
+        let auto = TargetState {
+            selected: Some(win.clone()),
+            auto_detected: true,
+            ..TargetState::default()
+        };
+        assert!(should_auto_detect(&auto, false));
+
+        let manual = TargetState {
+            selected: Some(win),
+            auto_detected: false,
+            ..TargetState::default()
+        };
+        assert!(!should_auto_detect(&manual, false));
+        assert!(should_auto_detect(&manual, true));
+    }
+
+    #[test]
+    fn resolve_focus_return_uses_previous_pid_for_overlay_hide_and_preserves_manual_toggle() {
+        let win = sample_window(10, 42, "Victoria 3", "Victoria 3", 1920.0, 1080.0);
+
+        let auto_with_prev = TargetState {
+            selected: Some(win.clone()),
+            auto_detected: true,
+            previous_pid: Some(99),
+            ..TargetState::default()
+        };
+        assert_eq!(
+            resolve_focus_return(&auto_with_prev, FocusReturnIntent::HideOverlay),
+            FocusReturnAction::Activate {
+                pid: 99,
+                strict: false
+            }
+        );
+        assert_eq!(
+            resolve_focus_return(&auto_with_prev, FocusReturnIntent::TogglePanel),
+            FocusReturnAction::Activate {
+                pid: 99,
+                strict: false
+            }
+        );
+
+        let manual = TargetState {
+            selected: Some(win),
+            auto_detected: false,
+            previous_pid: Some(99),
+            ..TargetState::default()
+        };
+        assert_eq!(
+            resolve_focus_return(&manual, FocusReturnIntent::HideOverlay),
+            FocusReturnAction::Activate {
+                pid: 99,
+                strict: false
+            }
+        );
+        assert_eq!(
+            resolve_focus_return(&manual, FocusReturnIntent::TogglePanel),
+            FocusReturnAction::Activate {
+                pid: 42,
+                strict: true
+            }
+        );
+
+        assert_eq!(
+            resolve_focus_return(&TargetState::default(), FocusReturnIntent::HideOverlay),
+            FocusReturnAction::HideApp
+        );
     }
 }
