@@ -35,12 +35,12 @@ onUnmounted(() => { mounted = false; unlisten.forEach((stop) => stop()); });
   <main v-else>
     <header>
       <span class="wordmark">coplayer<span aria-hidden="true">.</span></span>
-      <span class="stage">Capturas no chat · 1.2</span>
+      <span class="stage">Análise no chat · 1.3</span>
     </header>
     <section class="intro">
       <p class="eyebrow">LABORATÓRIO LOCAL</p>
       <h1>Cada partida, seu próprio contexto.</h1>
-      <p class="description">Campanhas, configuração de origem e rascunhos salvos neste dispositivo. Capture para o chat e registre mensagens localmente; a análise pela assinatura vem na próxima etapa.</p>
+      <p class="description">Capture para o chat da campanha e envie suas perguntas pela assinatura ChatGPT.</p>
       <p v-if="info" class="native-status" role="status">Núcleo conectado · {{ info.platform }} / {{ info.architecture }}</p>
       <p v-else-if="error" role="alert">{{ error }}</p>
       <p v-if="info?.platform === 'linux'" class="notice" role="status">Prova inicial Linux · 0.4 em andamento. Teste a janela, o teclado e a assinatura com imagens importadas. Captura, ícone flutuante e retorno de foco ao jogo ainda não estão implementados no Linux.</p>
@@ -56,7 +56,7 @@ onUnmounted(() => { mounted = false; unlisten.forEach((stop) => stop()); });
       <ProviderProof v-show="activeTab === 'provider'" />
       <PlatformProof v-show="activeTab === 'platform'" />
     </template>
-    <footer>Dados locais, sem sincronização. As provas técnicas ficam separadas das conversas. Envio integrado e histórico de análises pertencem à 1.3.</footer>
+    <footer>Histórico salvo neste dispositivo. As provas técnicas ficam separadas das conversas.</footer>
   </main>
 </template>
 

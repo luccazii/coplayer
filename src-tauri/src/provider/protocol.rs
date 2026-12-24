@@ -16,6 +16,8 @@ pub struct Analysis {
     pub image_count: usize,
     pub cancel_requested: bool,
     #[serde(skip)]
+    pub scoped_to_chat: bool,
+    #[serde(skip)]
     pub requires_shutdown: bool,
     #[serde(skip)]
     pub final_text: Option<String>,
