@@ -1,20 +1,30 @@
 <script setup lang="ts">
 import { ref } from "vue";
-import { dragIcon, togglePanel } from "../lib/platform";
+import { dragIcon, openPanel } from "../lib/platform";
 
 const error = ref("");
-async function openPanel() {
-  try {
-    await togglePanel();
-    error.value = "";
-  } catch (cause) {
-    error.value = String(cause);
-  }
+let origin: { x: number; y: number } | undefined;
+let dragged = false;
+
+function press(event: PointerEvent) {
+  if (event.button !== 0 || !event.isPrimary) return;
+  dragged = false;
+  origin = { x: event.screenX, y: event.screenY };
+  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
 }
-async function moveIcon(event: MouseEvent) {
-  if (event.button !== 0) return;
+
+function move(event: PointerEvent) {
+  if (!origin || !event.isPrimary || !(event.buttons & 1)) return;
+  if (Math.hypot(event.screenX - origin.x, event.screenY - origin.y) < 4) return;
+  origin = undefined;
+  dragged = true;
+  void run(dragIcon);
+}
+
+async function run(action: () => Promise<void>) {
+  error.value = "";
   try {
-    await dragIcon();
+    await action();
   } catch (cause) {
     error.value = String(cause);
   }
@@ -22,63 +32,63 @@ async function moveIcon(event: MouseEvent) {
 </script>
 
 <template>
-  <div class="floating-icon" :title="error || 'Coplayer · abrir/fechar overlay'">
-    <div class="drag-handle" title="Arraste para reposicionar" @mousedown="moveIcon" aria-hidden="true">⠿</div>
-    <button class="open-panel" type="button" aria-label="Abrir ou fechar overlay do Coplayer" @click="openPanel">
-      c<span>.</span>
-    </button>
-    <span v-if="error" class="icon-error" role="alert">!</span>
-  </div>
+  <button
+    type="button"
+    aria-label="Abrir overlay do Coplayer"
+    :title="error || 'Coplayer · Clique para abrir ou arraste para mover'"
+    @pointerdown="press"
+    @pointermove="move"
+    @lostpointercapture="origin = undefined"
+    @click="($event.detail === 0 || !dragged) && run(openPanel)"
+  >
+    <span class="face" aria-hidden="true"></span>
+    <span v-if="error" role="alert">!</span>
+  </button>
 </template>
 
 <style scoped>
-.floating-icon {
+button {
   position: fixed;
   inset: 0;
+  display: grid;
+  place-items: center;
+  background: transparent;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  cursor: grab;
+}
+button:active { cursor: grabbing; }
+button:focus-visible { outline-offset: -3px; }
+.face {
+  width: 38px;
+  height: 38px;
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  background: rgba(13, 18, 20, 0.88);
-  border: 1px solid rgba(56, 189, 248, 0.42);
-  border-radius: 14px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
-  user-select: none;
+  gap: 5px;
+  border-radius: 50%;
+  border: 1px solid #87d8ff;
+  background: radial-gradient(circle at 35% 12%, #304c64, #091321 60%);
+  box-shadow: inset 0 -2px 5px #168bff80, 0 1px 4px #0008;
+  pointer-events: none;
 }
-.drag-handle {
-  cursor: move;
-  color: #8fa3ad;
-  height: 23px;
-  width: 100%;
-  text-align: center;
-  font-size: 21px;
-  line-height: 20px;
+.face::before, .face::after {
+  content: "";
+  width: 4px;
+  height: 10px;
+  border-radius: 4px;
+  background: #e2fbff;
+  box-shadow: 0 0 5px #25c9ff, 0 0 10px #168bff;
 }
-.open-panel {
-  padding: 0;
-  margin: 0;
-  width: 50px;
-  height: 54px;
-  border: 0;
-  border-radius: 8px;
-  font-size: 36px;
-  line-height: 1;
-  font-weight: 700;
-  background: transparent;
-  color: #f1f5f7;
-  cursor: pointer;
-}
-.open-panel span {
-  color: #2da8ff;
-}
-.open-panel:focus-visible {
-  outline: 2px solid #38bdf8;
-  outline-offset: -4px;
-}
-.icon-error {
+button:hover .face { border-color: white; }
+[role="alert"] {
   position: absolute;
-  top: 1px;
-  right: 5px;
-  color: #fda4af;
+  right: 3px;
+  top: 2px;
+  color: #ff887d;
 }
 </style>

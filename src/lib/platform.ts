@@ -37,6 +37,7 @@ export const autoDetectCaptureTarget = () =>
   invoke<WindowTarget | null>("platform_auto_detect_target");
 export const captureWindow = () => invoke<CaptureArtifact>("platform_capture");
 export const togglePanel = () => invoke<void>("platform_toggle_panel");
+export const openPanel = () => invoke<void>("platform_open_panel");
 export const hideOverlay = () => invoke<void>("platform_hide_overlay");
 export const dragIcon = () => invoke<void>("platform_drag_icon");
 export const setIconVisible = (visible: boolean) => invoke<void>("platform_set_icon_visible", { visible });

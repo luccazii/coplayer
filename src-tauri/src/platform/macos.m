@@ -405,3 +405,10 @@ char *coplayer_platform_request(const char *input) {
 }
 
 void coplayer_platform_free(char *value) { free(value); }
+
+// Called synchronously during setup on the main thread.
+void coplayer_configure_icon(NSWindow *window, NSWindow *panel) {
+    window.level = panel.level + 1;
+    window.canHide = NO;
+    window.collectionBehavior |= NSWindowCollectionBehaviorFullScreenAuxiliary;
+}

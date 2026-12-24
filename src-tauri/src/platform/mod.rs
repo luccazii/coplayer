@@ -440,12 +440,16 @@ fn hide_overlay(app: &AppHandle) -> Result<(), String> {
 }
 
 fn toggle_panel(app: &AppHandle) -> Result<(), String> {
+    update_panel(app, true)
+}
+
+fn update_panel(app: &AppHandle, toggle: bool) -> Result<(), String> {
     let state = app.state::<PlatformState>();
     let _guard = begin(&state)?;
     let panel = app
         .get_webview_window("main")
         .ok_or("Painel indisponível.")?;
-    if panel.is_visible().map_err(|e| e.to_string())? {
+    if toggle && panel.is_visible().map_err(|e| e.to_string())? {
         hide_panel_surface(app, &panel, FocusReturnIntent::TogglePanel)?;
     } else {
         #[cfg(target_os = "macos")]
@@ -731,6 +735,11 @@ pub async fn platform_hide_overlay(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub async fn platform_open_panel(app: AppHandle) -> Result<(), String> {
+    worker(move || update_panel(&app, false)).await
+}
+
+#[tauri::command]
 pub fn platform_drag_icon(app: AppHandle) -> Result<(), String> {
     app.get_webview_window("coplayer-icon")
         .ok_or("Ícone indisponível.")?
@@ -840,24 +849,29 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
             width: 1280.0,
             height: 800.0,
         });
-        tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
-            .title("Coplayer")
-            .position(bounds.x, bounds.y)
-            .inner_size(bounds.width, bounds.height)
-            .transparent(true)
-            .decorations(false)
-            .shadow(false)
-            .resizable(false)
-            .visible(true)
-            .focused(true)
-            .build()?;
-        tauri::WebviewWindowBuilder::new(
+        let panel = tauri::WebviewWindowBuilder::new(
+            app,
+            "main",
+            tauri::WebviewUrl::App("index.html".into()),
+        )
+        .title("Coplayer")
+        .position(bounds.x, bounds.y)
+        .inner_size(bounds.width, bounds.height)
+        .transparent(true)
+        .decorations(false)
+        .shadow(false)
+        .resizable(false)
+        .always_on_top(true)
+        .visible(true)
+        .focused(true)
+        .build()?;
+        let icon = tauri::WebviewWindowBuilder::new(
             app,
             "coplayer-icon",
             tauri::WebviewUrl::App("index.html?surface=icon".into()),
         )
         .title("Coplayer · Ícone")
-        .inner_size(60.0, 92.0)
+        .inner_size(48.0, 48.0)
         .position(24.0, 140.0)
         .transparent(true)
         .decorations(false)
@@ -865,9 +879,17 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         .resizable(false)
         .always_on_top(true)
         .skip_taskbar(true)
-        .visible(false)
+        .visible_on_all_workspaces(true)
+        .accept_first_mouse(true)
+        .focusable(false)
         .focused(false)
+        .visible(true)
         .build()?;
+        unsafe extern "C" {
+            fn coplayer_configure_icon(window: *mut std::ffi::c_void, panel: *mut std::ffi::c_void);
+        }
+        // SAFETY: setup runs on the main thread and both windows are live.
+        unsafe { coplayer_configure_icon(icon.ns_window()?, panel.ns_window()?) };
         let initial_app = app.clone();
         tauri::async_runtime::spawn_blocking(move || {
             let state = initial_app.state::<PlatformState>();

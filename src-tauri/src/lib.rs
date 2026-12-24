@@ -53,6 +53,7 @@ pub fn run() {
             platform::platform_auto_detect_target,
             platform::platform_capture,
             platform::platform_toggle_panel,
+            platform::platform_open_panel,
             platform::platform_hide_overlay,
             platform::platform_drag_icon,
             platform::platform_set_icon_visible,
