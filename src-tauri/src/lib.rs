@@ -30,6 +30,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_app_info,
+            commands::app_quit,
             commands::campaign_workspace,
             commands::campaign_create,
             commands::campaign_select,
@@ -50,6 +51,7 @@ pub fn run() {
             platform::platform_select_window,
             platform::platform_capture,
             platform::platform_toggle_panel,
+            platform::platform_hide_overlay,
             platform::platform_drag_icon,
             platform::platform_set_icon_visible,
             platform::platform_remove_capture,
@@ -69,6 +71,13 @@ pub fn run() {
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 tauri::async_runtime::block_on(app.state::<provider::ProviderState>().shutdown());
+            }
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event
+                && let Some(panel) = app.get_webview_window("main")
+            {
+                let _ = panel.show();
+                let _ = panel.set_focus();
             }
         });
 }

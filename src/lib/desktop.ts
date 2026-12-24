@@ -5,6 +5,7 @@ export interface AppInfo {
   version: string;
   platform: string;
   architecture: string;
+  overlayTransparent: boolean;
 }
 
 export function isDesktop(): boolean {
@@ -13,4 +14,8 @@ export function isDesktop(): boolean {
 
 export function getAppInfo(): Promise<AppInfo> {
   return invoke<AppInfo>("get_app_info");
+}
+
+export function quitApp(): Promise<void> {
+  return invoke<void>("app_quit");
 }

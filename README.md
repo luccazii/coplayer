@@ -25,6 +25,7 @@ Pré-requisitos, verificações e limites da base em [Desenvolvimento local](doc
 | Documento | Finalidade |
 | --- | --- |
 | [Plano por subfases](docs/implementation-plan.md) | Entregas, dependências, critérios de conclusão e evidências de execução |
+| [Referências de interface](docs/interface-reference.md) | Referência ativa do overlay compacto ([PR #23](docs/referencias/overlay-compacto/overlay-releitura.jpg) / [PR #5](docs/referencias/overlay-compacto/overlay.png)) e exploração preservada de tela inteira |
 | [Desenvolvimento local](docs/development.md) | Ambiente, comandos e limites entre componentes |
 | [Prova de assinatura](docs/runtime-proof.md) | Runtime fixado, autenticação isolada, imagens e estados terminais |
 | [Contratos da base local](docs/core-contracts.md) | Anexos persistentes, IPC, limites, recuperação e manifesto de runtime |

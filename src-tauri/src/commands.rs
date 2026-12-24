@@ -27,6 +27,7 @@ pub struct AppInfo {
     version: &'static str,
     platform: &'static str,
     architecture: &'static str,
+    overlay_transparent: bool,
 }
 
 #[tauri::command]
@@ -36,7 +37,13 @@ pub fn get_app_info() -> AppInfo {
         version: env!("CARGO_PKG_VERSION"),
         platform: std::env::consts::OS,
         architecture: std::env::consts::ARCH,
+        overlay_transparent: cfg!(target_os = "macos"),
     }
+}
+
+#[tauri::command]
+pub fn app_quit(app: AppHandle) {
+    app.exit(0);
 }
 
 use crate::campaign::{
