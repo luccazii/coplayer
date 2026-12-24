@@ -3,11 +3,14 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { quitApp, type AppInfo } from "../lib/desktop";
 import { bindDialogLightDismiss } from "../lib/dialog";
 import {
+  autoDetectCaptureTarget,
   listCaptureWindows,
   requestScreenPermission,
   selectCaptureWindow,
+  setCaptureMode,
   setIconVisible,
   togglePanel,
+  type CaptureMode,
   type PlatformStatus,
   type WindowTarget,
 } from "../lib/platform";
@@ -100,6 +103,17 @@ async function selectWindow() {
   emit("refreshPlatform");
 }
 
+async function chooseCaptureMode(mode: CaptureMode) {
+  if (props.platform?.captureMode === mode) return;
+  await setCaptureMode(mode);
+  emit("refreshPlatform");
+}
+
+async function detectTarget() {
+  await autoDetectCaptureTarget();
+  await refreshWindows();
+}
+
 async function copyLoginLink() {
   const url = props.provider?.loginUrl;
   if (!url) return;
@@ -117,6 +131,9 @@ async function open(tab: "settings" | "proofs" = "settings") {
   activeTab.value = tab;
   error.value = "";
   dialog.value?.showModal();
+  if (props.desktop) {
+    emit("refreshPlatform");
+  }
   if (props.desktop && props.platform?.permissionGranted) {
     try {
       windows.value = await listCaptureWindows();
@@ -288,6 +305,34 @@ defineExpose({ open, close });
           Prova inicial Linux · 0.4 em andamento. Captura, ícone flutuante e retorno de foco ainda não estão implementados no Linux.
         </p>
         <template v-else-if="platform?.supported">
+          <fieldset class="mode-fieldset">
+            <legend>Modo de captura</legend>
+            <div class="mode-options">
+              <button
+                type="button"
+                class="mode-btn"
+                :aria-pressed="platform.captureMode === 'window'"
+                :disabled="busy"
+                @click="run(() => chooseCaptureMode('window'))"
+              >
+                Janela do jogo (padrão)
+              </button>
+              <button
+                type="button"
+                class="mode-btn"
+                :aria-pressed="platform.captureMode === 'display'"
+                :disabled="busy"
+                @click="run(() => chooseCaptureMode('display'))"
+              >
+                Monitor inteiro
+              </button>
+            </div>
+          </fieldset>
+
+          <p v-if="platform.captureMode === 'display'" role="note" class="privacy-warning">
+            <strong>Aviso de privacidade:</strong> no modo Monitor inteiro, notificações do sistema e outras janelas visíveis nesse monitor entram na captura enviada ao provedor. O overlay e o ícone do Coplayer continuam excluídos da imagem.
+          </p>
+
           <div class="action-row">
             <button
               v-if="!platform.permissionGranted"
@@ -301,6 +346,14 @@ defineExpose({ open, close });
             <button
               type="button"
               class="secondary-btn"
+              :disabled="busy || !platform.permissionGranted"
+              @click="run(detectTarget)"
+            >
+              Detectar automaticamente
+            </button>
+            <button
+              type="button"
+              class="secondary-btn"
               :disabled="busy"
               @click="run(refreshWindows)"
             >
@@ -308,7 +361,13 @@ defineExpose({ open, close });
             </button>
           </div>
 
-          <label for="ov-capture-target">Janela do jogo</label>
+          <label for="ov-capture-target">
+            {{
+              platform.captureMode === "display"
+                ? "Janela de referência do monitor (opcional)"
+                : "Janela do jogo"
+            }}
+          </label>
           <select
             id="ov-capture-target"
             v-model="selectedKey"
@@ -323,15 +382,24 @@ defineExpose({ open, close });
             </option>
           </select>
 
-          <p v-if="platform.selected" class="selected-note">
-            Alvo ativo: {{ platform.selected.appName }} · {{ platform.selected.title }}
+          <p v-if="platform.captureMode === 'display'" class="selected-note">
+            Modo ativo: Monitor inteiro (Coplayer excluído)<template v-if="platform.selected">
+              · monitor de {{ platform.selected.appName }}{{ platform.autoDetected ? " (automático)" : "" }}
+            </template>
+          </p>
+          <p v-else-if="platform.selected" class="selected-note">
+            Alvo ativo: {{ platform.selected.appName }} · {{ platform.selected.title }} ·
+            {{ platform.autoDetected ? "detectado automaticamente" : "selecionado manualmente" }}
+          </p>
+          <p v-else class="muted">
+            Abra o overlay com <kbd>⌘⇧Espaço</kbd> sobre o jogo para detectar o alvo automaticamente ou escolha uma janela acima.
           </p>
 
           <div class="action-row">
             <button
               type="button"
               class="secondary-btn"
-              :disabled="busy || !platform.selected"
+              :disabled="busy"
               @click="run(async () => { await setIconVisible(!platform?.iconVisible); emit('refreshPlatform'); })"
             >
               {{ platform.iconVisible ? "Ocultar ícone flutuante" : "Mostrar ícone flutuante" }}
@@ -339,7 +407,7 @@ defineExpose({ open, close });
             <button
               type="button"
               class="secondary-btn"
-              :disabled="busy || !platform.selected"
+              :disabled="busy"
               @click="run(async () => { close(); await togglePanel(); })"
             >
               Voltar ao jogo
@@ -517,6 +585,52 @@ textarea {
   margin: 0;
   font-size: 12px;
   color: #7dd3fc;
+}
+.mode-fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mode-fieldset legend {
+  padding: 0;
+  font-size: 12px;
+  color: #d5e0e5;
+}
+.mode-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.mode-btn {
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  color: #c7d5dc;
+  font-size: 12px;
+  font-weight: 500;
+  text-align: center;
+}
+.mode-btn[aria-pressed="true"] {
+  border-color: rgba(56, 189, 248, 0.6);
+  background: rgba(45, 168, 255, 0.18);
+  color: #f1f5f7;
+}
+.mode-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+}
+.privacy-warning {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  background: rgba(120, 53, 15, 0.28);
+  color: #fde68a;
+  font-size: 12px;
+  line-height: 1.5;
 }
 .shortcuts-line kbd {
   padding: 2px 5px;

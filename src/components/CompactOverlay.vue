@@ -111,10 +111,48 @@ const canCaptureNow = computed(
     props.desktop &&
     !!platform.value?.supported &&
     !!platform.value.permissionGranted &&
-    !!platform.value.selected &&
+    (platform.value.captureMode === "display" || !!platform.value.selected) &&
     !!target.value &&
     !atAttachmentLimit.value,
 );
+const captureStatusReady = computed(
+  () =>
+    !!platform.value?.supported &&
+    !!platform.value.permissionGranted &&
+    (platform.value.captureMode === "display" || !!platform.value.selected),
+);
+const captureStatusLabel = computed(() => {
+  if (props.info?.platform === "linux") return "Captura Linux pendente";
+  if (!platform.value?.supported) return "Selecionar janela";
+  if (!platform.value.permissionGranted) return "Permitir captura de tela";
+  if (platform.value.captureMode === "display") return "Monitor inteiro";
+  if (platform.value.selected) {
+    return platform.value.autoDetected
+      ? `${platform.value.selected.appName} · automático`
+      : platform.value.selected.appName;
+  }
+  return "Selecionar janela";
+});
+const cameraTooltip = computed(() => {
+  if (!props.desktop || !platform.value?.supported) {
+    return "Configurar captura nas configurações (⚙)";
+  }
+  if (!platform.value.permissionGranted) {
+    return "Configurar permissão de captura (⚙)";
+  }
+  if (atAttachmentLimit.value) {
+    return "Limite de capturas atingido neste rascunho";
+  }
+  if (platform.value.captureMode === "display") {
+    return "Capturar monitor inteiro (Coplayer oculto) (⌘⇧9)";
+  }
+  if (platform.value.selected) {
+    return platform.value.autoDetected
+      ? `Capturar ${platform.value.selected.appName} · automático (⌘⇧9)`
+      : `Capturar ${platform.value.selected.appName} (⌘⇧9)`;
+  }
+  return "Configurar janela de captura (⚙)";
+});
 const activeModelName = computed(
   () => provider.value?.models.find((item) => item.id === model.value)?.name ?? "Modelo pronto",
 );
@@ -257,6 +295,10 @@ function rememberCapture(event: ChatCaptureEvent) {
 }
 
 async function handleCameraClick() {
+  if (atAttachmentLimit.value) {
+    notice.value = "Limite de anexos atingido para este rascunho.";
+    return;
+  }
   if (!canCaptureNow.value) {
     settingsDialog.value?.open("settings");
     return;
@@ -440,6 +482,9 @@ onMounted(async () => {
       }),
       await webview.listen<string>("platform-error", (event) => {
         error.value = event.payload;
+      }),
+      await webview.listen("platform-updated", () => {
+        void refreshPlatform();
       }),
     ]) {
       if (disposed) stop();
@@ -698,17 +743,14 @@ onUnmounted(() => {
       <div class="panel-divider"></div>
 
       <div class="status-links">
-        <button type="button" class="status-link" @click="settingsDialog?.open('settings')">
-          <span class="status-dot" :class="{ ok: !!platform?.selected }"></span>
-          <span class="status-text">
-            {{
-              platform?.selected
-                ? platform.selected.appName
-                : info?.platform === "linux"
-                  ? "Captura Linux pendente"
-                  : "Selecionar janela"
-            }}
-          </span>
+        <button
+          type="button"
+          class="status-link"
+          :title="cameraTooltip"
+          @click="settingsDialog?.open('settings')"
+        >
+          <span class="status-dot" :class="{ ok: captureStatusReady }"></span>
+          <span class="status-text">{{ captureStatusLabel }}</span>
         </button>
         <button type="button" class="status-link" @click="settingsDialog?.open('settings')">
           <span class="status-dot" :class="{ ok: !!provider?.authenticated }"></span>
@@ -959,12 +1001,8 @@ onUnmounted(() => {
           type="button"
           class="bar-icon-btn"
           :disabled="busy || !desktop || !activeChat"
-          :title="
-            canCaptureNow
-              ? 'Capturar janela do jogo para este chat (⌘⇧9)'
-              : 'Configurar permissão ou janela de captura'
-          "
-          aria-label="Capturar tela do jogo para este chat"
+          :title="cameraTooltip"
+          :aria-label="cameraTooltip"
           @click="handleCameraClick"
         >
           <OverlayIcons name="camera" :size="18" />

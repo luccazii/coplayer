@@ -12,10 +12,14 @@ export interface WindowTarget {
 import type { Attachment } from "./attachments";
 export type CaptureArtifact = Attachment;
 
+export type CaptureMode = "window" | "display";
+
 export interface PlatformStatus {
   supported: boolean;
   permissionGranted: boolean;
   selected: WindowTarget | null;
+  autoDetected: boolean;
+  captureMode: CaptureMode;
   captures: CaptureArtifact[];
   busy: boolean;
   iconVisible: boolean;
@@ -27,6 +31,10 @@ export const requestScreenPermission = () => invoke<void>("platform_request_perm
 export const listCaptureWindows = () => invoke<WindowTarget[]>("platform_list_windows");
 export const selectCaptureWindow = (target: WindowTarget) =>
   invoke<WindowTarget>("platform_select_window", { windowId: target.id, pid: target.pid });
+export const setCaptureMode = (mode: CaptureMode) =>
+  invoke<CaptureMode>("platform_set_capture_mode", { mode });
+export const autoDetectCaptureTarget = () =>
+  invoke<WindowTarget | null>("platform_auto_detect_target");
 export const captureWindow = () => invoke<CaptureArtifact>("platform_capture");
 export const togglePanel = () => invoke<void>("platform_toggle_panel");
 export const hideOverlay = () => invoke<void>("platform_hide_overlay");

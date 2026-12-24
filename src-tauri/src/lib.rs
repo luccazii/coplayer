@@ -49,6 +49,8 @@ pub fn run() {
             platform::platform_request_permission,
             platform::platform_list_windows,
             platform::platform_select_window,
+            platform::platform_set_capture_mode,
+            platform::platform_auto_detect_target,
             platform::platform_capture,
             platform::platform_toggle_panel,
             platform::platform_hide_overlay,
@@ -73,11 +75,8 @@ pub fn run() {
                 tauri::async_runtime::block_on(app.state::<provider::ProviderState>().shutdown());
             }
             #[cfg(target_os = "macos")]
-            if let tauri::RunEvent::Reopen { .. } = event
-                && let Some(panel) = app.get_webview_window("main")
-            {
-                let _ = panel.show();
-                let _ = panel.set_focus();
+            if let tauri::RunEvent::Reopen { .. } = event {
+                platform::reopen_overlay(app);
             }
         });
 }
