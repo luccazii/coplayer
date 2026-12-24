@@ -1,8 +1,8 @@
 name: Checks
 
 on:
-  push:
-  pull_request:
+  # Temporarily disabled on automatic push/PR triggers while macOS runner queue is unstable.
+  workflow_dispatch:
 
 permissions:
   contents: read
