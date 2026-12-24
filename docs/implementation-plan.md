@@ -76,6 +76,15 @@ Testes automatizados focam regras e contratos; simuladores servem a cenários de
 
 ## Registro de execução
 
+### Conexão automática do runtime Codex em segundo plano ao abrir
+
+- **Base Git (2026-12-24):** implementado na branch `feat/auto-connect-runtime`, criada a partir de `origin/main` (`0c3b38e`), preservando alterações locais não relacionadas de assinatura macOS fora deste PR.
+- **Núcleo Rust (`src-tauri/src/provider/mod.rs`, `src-tauri/src/lib.rs`):** adicionada inicialização assíncrona única do runtime empacotado em segundo plano no `setup` via `provider::spawn_auto_start` (`tauri::async_runtime::spawn` + `ProviderState::start_if_initial`), sem bloquear a abertura da janela nem o carregamento do workspace. O auto-start só executa no estado inicial (`epoch == 0` e `runtime == "stopped"`), nunca reenvia análises, nunca abre o navegador de login sozinho e não sobrescreve um encerramento manual (`provider_stop`) com estado `failed` se o usuário interromper a inicialização em andamento. Evento `provider-updated` emitido à janela principal nas transições de conexão/encerramento.
+- **Interface Vue (`src/components/CompactOverlay.vue`, `src/components/OverlaySettingsDialog.vue`) e contrato (`docs/core-contracts.md`):** painel direito (`F2`) e modal de configurações exibem `Conectando…` (com indicador pulsante respeitando `prefers-reduced-motion`) e `Falha ao conectar` / `Falha na conexão` com tooltip da mensagem do provedor; o overlay ouve `provider-updated` e evita empilhamento de timers de polling. Contrato em `docs/core-contracts.md` atualizado para refletir a inicialização automática em segundo plano preservando a proibição de reenvio automático.
+- **Gates automatizados:** `npm run build` (`vue-tsc`, `tsc`, `vite build`), `node --test scripts/test-markdown.mjs` (**7 testes**), `npm run check:rust` (`cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`), `npm run test:rust` (**43 testes**, incluindo 2 novos testes unitários de `should_auto_start` e `apply_start_failure`) e `npm run build:desktop` passaram. Bundle macOS ARM64 de **235,76 MiB**, mínimo macOS 14+ e runtime `0.159.3` verificados por `verify:bundle`.
+- **Inspeção nativa inicial:** `Coplayer.app` abriu nativamente (PID 75806) e iniciou automaticamente em segundo plano o processo empacotado `Contents/Resources/runtime/codex app-server --listen stdio://` (PID 75821) sem interação do jogador; ao encerrar via Quit, ambos os processos finalizaram de forma limpa, sem processo órfão.
+- **Limites:** esta melhoria cobre a inicialização em segundo plano do runtime e o feedback de conexão na interface; não substitui a validação interativa da assinatura pelo jogador nem conclui sozinha os checklists pendentes da 1.3 (#22), 1.4 (#21) ou Legion/Gaming Mode (#16).
+
 ### Estilização Markdown das respostas e exibição completa na conversa ativa
 
 - **Base Git (2026-12-24):** implementado na branch `feat/markdown-responses`, criada a partir de `origin/main` (`488ac50`), preservando alterações locais não relacionadas de assinatura macOS fora deste PR.

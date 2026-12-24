@@ -96,6 +96,7 @@ const target = computed<DraftTarget | null>(() =>
 );
 const dirty = computed(() => !!activeChat.value && activeChat.value.draft !== draft.value);
 const ready = computed(() => provider.value?.runtime === "ready");
+const providerStarting = computed(() => provider.value?.runtime === "starting");
 const canSend = computed(
   () => !!model.value && ready.value && !!provider.value?.authenticated && !provider.value.busy,
 );
@@ -158,6 +159,15 @@ const cameraTooltip = computed(() => {
 });
 const activeModelName = computed(
   () => provider.value?.models.find((item) => item.id === model.value)?.name ?? "Modelo pronto",
+);
+const providerStatusLabel = computed(() => {
+  if (provider.value?.authenticated) return activeModelName.value;
+  if (providerStarting.value) return "Conectando…";
+  if (provider.value?.runtime === "failed") return "Falha ao conectar";
+  return "Conectar assinatura";
+});
+const providerStatusTooltip = computed(
+  () => provider.value?.message || "Configurar assinatura ChatGPT (⚙)",
 );
 const activeAnalysisMessage = computed(
   () => workspace.value?.messages.find((item) => analysisActive(item.analysis)) ?? null,
@@ -422,6 +432,7 @@ async function refreshPlatform() {
 
 async function refreshProviderAndAnalysis() {
   if (!props.desktop || disposed) return;
+  clearTimeout(pollTimer);
   try {
     const status = await providerStatus();
     if (disposed) return;
@@ -453,7 +464,10 @@ async function refreshProviderAndAnalysis() {
   } catch {
     // Polling errors stay non-blocking; explicit user actions surface errors immediately.
   } finally {
-    if (!disposed) pollTimer = setTimeout(refreshProviderAndAnalysis, 650);
+    if (!disposed) {
+      clearTimeout(pollTimer);
+      pollTimer = setTimeout(refreshProviderAndAnalysis, 650);
+    }
   }
 }
 
@@ -544,6 +558,9 @@ onMounted(async () => {
       }),
       await webview.listen("platform-updated", () => {
         void refreshPlatform();
+      }),
+      await webview.listen("provider-updated", () => {
+        void refreshProviderAndAnalysis();
       }),
     ]) {
       if (disposed) stop();
@@ -811,11 +828,21 @@ onUnmounted(() => {
           <span class="status-dot" :class="{ ok: captureStatusReady }"></span>
           <span class="status-text">{{ captureStatusLabel }}</span>
         </button>
-        <button type="button" class="status-link" @click="settingsDialog?.open('settings')">
-          <span class="status-dot" :class="{ ok: !!provider?.authenticated }"></span>
-          <span class="status-text">
-            {{ provider?.authenticated ? activeModelName : "Conectar assinatura" }}
-          </span>
+        <button
+          type="button"
+          class="status-link"
+          :title="providerStatusTooltip"
+          @click="settingsDialog?.open('settings')"
+        >
+          <span
+            class="status-dot"
+            :class="{
+              ok: !!provider?.authenticated,
+              connecting: providerStarting,
+              failed: provider?.runtime === 'failed',
+            }"
+          ></span>
+          <span class="status-text">{{ providerStatusLabel }}</span>
         </button>
       </div>
     </aside>
@@ -1174,7 +1201,9 @@ onUnmounted(() => {
           :title="
             canSend
               ? 'Enviar ao ChatGPT pela assinatura'
-              : 'Conecte sua assinatura ChatGPT nas configurações (⚙)'
+              : providerStarting
+                ? 'Conectando assinatura ChatGPT em segundo plano…'
+                : 'Conecte sua assinatura ChatGPT nas configurações (⚙)'
           "
           aria-label="Enviar ao ChatGPT"
           @click="run(() => submitMessage(true))"
@@ -1459,7 +1488,8 @@ onUnmounted(() => {
 }
 @media (prefers-reduced-motion: no-preference) {
   .active-dot.pulsing,
-  .card-dot.pulsing {
+  .card-dot.pulsing,
+  .status-dot.connecting {
     animation: pulse-dot 1.15s ease-in-out infinite alternate;
   }
 }
@@ -1695,6 +1725,14 @@ onUnmounted(() => {
 .status-dot.ok {
   background: #2da8ff;
   box-shadow: 0 0 8px rgba(45, 168, 255, 0.75);
+}
+.status-dot.connecting {
+  background: #38bdf8;
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.7);
+}
+.status-dot.failed {
+  background: #fb7185;
+  box-shadow: 0 0 8px rgba(251, 113, 133, 0.7);
 }
 .status-text {
   overflow: hidden;

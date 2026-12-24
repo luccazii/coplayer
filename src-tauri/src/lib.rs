@@ -15,6 +15,7 @@ pub fn run() {
                 storage::Store::open(&root)?,
             )));
             platform::setup(app.handle())?;
+            provider::spawn_auto_start(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {

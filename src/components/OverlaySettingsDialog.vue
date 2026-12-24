@@ -200,8 +200,23 @@ defineExpose({ open, close });
       <section class="settings-card" aria-labelledby="settings-auth-title">
         <div class="card-head">
           <h2 id="settings-auth-title">Assinatura ChatGPT</h2>
-          <span class="pill" :class="{ online: provider?.authenticated }">
-            {{ provider?.authenticated ? "Conectada" : "Desconectada" }}
+          <span
+            class="pill"
+            :class="{
+              online: provider?.authenticated,
+              connecting: provider?.runtime === 'starting',
+              failed: provider?.runtime === 'failed',
+            }"
+          >
+            {{
+              provider?.authenticated
+                ? "Conectada"
+                : provider?.runtime === "starting"
+                  ? "Conectando…"
+                  : provider?.runtime === "failed"
+                    ? "Falha na conexão"
+                    : "Desconectada"
+            }}
           </span>
         </div>
         <p class="muted" role="status">{{ provider?.message ?? "Consultando conexão…" }}</p>
@@ -214,7 +229,7 @@ defineExpose({ open, close });
             :disabled="busy || provider?.runtime === 'starting'"
             @click="run(async () => { await providerStart(); emit('refreshProvider'); })"
           >
-            Iniciar conexão
+            {{ provider?.runtime === "starting" ? "Conectando…" : "Iniciar conexão" }}
           </button>
           <button
             v-if="ready && !provider?.loginPending"
@@ -544,6 +559,16 @@ h2 {
   border-color: rgba(56, 189, 248, 0.55);
   background: rgba(45, 168, 255, 0.16);
   color: #7dd3fc;
+}
+.pill.connecting {
+  border-color: rgba(56, 189, 248, 0.42);
+  background: rgba(45, 168, 255, 0.1);
+  color: #bae6fd;
+}
+.pill.failed {
+  border-color: rgba(251, 113, 133, 0.45);
+  background: rgba(127, 29, 29, 0.3);
+  color: #fecdd3;
 }
 .action-row {
   display: flex;

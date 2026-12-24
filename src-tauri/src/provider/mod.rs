@@ -14,7 +14,7 @@ use std::{
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
 #[derive(Deserialize)]
@@ -228,6 +228,16 @@ async fn session(state: &ProviderState) -> Result<(Arc<Rpc>, u64), String> {
     ))
 }
 
+fn emit_updated(app: &AppHandle) {
+    let _ = app.emit_to("main", "provider-updated", ());
+}
+
+pub fn spawn_auto_start(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let _ = app.state::<ProviderState>().start_if_initial(&app).await;
+    });
+}
+
 #[tauri::command]
 pub async fn provider_status(state: State<'_, ProviderState>) -> Result<ProviderStatus, String> {
     Ok(state.inner.lock().await.status_snapshot())
@@ -238,29 +248,66 @@ pub async fn provider_start(
     app: AppHandle,
     state: State<'_, ProviderState>,
 ) -> Result<ProviderStatus, String> {
-    let _operation = state.operation.lock().await;
-    {
-        let inner = state.inner.lock().await;
-        if inner.status.runtime == "ready" {
-            return Ok(inner.status_snapshot());
+    state.start(&app).await
+}
+
+impl ProviderState {
+    pub(crate) async fn start(&self, app: &AppHandle) -> Result<ProviderStatus, String> {
+        let _operation = self.operation.lock().await;
+        {
+            let inner = self.inner.lock().await;
+            if inner.status.runtime == "ready" {
+                return Ok(inner.status_snapshot());
+            }
         }
+        self.start_locked(app).await
     }
-    stop_inner(&state).await;
-    let epoch = {
-        let mut inner = state.inner.lock().await;
-        inner.status.runtime = "starting".into();
-        inner.status.message = "Verificando o runtime e iniciando conexão isolada…".into();
-        inner.epoch
-    };
-    let result = start_inner(&app, &state, epoch).await;
-    if let Err(error) = result {
-        stop_inner(&state).await;
-        let mut inner = state.inner.lock().await;
+
+    pub(crate) async fn start_if_initial(&self, app: &AppHandle) -> Result<ProviderStatus, String> {
+        let _operation = self.operation.lock().await;
+        {
+            let inner = self.inner.lock().await;
+            if !should_auto_start(&inner) {
+                return Ok(inner.status_snapshot());
+            }
+        }
+        self.start_locked(app).await
+    }
+
+    async fn start_locked(&self, app: &AppHandle) -> Result<ProviderStatus, String> {
+        stop_inner(self).await;
+        let epoch = {
+            let mut inner = self.inner.lock().await;
+            inner.status.runtime = "starting".into();
+            inner.status.message = "Verificando o runtime e iniciando conexão isolada…".into();
+            inner.epoch
+        };
+        emit_updated(app);
+        let result = start_inner(app, self, epoch).await;
+        if let Err(error) = result {
+            let should_mark_failed = { self.inner.lock().await.epoch == epoch };
+            if should_mark_failed {
+                stop_inner(self).await;
+                let mut inner = self.inner.lock().await;
+                apply_start_failure(&mut inner, epoch + 1, &error);
+            }
+            emit_updated(app);
+            return Err(error);
+        }
+        emit_updated(app);
+        Ok(self.inner.lock().await.status_snapshot())
+    }
+}
+
+fn should_auto_start(inner: &Inner) -> bool {
+    inner.epoch == 0 && inner.status.runtime == "stopped"
+}
+
+fn apply_start_failure(inner: &mut Inner, expected_epoch: u64, error: &str) {
+    if inner.epoch == expected_epoch {
         inner.status.runtime = "failed".into();
-        inner.status.message = error.clone();
-        return Err(error);
+        inner.status.message = error.to_owned();
     }
-    Ok(state.inner.lock().await.status_snapshot())
 }
 
 async fn start_inner(app: &AppHandle, state: &ProviderState, epoch: u64) -> Result<(), String> {
@@ -904,9 +951,10 @@ async fn stop_inner(state: &ProviderState) {
 }
 
 #[tauri::command]
-pub async fn provider_stop(state: State<'_, ProviderState>) -> Result<(), String> {
+pub async fn provider_stop(app: AppHandle, state: State<'_, ProviderState>) -> Result<(), String> {
     // Do not wait for the operation mutex: stop must interrupt an RPC timeout.
     stop_inner(&state).await;
+    emit_updated(&app);
     Ok(())
 }
 
@@ -972,5 +1020,40 @@ mod tests {
         ] {
             assert!(!valid_login_url(url));
         }
+    }
+
+    #[tokio::test]
+    async fn auto_start_only_runs_for_initial_stopped_state() {
+        let state = ProviderState::default();
+        {
+            let inner = state.inner.lock().await;
+            assert!(should_auto_start(&inner));
+        }
+
+        state.shutdown().await;
+        let inner = state.inner.lock().await;
+        assert_eq!(inner.status.runtime, "stopped");
+        assert!(!should_auto_start(&inner));
+    }
+
+    #[test]
+    fn start_failure_does_not_override_manual_stop() {
+        let mut inner = Inner {
+            epoch: 2,
+            status: ProviderStatus {
+                runtime: "stopped".into(),
+                message: "Runtime encerrado.".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        apply_start_failure(&mut inner, 1, "Falha atrasada");
+        assert_eq!(inner.status.runtime, "stopped");
+        assert_eq!(inner.status.message, "Runtime encerrado.");
+
+        apply_start_failure(&mut inner, 2, "Falha atual");
+        assert_eq!(inner.status.runtime, "failed");
+        assert_eq!(inner.status.message, "Falha atual");
     }
 }
