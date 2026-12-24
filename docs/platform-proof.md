@@ -9,7 +9,7 @@ Implementação experimental de captura, painel e foco. O armazenamento e o DTO 
 - A prova requer macOS 14 ou posterior. O status distingue disponibilidade da API e autorização de Gravação da Tela.
 - A seleção identifica uma janela por `windowID` e PID. A lista exclui janelas do Coplayer, áreas pequenas e camadas auxiliares. A captura consulta novamente o sistema e rejeita alvo desaparecido ou identidade divergente.
 - `SCContentFilter(desktopIndependentWindow:)` captura apenas a janela escolhida. Antes de capturar, Rust oculta todas as superfícies Coplayer; após sucesso ou falha, restaura as superfícies e abre o painel. O cursor fica excluído.
-- O ícone flutuante nasce oculto e é ativado explicitamente. O puxador superior permite reposicioná-lo. O painel fica acima das janelas comuns enquanto o ícone está ativo.
+- O ícone flutuante aparece ao iniciar o Coplayer no macOS. Arraste o próprio ícone para reposicioná-lo ou clique para abrir o painel. É possível ocultar o ícone nas configurações. O painel fica acima das janelas comuns enquanto o ícone está ativo.
 - `⌘⇧Espaço` abre/fecha o painel; `⌘⇧9` captura. Colisões de registro aparecem na interface, mantendo os botões disponíveis. A captura nunca chama o provedor.
 - Fechar o painel com ícone ativo deve ocultá-lo e ativar o aplicativo selecionado. Sem ícone ativo, fechar a janela encerra o aplicativo. `⌘Q` continua sendo a saída completa.
 
@@ -31,7 +31,7 @@ Verificação nativa preliminar pode usar uma janela sintética com marcadores c
 
 1. Abrir o bundle e conferir disponibilidade/estado de permissão, incluindo recusa.
 2. Autorizar quando necessário, listar e selecionar a janela sintética.
-3. Ativar ícone, movê-lo, abrir/fechar painel por clique e atalho e observar o foco.
+3. Fechar o painel com Esc, arrastar o ícone sem abrir o painel, clicar para abrir e repetir o clique sem fechar. Alternar pelo atalho e observar o foco. Ocultar e reexibir o ícone nas configurações.
 4. Sobrepor o Coplayer à janela de teste; capturar pelo botão e pelo atalho. Conferir somente o conteúdo esperado, sem painel ou ícone.
 5. Reunir duas capturas e remover uma. Conferir que nenhum pedido de IA é disparado.
 6. Fechar a janela selecionada e tentar capturar: erro claro, painel restaurado e nenhuma imagem de outra janela.
