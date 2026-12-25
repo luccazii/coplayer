@@ -1,4 +1,4 @@
-import type { ChatAnalysis } from "../../lib/campaigns";
+import type { ChatAnalysis } from "./campaigns";
 
 export const analysisLabels: Record<ChatAnalysis["status"], string> = {
   pending: "Preparando",

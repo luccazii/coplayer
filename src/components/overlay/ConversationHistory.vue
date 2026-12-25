@@ -5,7 +5,7 @@ import type { LocalMessage } from "../../lib/campaigns";
 import { useStreamingScroll } from "../../composables/useStreamingScroll";
 import MarkdownContent from "../markdown/MarkdownContent.vue";
 import OverlayIcons from "./OverlayIcons.vue";
-import { analysisActive, analysisLabels } from "./analysis";
+import { analysisActive, analysisLabels } from "../../lib/analysis";
 
 interface Props {
   campaignName?: string;

@@ -1,42 +1,33 @@
 <script setup lang="ts">
 import "./overlay.css";
 import { computed, onMounted, onUnmounted, ref } from "vue";
-import type { UnlistenFn } from "@tauri-apps/api/event";
-import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { attachmentPolicy, type Attachment, type AttachmentPolicy } from "../../lib/attachments";
+import { attachmentPolicy, type Attachment } from "../../lib/attachments";
 import {
   campaignCreate,
   campaignSelect,
   campaignWorkspace,
-  chatAnalysisStatus,
   chatCancelAnalysis,
-  chatCapture,
   chatCreate,
   chatMessageAttachments,
   chatRemoveAttachment,
   chatSelect,
   chatSend,
   chatSubmitMessage,
-  type ChatCaptureEvent,
   type NewCampaign,
   type LocalMessage,
   type SubmitMessage,
 } from "../../lib/campaigns";
-import { createOverlayRefresh } from "../../lib/overlayRefresh";
 import { useCampaignWorkspace } from "../../composables/useCampaignWorkspace";
-import { analysisActive } from "./analysis";
+import { useOverlayNavigation } from "../../composables/useOverlayNavigation";
+import { useOverlayProvider } from "../../composables/useOverlayProvider";
+import { useOverlayCapture } from "../../composables/useOverlayCapture";
 import type { AppInfo } from "../../lib/desktop";
-import { hideOverlay, platformStatus, type PlatformStatus } from "../../lib/platform";
-import { providerStatus, type ProviderStatus } from "../../lib/provider";
 import CreateCampaignDialog from "../campaigns/CreateCampaignDialog.vue";
 import OverlaySettingsDialog from "../settings/OverlaySettingsDialog.vue";
-
 import ConversationsPanel from "./ConversationsPanel.vue";
 import CampaignPanel from "./CampaignPanel.vue";
-
 import ConversationHistory from "./ConversationHistory.vue";
 import ResponseCard from "./ResponseCard.vue";
-
 import MessageComposer from "./MessageComposer.vue";
 import AttachmentPreview from "./AttachmentPreview.vue";
 
@@ -44,20 +35,25 @@ const props = defineProps<{ info: AppInfo | null; desktop: boolean }>();
 
 const { workspace, draft, activeChat, target, dirty, applyWorkspace, saveDraft, changeSelection } =
   useCampaignWorkspace(resetPreview);
-const platform = ref<PlatformStatus | null>(null);
-const provider = ref<ProviderStatus | null>(null);
-const policy = ref<AttachmentPolicy | null>(null);
-const model = ref("");
 const busy = ref(false);
 const error = ref("");
 const notice = ref("");
 
-const leftOpen = ref(true);
-const rightOpen = ref(true);
-const threadOpen = ref(false);
-const campaignMenuOpen = ref(false);
-const addingChat = ref(false);
-const newChatTitle = ref("");
+const {
+  leftOpen, rightOpen, threadOpen, campaignMenuOpen, addingChat, newChatTitle,
+  cancelNewChat, onBackdropClick,
+} = useOverlayNavigation(props, error);
+
+const {
+  provider, model, canSend, activeModelName, activeAnalysisMessage,
+  featuredAnalysisMessage, refreshProvider,
+} = useOverlayProvider(props, workspace);
+
+const {
+  platform, policy, captureStatusReady, captureStatusLabel, cameraTooltip,
+  atAttachmentLimit, canCaptureNow, captureDraft, refreshPlatform,
+  listenForOverlayEvents, releaseSubscriptions,
+} = useOverlayCapture(props, { workspace, target, error, notice });
 
 const historyImages = ref<Attachment[]>([]);
 const historyMessageId = ref("");
@@ -65,17 +61,10 @@ const previewDialog = ref<InstanceType<typeof AttachmentPreview> | null>(null);
 const settingsDialog = ref<InstanceType<typeof OverlaySettingsDialog> | null>(null);
 const createCampaignDialog = ref<InstanceType<typeof CreateCampaignDialog> | null>(null);
 
-const providerRefresh = createOverlayRefresh(readProviderAndAnalysis);
-let platformRevision = 0;
 let disposed = false;
-const subscriptions: UnlistenFn[] = [];
 
 const activeCampaign = computed(
   () => workspace.value?.campaigns.find((item) => item.id === workspace.value?.campaignId) ?? null,
-);
-const ready = computed(() => provider.value?.runtime === "ready");
-const canSend = computed(
-  () => !!model.value && ready.value && !!provider.value?.authenticated && !provider.value.busy,
 );
 const canSubmit = computed(
   () =>
@@ -83,66 +72,6 @@ const canSubmit = computed(
     !!activeChat.value &&
     (!!draft.value.trim() || workspace.value.attachments.length > 0) &&
     workspace.value.attachments.every((item) => item.available),
-);
-const atAttachmentLimit = computed(
-  () => !policy.value || (workspace.value?.attachments.length ?? 0) >= policy.value.maxAttachments,
-);
-const captureStatusReady = computed(
-  () =>
-    !!platform.value?.supported &&
-    !!platform.value.permissionGranted &&
-    (platform.value.captureMode === "display" || !!platform.value.selected),
-);
-const canCaptureNow = computed(
-  () => props.desktop && captureStatusReady.value && !!target.value && !atAttachmentLimit.value,
-);
-const captureStatusLabel = computed(() => {
-  if (props.info?.platform === "linux") return "Captura Linux pendente";
-  if (!platform.value?.supported) return "Selecionar janela";
-  if (!platform.value.permissionGranted) return "Permitir captura de tela";
-  if (platform.value.captureMode === "display") return "Monitor inteiro";
-  if (platform.value.selected) {
-    return platform.value.autoDetected
-      ? `${platform.value.selected.appName} · automático`
-      : platform.value.selected.appName;
-  }
-  return "Selecionar janela";
-});
-const cameraTooltip = computed(() => {
-  if (!props.desktop || !platform.value?.supported) {
-    return "Configurar captura nas configurações (⚙)";
-  }
-  if (!platform.value.permissionGranted) {
-    return "Configurar permissão de captura (⚙)";
-  }
-  if (atAttachmentLimit.value) {
-    return "Limite de capturas atingido neste rascunho";
-  }
-  if (platform.value.captureMode === "display") {
-    return "Capturar monitor inteiro (Coplayer oculto) (⌘⇧9)";
-  }
-  if (platform.value.selected) {
-    return platform.value.autoDetected
-      ? `Capturar ${platform.value.selected.appName} · automático (⌘⇧9)`
-      : `Capturar ${platform.value.selected.appName} (⌘⇧9)`;
-  }
-  return "Configurar janela de captura (⚙)";
-});
-const activeModelName = computed(
-  () => provider.value?.models.find((item) => item.id === model.value)?.name ?? "Modelo pronto",
-);
-const activeAnalysisMessage = computed(
-  () => workspace.value?.messages.find((item) => analysisActive(item.analysis)) ?? null,
-);
-const latestAnalyzedMessage = computed(() => {
-  const list = workspace.value?.messages ?? [];
-  for (let i = list.length - 1; i >= 0; i -= 1) {
-    if (list[i].analysis) return list[i];
-  }
-  return null;
-});
-const featuredAnalysisMessage = computed(
-  () => activeAnalysisMessage.value ?? latestAnalyzedMessage.value,
 );
 const showResponseCard = computed(
   () =>
@@ -153,6 +82,7 @@ const showResponseCard = computed(
       !props.desktop ||
       (!!workspace.value && !workspace.value.campaigns.length)),
 );
+
 function resetPreview() {
   historyImages.value = [];
   historyMessageId.value = "";
@@ -198,18 +128,12 @@ function openNewChatForm() {
   addingChat.value = true;
 }
 
-function cancelNewChat() {
-  addingChat.value = false;
-  newChatTitle.value = "";
-}
-
 async function submitNewChat() {
   const campaignId = workspace.value?.campaignId;
   const title = newChatTitle.value;
   if (!campaignId || !title.trim()) return;
   await changeSelection(() => chatCreate(campaignId, title));
-  newChatTitle.value = "";
-  addingChat.value = false;
+  cancelNewChat();
 }
 
 async function createCampaign(input: NewCampaign) {
@@ -224,22 +148,6 @@ async function createCampaign(input: NewCampaign) {
   }
 }
 
-function rememberCapture(event: ChatCaptureEvent) {
-  if (
-    target.value?.chatId === event.target.chatId &&
-    target.value.campaignId === event.target.campaignId &&
-    target.value.generation === event.target.generation &&
-    workspace.value
-  ) {
-    if (!workspace.value.attachments.some((item) => item.id === event.attachment.id)) {
-      workspace.value.attachments.push(event.attachment);
-    }
-    notice.value = "Captura adicionada ao rascunho. Nenhuma análise foi iniciada.";
-  } else {
-    notice.value = "Captura salva no chat de origem. A conversa atual não foi alterada.";
-  }
-}
-
 async function handleCameraClick() {
   if (atAttachmentLimit.value) {
     notice.value = "Limite de anexos atingido para este rascunho.";
@@ -251,9 +159,7 @@ async function handleCameraClick() {
   }
   await run(async () => {
     await saveDraft();
-    if (!target.value) return;
-    const destination = { ...target.value };
-    rememberCapture({ target: destination, attachment: await chatCapture(destination) });
+    await captureDraft();
   });
 }
 
@@ -316,115 +222,6 @@ async function loadHistoryImages(messageId: string) {
   historyMessageId.value = messageId;
 }
 
-async function refreshPlatform() {
-  if (!props.desktop || disposed) return;
-  const revision = ++platformRevision;
-  try {
-    const status = await platformStatus();
-    if (!disposed && revision === platformRevision) platform.value = status;
-  } catch (cause) {
-    if (!disposed && revision === platformRevision) error.value = String(cause);
-  }
-}
-
-function applyProvider(status: ProviderStatus) {
-  provider.value = status;
-  if (status.models.some((option) => option.id === model.value)) return;
-  model.value = status.models.find((option) => option.isDefault)?.id ?? status.models[0]?.id ?? "";
-}
-
-async function readProviderAndAnalysis(isCurrent: () => boolean) {
-  if (!props.desktop) return;
-  const origin = workspace.value;
-  const status = await providerStatus();
-  if (!isCurrent() || origin !== workspace.value) return;
-  applyProvider(status);
-  const message = activeAnalysisMessage.value;
-  if (!message) return;
-  const analysis = await chatAnalysisStatus(message.campaignId, message.chatId, message.id);
-  // Switching away and back can load a newer snapshot with the same message ID.
-  if (!isCurrent() || origin !== workspace.value || message !== activeAnalysisMessage.value) return;
-  message.analysis = analysis;
-}
-
-function hasOpenModal(): boolean {
-  return !!document.querySelector("dialog[open]");
-}
-
-async function hideOverlaySurface() {
-  if (!props.desktop) return;
-  try {
-    await hideOverlay();
-  } catch (cause) {
-    error.value = String(cause);
-  }
-}
-
-function onBackdropClick(event: MouseEvent) {
-  if (event.target !== event.currentTarget) return;
-  if (hasOpenModal()) return;
-  if (campaignMenuOpen.value) {
-    campaignMenuOpen.value = false;
-    return;
-  }
-  if (threadOpen.value) {
-    threadOpen.value = false;
-    return;
-  }
-  void hideOverlaySurface();
-}
-
-function onWindowKeydown(event: KeyboardEvent) {
-  if (event.key === "F1") {
-    event.preventDefault();
-    leftOpen.value = !leftOpen.value;
-    return;
-  }
-  if (event.key === "F2") {
-    event.preventDefault();
-    rightOpen.value = !rightOpen.value;
-    return;
-  }
-  if (event.key === "Escape") {
-    if (hasOpenModal()) return;
-    if (addingChat.value) {
-      cancelNewChat();
-      return;
-    }
-    if (campaignMenuOpen.value) {
-      campaignMenuOpen.value = false;
-      return;
-    }
-    if (threadOpen.value) {
-      threadOpen.value = false;
-      return;
-    }
-    if (props.desktop) {
-      event.preventDefault();
-      void hideOverlaySurface();
-    }
-  }
-}
-
-function releaseSubscriptions() {
-  for (const stop of subscriptions.splice(0)) stop();
-}
-
-async function listenForOverlayEvents() {
-  const webview = getCurrentWebviewWindow();
-  const listeners = [
-    () => webview.listen<ChatCaptureEvent>("chat-capture", (event) => rememberCapture(event.payload)),
-    () => webview.listen<string>("chat-capture-error", (event) => { error.value = event.payload; }),
-    () => webview.listen<string>("platform-error", (event) => { error.value = event.payload; }),
-    () => webview.listen("platform-updated", () => { void refreshPlatform(); }),
-  ];
-  for (const listen of listeners) {
-    const stop = await listen();
-    if (disposed) return stop();
-    subscriptions.push(stop);
-  }
-}
-
 async function initializeOverlay() {
   try {
     await listenForOverlayEvents();
@@ -435,7 +232,7 @@ async function initializeOverlay() {
     if (disposed) return;
     policy.value = loadedPolicy;
     applyWorkspace(loadedWorkspace);
-    void providerRefresh.refresh();
+    void refreshProvider();
   } catch (cause) {
     releaseSubscriptions();
     throw cause;
@@ -443,15 +240,11 @@ async function initializeOverlay() {
 }
 
 onMounted(() => {
-  window.addEventListener("keydown", onWindowKeydown);
   if (props.desktop) void run(initializeOverlay);
 });
 
 onUnmounted(() => {
   disposed = true;
-  providerRefresh.stop();
-  window.removeEventListener("keydown", onWindowKeydown);
-  releaseSubscriptions();
 });
 </script>
 
@@ -565,7 +358,7 @@ onUnmounted(() => {
       :model="model"
       @update:model="model = $event"
       @refresh-platform="refreshPlatform"
-      @refresh-provider="providerRefresh.refresh"
+      @refresh-provider="refreshProvider"
     />
 
     <AttachmentPreview ref="previewDialog" />
