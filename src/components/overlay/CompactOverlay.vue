@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import "./overlay.css";
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { attachmentPolicy, type Attachment, type AttachmentPolicy } from "../../lib/attachments";
@@ -17,7 +17,6 @@ import {
   chatSelect,
   chatSend,
   chatSubmitMessage,
-  type ChatAnalysis,
   type ChatCaptureEvent,
   type NewCampaign,
   type LocalMessage,
@@ -25,17 +24,20 @@ import {
 } from "../../lib/campaigns";
 import { createOverlayRefresh } from "../../lib/overlayRefresh";
 import { useCampaignWorkspace } from "../../composables/useCampaignWorkspace";
+import { analysisActive } from "./analysis";
 import type { AppInfo } from "../../lib/desktop";
 import { bindDialogLightDismiss } from "../../lib/dialog";
 import { hideOverlay, platformStatus, type PlatformStatus } from "../../lib/platform";
 import { providerStatus, type ProviderStatus } from "../../lib/provider";
 import CreateCampaignDialog from "../campaigns/CreateCampaignDialog.vue";
-import MarkdownContent from "../markdown/MarkdownContent.vue";
 import OverlayIcons from "./OverlayIcons.vue";
 import OverlaySettingsDialog from "../settings/OverlaySettingsDialog.vue";
 
 import ConversationsPanel from "./ConversationsPanel.vue";
 import CampaignPanel from "./CampaignPanel.vue";
+
+import ConversationHistory from "./ConversationHistory.vue";
+import ResponseCard from "./ResponseCard.vue";
 
 const props = defineProps<{ info: AppInfo | null; desktop: boolean }>();
 
@@ -60,8 +62,6 @@ const historyImages = ref<Attachment[]>([]);
 const historyMessageId = ref("");
 const preview = ref<Attachment | null>(null);
 const previewDialog = ref<HTMLDialogElement | null>(null);
-const threadListEl = ref<HTMLOListElement | null>(null);
-const responseBodyEl = ref<HTMLDivElement | null>(null);
 const settingsDialog = ref<InstanceType<typeof OverlaySettingsDialog> | null>(null);
 const createCampaignDialog = ref<InstanceType<typeof CreateCampaignDialog> | null>(null);
 
@@ -70,20 +70,6 @@ let platformRevision = 0;
 let disposed = false;
 const subscriptions: UnlistenFn[] = [];
 let stopPreviewDismiss = () => {};
-
-const analysisLabels: Record<ChatAnalysis["status"], string> = {
-  pending: "Preparando",
-  starting: "Preparando",
-  running: "Em andamento",
-  cancelling: "Cancelamento solicitado",
-  completed: "Concluída",
-  cancelled: "Interrompida",
-  failed: "Falhou",
-};
-
-function analysisActive(analysis: ChatAnalysis | null): boolean {
-  return !!analysis && ["pending", "starting", "running", "cancelling"].includes(analysis.status);
-}
 
 const activeCampaign = computed(
   () => workspace.value?.campaigns.find((item) => item.id === workspace.value?.campaignId) ?? null,
@@ -168,81 +154,6 @@ const showResponseCard = computed(
       !props.desktop ||
       (!!workspace.value && !workspace.value.campaigns.length)),
 );
-const cardStatusBadge = computed(() => {
-  const analysis = featuredAnalysisMessage.value?.analysis;
-  if (!analysis) return "";
-  if (analysis.status === "completed") return analysis.model || "Concluída";
-  return analysisLabels[analysis.status];
-});
-const cardCautionNote = computed(() => {
-  const analysis = featuredAnalysisMessage.value?.analysis;
-  if (!analysis || analysis.status === "completed") return "";
-  if (analysis.text && (analysis.status === "cancelled" || analysis.status === "failed")) {
-    return `Resposta parcial · ${analysis.detail || analysisLabels[analysis.status]}`;
-  }
-  if (analysis.detail && (analysis.status === "cancelled" || analysis.status === "failed")) {
-    return analysis.detail;
-  }
-  return "";
-});
-
-function isNearBottom(element: HTMLElement | null): boolean {
-  if (!element) return true;
-  return element.scrollHeight - element.scrollTop - element.clientHeight < 48;
-}
-
-function scrollToBottom(element: HTMLElement | null) {
-  if (element) element.scrollTop = element.scrollHeight;
-}
-
-watch(threadOpen, async (open) => {
-  if (open) {
-    await nextTick();
-    scrollToBottom(threadListEl.value);
-  }
-});
-
-watch(
-  () => workspace.value?.chatId,
-  async () => {
-    await nextTick();
-    if (threadOpen.value) {
-      scrollToBottom(threadListEl.value);
-    } else if (responseBodyEl.value) {
-      responseBodyEl.value.scrollTop = 0;
-    }
-  },
-);
-
-watch(
-  () => workspace.value?.messages.length,
-  async () => {
-    if (!threadOpen.value) return;
-    await nextTick();
-    scrollToBottom(threadListEl.value);
-  },
-);
-
-watch(
-  () => featuredAnalysisMessage.value?.id,
-  async () => {
-    if (threadOpen.value) return;
-    await nextTick();
-    if (responseBodyEl.value) responseBodyEl.value.scrollTop = 0;
-  },
-);
-
-watch(
-  [() => featuredAnalysisMessage.value, () => featuredAnalysisMessage.value?.analysis?.text],
-  async ([message, text], [previous, oldText]) => {
-    if (!message || message !== previous || text === oldText) return;
-    const body = threadListEl.value ?? responseBodyEl.value;
-    if (!body || !isNearBottom(body)) return;
-    await nextTick();
-    if (body === threadListEl.value || body === responseBodyEl.value) scrollToBottom(body);
-  },
-);
-
 function resetPreview() {
   historyImages.value = [];
   historyMessageId.value = "";
@@ -610,237 +521,41 @@ onUnmounted(() => {
 
     <!-- Bottom Floating Chat Dock (PR #23) -->
     <section class="bottom-dock" aria-label="Chat compacto do Coplayer">
-      <!-- Expandable Full Conversation Thread -->
-      <div v-if="threadOpen && activeChat && workspace" class="glass-panel thread-drawer">
-        <div class="thread-header">
-          <div class="thread-title-group">
-            <span
-              class="card-dot"
-              :class="{ pulsing: !!activeAnalysisMessage }"
-              aria-hidden="true"
-            ></span>
-            <div>
-              <p class="thread-kicker">{{ activeCampaign?.name }}</p>
-              <h3>{{ activeChat.title }}</h3>
-            </div>
-          </div>
-          <button
-            type="button"
-            class="icon-action"
-            aria-label="Recolher histórico"
-            title="Recolher histórico (Esc)"
-            @click="threadOpen = false"
-          >
-            <OverlayIcons name="collapse" :size="15" />
-          </button>
-        </div>
-
-        <div v-if="error || notice" class="thread-banner" :class="{ isError: !!error }">
-          <p v-if="error" role="alert" class="response-card-alert">{{ error }}</p>
-          <p v-else role="status" class="response-card-notice">{{ notice }}</p>
-          <button
-            type="button"
-            class="icon-action small"
-            :aria-label="error ? 'Dispensar erro' : 'Dispensar aviso'"
-            @click="dismissBanner"
-          >
-            <OverlayIcons name="close" :size="14" />
-          </button>
-        </div>
-
-        <ol v-if="workspace.messages.length" ref="threadListEl" class="thread-list">
-          <li v-for="message in workspace.messages" :key="message.id" class="thread-item">
-            <div class="user-turn">
-              <p class="turn-text">{{ message.text || "Mensagem com capturas" }}</p>
-              <div class="turn-meta">
-                <span v-if="!message.analysis" class="muted-tag">
-                  Registrada apenas neste dispositivo
-                </span>
-                <button
-                  v-if="message.attachmentCount"
-                  type="button"
-                  class="inline-link"
-                  :disabled="busy"
-                  @click="run(() => loadHistoryImages(message.id))"
-                >
-                  <OverlayIcons name="image" :size="13" />
-                  <span>
-                    {{
-                      historyMessageId === message.id
-                        ? "Ocultar anexos"
-                        : `Ver ${message.attachmentCount} anexo(s)`
-                    }}
-                  </span>
-                </button>
-                <button
-                  v-if="!message.analysis && canSend"
-                  type="button"
-                  class="inline-link accent"
-                  :disabled="busy"
-                  @click="run(() => sendSavedMessage(message))"
-                >
-                  Enviar ao ChatGPT
-                </button>
-              </div>
-
-              <div
-                v-if="historyMessageId === message.id && historyImages.length"
-                class="history-thumbs"
-              >
-                <figure v-for="image in historyImages" :key="image.id">
-                  <button
-                    v-if="image.available"
-                    type="button"
-                    class="thumb-btn"
-                    @click="openPreview(image)"
-                  >
-                    <img :src="image.previewDataUrl" :alt="image.name" />
-                  </button>
-                  <p v-else role="alert" class="missing-file">Arquivo ausente ou alterado.</p>
-                  <figcaption>{{ image.name }}</figcaption>
-                </figure>
-              </div>
-            </div>
-
-            <div v-if="message.analysis" class="assistant-turn">
-              <div class="analysis-meta">
-                <span class="analysis-status" :data-status="message.analysis.status">
-                  {{ analysisLabels[message.analysis.status] }}
-                </span>
-                <span>{{ message.analysis.model }}</span>
-                <span v-if="message.analysis.detail">· {{ message.analysis.detail }}</span>
-                <button
-                  v-if="analysisActive(message.analysis)"
-                  type="button"
-                  class="cancel-chip"
-                  :disabled="busy || message.analysis.status === 'cancelling'"
-                  @click="cancelAnalysis(message)"
-                >
-                  Cancelar
-                </button>
-              </div>
-              <p
-                v-if="message.analysis.text && message.analysis.status !== 'completed'"
-                class="partial-tag"
-              >
-                Resposta parcial
-              </p>
-              <MarkdownContent
-                v-if="message.analysis.text.trim()"
-                class="assistant-body"
-                :source="message.analysis.text"
-              />
-            </div>
-          </li>
-        </ol>
-        <p v-else class="panel-empty">Nenhuma mensagem nesta conversa ainda.</p>
-      </div>
-
-      <!-- Compact Response Card (PR #23 — legible over any map terrain) -->
-      <article v-else-if="showResponseCard" class="glass-panel response-card" aria-live="polite">
-        <header class="response-card-head">
-          <div class="response-card-identity">
-            <span
-              class="card-dot"
-              :class="{
-                pulsing: !!activeAnalysisMessage,
-                isError: !!error,
-              }"
-              aria-hidden="true"
-            ></span>
-            <span class="response-card-title">
-              Coplayer<template v-if="activeChat"> · {{ activeChat.title }}</template>
-            </span>
-          </div>
-
-          <div class="response-card-actions">
-            <span v-if="cardStatusBadge" class="status-badge">
-              {{ cardStatusBadge }}
-            </span>
-
-            <button
-              v-if="activeAnalysisMessage"
-              type="button"
-              class="cancel-chip"
-              :disabled="busy || activeAnalysisMessage.analysis?.status === 'cancelling'"
-              @click="cancelAnalysis(activeAnalysisMessage)"
-            >
-              Cancelar
-            </button>
-
-            <button
-              v-if="error"
-              type="button"
-              class="icon-action small"
-              aria-label="Dispensar erro"
-              @click="error = ''"
-            >
-              <OverlayIcons name="close" :size="14" />
-            </button>
-            <button
-              v-else-if="notice"
-              type="button"
-              class="icon-action small"
-              aria-label="Dispensar aviso"
-              @click="notice = ''"
-            >
-              <OverlayIcons name="close" :size="14" />
-            </button>
-
-            <button
-              v-if="activeChat && workspace?.messages.length"
-              type="button"
-              class="icon-action small"
-              aria-label="Expandir histórico da conversa"
-              title="Expandir conversa completa"
-              @click="threadOpen = true"
-            >
-              <OverlayIcons name="expand" :size="14" />
-            </button>
-          </div>
-        </header>
-
-        <div
-          v-if="error || notice"
-          class="response-card-banner"
-          :class="{ isError: !!error, hasBody: !!featuredAnalysisMessage?.analysis }"
-        >
-          <p v-if="error" role="alert" class="response-card-alert">{{ error }}</p>
-          <p v-else role="status" class="response-card-notice">{{ notice }}</p>
-        </div>
-        <template v-if="featuredAnalysisMessage?.analysis">
-          <div ref="responseBodyEl" class="response-card-body">
-            <MarkdownContent
-              v-if="featuredAnalysisMessage.analysis.text.trim()"
-              :source="featuredAnalysisMessage.analysis.text"
-            />
-            <p v-else class="response-card-pending">
-              {{ analysisLabels[featuredAnalysisMessage.analysis.status] }} ·
-              {{ featuredAnalysisMessage.analysis.model }}
-            </p>
-          </div>
-          <p v-if="cardCautionNote" class="response-card-caution">
-            <span class="caution-dot" aria-hidden="true"></span>
-            <span>{{ cardCautionNote }}</span>
-          </p>
-        </template>
-        <div v-else-if="!error && !notice && !desktop" class="response-card-onboarding">
-          <p class="response-card-notice">
-            Prévia visual no navegador · abra o aplicativo desktop para captura, foco e assinatura.
-          </p>
-        </div>
-        <div
-          v-else-if="!error && !notice && workspace && !workspace.campaigns.length"
-          class="response-card-onboarding"
-        >
-          <p class="response-card-notice">
-            Crie sua primeira campanha para iniciar conversas com contexto isolado.
-          </p>
-          <button type="button" class="mini-primary" @click="openCampaignForm">
-            Criar campanha
-          </button>
-        </div>
-      </article>
+      <ConversationHistory
+        v-if="threadOpen && activeChat && workspace"
+        :campaign-name="activeCampaign?.name"
+        :chat-id="activeChat.id"
+        :chat-title="activeChat.title"
+        :messages="workspace.messages"
+        :featured-message="featuredAnalysisMessage"
+        :history-message-id="historyMessageId"
+        :history-images="historyImages"
+        :busy="busy"
+        :can-send="canSend"
+        :error="error"
+        :notice="notice"
+        @collapse="threadOpen = false"
+        @dismiss="dismissBanner"
+        @toggle-attachments="(id) => run(() => loadHistoryImages(id))"
+        @send-saved="(message) => run(() => sendSavedMessage(message))"
+        @preview="openPreview"
+        @cancel="cancelAnalysis"
+      />
+      <ResponseCard
+        v-else-if="showResponseCard"
+        :chat-title="activeChat?.title"
+        :has-history="!!activeChat && !!workspace?.messages.length"
+        :first-campaign="!!workspace && !workspace.campaigns.length"
+        :message="featuredAnalysisMessage"
+        :desktop="desktop"
+        :busy="busy"
+        :error="error"
+        :notice="notice"
+        @expand="threadOpen = true"
+        @dismiss="dismissBanner"
+        @cancel="cancelAnalysis"
+        @create-campaign="openCampaignForm"
+      />
 
       <!-- Bottom Input Bar with Inline Capture Chips (PR #23) -->
       <div class="input-bar" :aria-busy="busy">
@@ -1003,290 +718,6 @@ onUnmounted(() => {
   z-index: 5;
 }
 
-/* Compact Response Card (PR #23) */
-.response-card {
-  border-radius: 16px;
-  padding: 12px 14px;
-  background: rgba(14, 20, 23, 0.88);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.response-card-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-.response-card-identity {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-.response-card-title {
-  font-size: 12px;
-  color: #b7c6ce;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.response-card-actions {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-.status-badge {
-  padding: 3px 9px;
-  border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.06);
-  color: #d5e0e5;
-  font-size: 11px;
-}
-.response-card-body {
-  max-height: min(50vh, 460px);
-  overflow-y: auto;
-  padding-right: 4px;
-  user-select: text;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(159, 176, 184, 0.45) transparent;
-}
-@supports not (scrollbar-color: auto) {
-  .response-card-body { scrollbar-width: auto; }
-  .response-card-body::-webkit-scrollbar { width: 5px; }
-  .response-card-body::-webkit-scrollbar-thumb {
-    background: rgba(159, 176, 184, 0.45);
-    border-radius: 5px;
-  }
-}
-.response-card-pending {
-  margin: 0;
-  font-size: 13.5px;
-  line-height: 1.5;
-  color: #b7c6ce;
-}
-.response-card-caution {
-  margin: 2px 0 0;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 12px;
-  color: #cbd5dc;
-}
-.caution-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #f59e0b;
-  flex-shrink: 0;
-}
-.response-card-banner.hasBody {
-  padding: 7px 10px;
-  border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(255, 255, 255, 0.05);
-}
-.response-card-banner.hasBody.isError {
-  border-color: rgba(251, 113, 133, 0.4);
-  background: rgba(127, 29, 29, 0.25);
-}
-.response-card-onboarding {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-/* Expandable Thread Drawer */
-.thread-drawer {
-  border-radius: 16px;
-  display: flex;
-  flex-direction: column;
-  max-height: min(64vh, 580px);
-  padding: 14px 16px;
-  background: rgba(14, 20, 23, 0.9);
-  user-select: text;
-}
-.thread-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-top: 10px;
-  padding: 7px 10px;
-  border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(255, 255, 255, 0.05);
-}
-.thread-banner.isError {
-  border-color: rgba(251, 113, 133, 0.4);
-  background: rgba(127, 29, 29, 0.25);
-}
-.thread-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-}
-.thread-title-group {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-}
-.thread-kicker {
-  margin: 0;
-  font-size: 10px;
-  letter-spacing: 1px;
-  text-transform: uppercase;
-  color: #38bdf8;
-}
-.thread-header h3 {
-  margin: 2px 0 0;
-  font-size: 14px;
-  font-weight: 600;
-}
-.thread-list {
-  list-style: none;
-  margin: 10px 0 0;
-  padding: 0 4px 0 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(159, 176, 184, 0.45) transparent;
-}
-@supports not (scrollbar-color: auto) {
-  .thread-list { scrollbar-width: auto; }
-  .thread-list::-webkit-scrollbar { width: 5px; }
-  .thread-list::-webkit-scrollbar-thumb { background: rgba(159, 176, 184, 0.45); border-radius: 5px; }
-}
-.thread-item {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-}
-.thread-item:last-child {
-  border-bottom: 0;
-  padding-bottom: 0;
-}
-.user-turn {
-  align-self: flex-end;
-  max-width: 90%;
-  padding: 10px 13px;
-  border-radius: 14px 14px 4px 14px;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-}
-.turn-text {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.55;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.turn-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-  margin-top: 6px;
-}
-.muted-tag {
-  font-size: 11px;
-  color: #9fb0b8;
-}
-.inline-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 8px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.05);
-  color: #d5e0e5;
-  font-size: 11px;
-}
-.inline-link.accent {
-  border-color: rgba(56, 189, 248, 0.45);
-  color: #7dd3fc;
-}
-.history-thumbs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 8px;
-}
-.history-thumbs figure {
-  margin: 0;
-  width: 110px;
-}
-.history-thumbs figcaption {
-  margin-top: 4px;
-  font-size: 10px;
-  color: #9fb0b8;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.thumb-btn {
-  display: block;
-  width: 100%;
-  padding: 0;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 8px;
-  overflow: hidden;
-  background: rgba(0, 0, 0, 0.4);
-}
-.thumb-btn img {
-  display: block;
-  width: 100%;
-  height: 64px;
-  object-fit: cover;
-}
-.missing-file {
-  margin: 0;
-  font-size: 11px;
-  color: #fecdd3;
-}
-.assistant-turn {
-  padding-left: 12px;
-  border-left: 2px solid rgba(45, 168, 255, 0.55);
-}
-.analysis-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  font-size: 11px;
-  color: #9fb0b8;
-  margin-bottom: 6px;
-}
-.analysis-status {
-  font-weight: 600;
-  color: #7dd3fc;
-}
-.analysis-status[data-status="failed"],
-.analysis-status[data-status="cancelled"] {
-  color: #fda4af;
-}
-.partial-tag {
-  margin: 0 0 4px;
-  font-size: 11px;
-  color: #fbbf24;
-}
-.assistant-body {
-  color: #e6eef2;
-}
 /* Input Bar with Inline Capture Chips (PR #23) */
 .input-bar {
   display: flex;
