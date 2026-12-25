@@ -10,13 +10,6 @@ export function useOverlayNavigation(props: { desktop: boolean }, error: Ref<str
   const rightOpen = ref(true);
   const threadOpen = ref(false);
   const campaignMenuOpen = ref(false);
-  const addingChat = ref(false);
-  const newChatTitle = ref("");
-
-  function cancelNewChat() {
-    addingChat.value = false;
-    newChatTitle.value = "";
-  }
 
   async function hideOverlaySurface() {
     if (!props.desktop) return;
@@ -63,8 +56,6 @@ export function useOverlayNavigation(props: { desktop: boolean }, error: Ref<str
 
     if (event.key !== "Escape" || hasOpenModal()) return;
 
-    if (addingChat.value) return cancelNewChat();
-
     if (!campaignMenuOpen.value && !threadOpen.value && props.desktop) event.preventDefault();
     dismissLayer();
   }
@@ -73,7 +64,7 @@ export function useOverlayNavigation(props: { desktop: boolean }, error: Ref<str
   onUnmounted(() => window.removeEventListener("keydown", onWindowKeydown));
 
   return {
-    leftOpen, rightOpen, threadOpen, campaignMenuOpen, addingChat, newChatTitle,
-    cancelNewChat, onBackdropClick,
+    leftOpen, rightOpen, threadOpen, campaignMenuOpen,
+    onBackdropClick,
   };
 }

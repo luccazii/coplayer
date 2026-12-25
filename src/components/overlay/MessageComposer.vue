@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import type { Attachment } from "../../lib/attachments";
 import OverlayIcons from "./OverlayIcons.vue";
 
@@ -26,6 +26,9 @@ const emit = defineEmits<{
   submitLocal: [];
   send: [];
 }>();
+
+const input = ref<HTMLTextAreaElement | null>(null);
+defineExpose({ focus: () => input.value?.focus() });
 
 const sendTooltip = computed(() => {
   if (props.canSend) return "Enviar ao ChatGPT pela assinatura";
@@ -97,6 +100,7 @@ function onComposerKeydown(event: KeyboardEvent) {
     </div>
 
     <textarea
+      ref="input"
       v-model="draft"
       rows="1"
       maxlength="16000"

@@ -70,6 +70,12 @@ The [six-phase campaign memory plan](campaign-memory/README.md) covers recent ex
 - Avaliação inicial: 16 casos, cruzando quatro áreas do jogo, dois idiomas de tela e dois idiomas de resposta. Definir diagnóstico/lacunas esperados antes da execução, registrar erros e revalidar casos corrigidos. Versões, DLCs e limiar qualitativo final precisam ser fechados antes de executar 3.2.
 - Medir latência, RAM e CPU com painel fechado, aberto e em análise; sem limite rígido antes das medições.
 
+## 1.3 · Conversation titles
+
+For an active campaign, open a focused empty chat in one click, preserving the previous draft. Use the existing chat creation and submission contracts. Persist a short first-message excerpt once in the message transaction. Verify with the overlay and Rust tests, frontend build and Rust checks.
+
+Frontend build, lint, 34 overlay tests, Rust formatting, Clippy and 78 Rust tests passed, including title persistence after a follow-up and restart. Native visual verification remains pending.
+
 ## Como executar cada subfase
 
 Antes de editar, registrar objetivo, pré-requisitos, escopo, contratos afetados, critérios de aceite e comandos de validação. Ao concluir, registrar evidência, limitações e próximo passo. Estados permitidos: **Pendente**, **Em andamento**, **Bloqueada**, **Concluída**.
