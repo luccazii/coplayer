@@ -86,6 +86,7 @@ pub struct HistoryWindowStats {
 
 #[derive(Clone, Debug)]
 pub struct AnalysisRequest {
+    pub game: crate::game::ResolvedGame,
     pub campaign_id: String,
     pub chat_id: String,
     pub message_id: String,

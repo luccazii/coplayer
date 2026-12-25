@@ -449,9 +449,10 @@ impl Store {
         let prepared_memory_revision = self.memory_revision(campaign_id)?;
         let cutoff_ms = before_position.map(|(ts, _)| ts);
         let knowledge = self.knowledge_snapshot_for_request(campaign_id, cutoff_ms)?;
+        let game = self.campaign_game(campaign_id)?.resolve()?;
         let campaign_context = select_campaign_context(
             text,
-            &current_cfg,
+            &game.preset.memory,
             &knowledge,
             budget.reserved_campaign_context_tokens,
         );
@@ -527,6 +528,7 @@ impl Store {
 
         Ok(PreparedAnalysis {
             request: AnalysisRequest {
+                game,
                 campaign_id: campaign_id.to_owned(),
                 chat_id: chat_id.to_owned(),
                 message_id,

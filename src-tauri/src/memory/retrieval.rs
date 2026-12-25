@@ -1,4 +1,4 @@
-use super::{ConfigurationSnapshot, budget::estimate_text_tokens, proposals::slugify};
+use super::{budget::estimate_text_tokens, proposals::slugify};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -234,65 +234,21 @@ fn tokenize(text: &str) -> HashSet<String> {
         .collect()
 }
 
-fn query_has_fiscal_implication(tokens: &HashSet<String>) -> bool {
-    const FISCAL_TRIGGERS: &[&str] = &[
-        "tratado",
-        "treaty",
-        "caro",
-        "custo",
-        "costly",
-        "cost",
-        "custa",
-        "dinheiro",
-        "tesouro",
-        "treasury",
-        "divida",
-        "debt",
-        "credito",
-        "credit",
-        "saldo",
-        "balance",
-        "deficit",
-        "imposto",
-        "tax",
-        "subsid",
-        "constru",
-        "guerra",
-        "war",
-        "exercito",
-        "army",
-        "frota",
-        "navy",
-        "diploma",
-        "alianca",
-        "pacto",
-        "pagar",
-        "pagar",
-        "financa",
-        "econom",
-        "orcamento",
-        "budget",
-    ];
-
+fn query_has_constraint(
+    profile: &crate::game::GameMemoryProfile,
+    tokens: &HashSet<String>,
+) -> bool {
     tokens.iter().any(|token| {
-        FISCAL_TRIGGERS
+        profile
+            .constraint_triggers
             .iter()
             .any(|trigger| token.starts_with(trigger) || trigger.starts_with(token.as_str()))
     })
 }
 
-fn record_is_fiscal_constraint(record: &MemoryRecordView) -> bool {
-    matches!(
-        record.key.as_str(),
-        "debt" | "treasury" | "weekly_balance" | "weekly_income" | "weekly_expenses" | "gdp"
-    ) || slugify(&record.label).contains("divida")
-        || slugify(&record.display_value).contains("divida")
-        || slugify(&record.display_value).contains("deficit")
-}
-
 fn relevance_score(
     question_tokens: &HashSet<String>,
-    fiscal_query: bool,
+    constraints: Option<&crate::game::GameMemoryProfile>,
     record: &MemoryRecordView,
 ) -> i64 {
     let mut score: i64 = 0;
@@ -311,7 +267,13 @@ fn relevance_score(
         .count() as i64;
     score += overlap * 40;
 
-    if fiscal_query && record_is_fiscal_constraint(record) {
+    if constraints.is_some_and(|profile| {
+        profile.constraint_keys.contains(&record.key.as_str())
+            || profile.constraint_terms.iter().any(|term| {
+                slugify(&record.label).contains(term)
+                    || slugify(&record.display_value).contains(term)
+            })
+    }) {
         score += 55;
     }
 
@@ -330,7 +292,7 @@ fn relevance_score(
 /// within `max_tokens`, without raw transcripts, screenshots, or a second model call.
 pub fn select_campaign_context(
     question: &str,
-    _current_config: &ConfigurationSnapshot,
+    profile: &crate::game::GameMemoryProfile,
     snapshot: &CampaignKnowledgeSnapshot,
     max_tokens: usize,
 ) -> CampaignContextPacket {
@@ -423,7 +385,7 @@ pub fn select_campaign_context(
     }
 
     let question_tokens = tokenize(question);
-    let fiscal_query = query_has_fiscal_implication(&question_tokens);
+    let constraints = query_has_constraint(profile, &question_tokens).then_some(profile);
 
     let mut candidates: Vec<&MemoryRecordView> = Vec::new();
     candidates.extend(summary.known_situation.iter());
@@ -433,7 +395,7 @@ pub fn select_campaign_context(
     let mut scored: Vec<(i64, bool, i64, &str, &str, &MemoryRecordView)> = candidates
         .into_iter()
         .map(|rec| {
-            let score = relevance_score(&question_tokens, fiscal_query, rec);
+            let score = relevance_score(&question_tokens, constraints, rec);
             let is_correction = rec.provenance.source_kind == "correction";
             (
                 score,
@@ -488,16 +450,6 @@ pub fn select_campaign_context(
 mod tests {
     use super::*;
     use serde_json::json;
-
-    fn cfg() -> ConfigurationSnapshot {
-        ConfigurationSnapshot {
-            id: "cfg-1".into(),
-            game_version: "1.15.0".into(),
-            active_dlcs: vec![],
-            source: "player".into(),
-            created_at_ms: 1,
-        }
-    }
 
     fn observation(
         id: &str,
@@ -557,11 +509,21 @@ mod tests {
 
         let packet = select_campaign_context(
             "Vale a pena assinar esse tratado diplomático caro agora?",
-            &cfg(),
+            &crate::game::victoria3::PRESET.memory,
             &snapshot,
             1_000,
         );
 
+        let custom = crate::game::GameSelection::Custom {
+            custom_name: "Example".into(),
+            process_hint: None,
+        }
+        .resolve()
+        .unwrap();
+        assert!(!query_has_constraint(
+            &custom.preset.memory,
+            &tokenize("tratado caro")
+        ));
         assert_eq!(packet.relevant_facts[0].key, "debt");
         assert_eq!(packet.relevant_facts[0].source_kind, "observation");
     }
@@ -577,10 +539,18 @@ mod tests {
             historical_observations: vec![],
         };
 
-        let packet_a =
-            select_campaign_context("Posso assinar tratado caro?", &cfg(), &snapshot, 180);
-        let packet_b =
-            select_campaign_context("Posso assinar tratado caro?", &cfg(), &snapshot, 180);
+        let packet_a = select_campaign_context(
+            "Posso assinar tratado caro?",
+            &crate::game::victoria3::PRESET.memory,
+            &snapshot,
+            180,
+        );
+        let packet_b = select_campaign_context(
+            "Posso assinar tratado caro?",
+            &crate::game::victoria3::PRESET.memory,
+            &snapshot,
+            180,
+        );
 
         assert_eq!(packet_a, packet_b);
         assert_eq!(packet_a.relevant_facts.len(), 1);

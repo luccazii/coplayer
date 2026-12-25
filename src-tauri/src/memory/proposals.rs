@@ -272,81 +272,13 @@ pub fn slugify(raw: &str) -> String {
     out.trim_matches('_').to_string()
 }
 
-fn canonical_commodity(slug: &str) -> &str {
-    match slug {
-        "ferro" | "iron" => "iron",
-        "carvao" | "coal" => "coal",
-        "aco" | "steel" => "steel",
-        "madeira" | "wood" => "wood",
-        "ferramentas" | "tools" => "tools",
-        "graos" | "grao" | "grain" => "grain",
-        "roupas" | "clothes" => "clothes",
-        "papel" | "paper" => "paper",
-        "vidro" | "glass" => "glass",
-        "explosivos" | "explosives" => "explosives",
-        "armas" | "armas_leves" | "small_arms" => "small_arms",
-        "artilharia" | "artillery" => "artillery",
-        "navios" | "ships" => "ships",
-        "motor" | "motores" | "engines" => "engines",
-        "enxofre" | "sulfur" => "sulfur",
-        "petroleo" | "oil" => "oil",
-        other => other,
-    }
-}
-
-fn canonical_indicator_slug(slug: &str) -> String {
-    match slug {
-        "tesouro" | "reservas_de_ouro" | "gold_reserves" | "treasury" => return "treasury".into(),
-        "saldo" | "saldo_semanal" | "balanco_semanal" | "weekly_balance" | "balance" => {
-            return "weekly_balance".into();
-        }
-        "receita" | "receita_semanal" | "income" | "weekly_income" => {
-            return "weekly_income".into();
-        }
-        "despesa" | "despesas" | "despesa_semanal" | "expenses" | "weekly_expenses" => {
-            return "weekly_expenses".into();
-        }
-        "divida" | "divida_nacional" | "credito" | "limite_de_credito" | "debt" | "credit" => {
-            return "debt".into();
-        }
-        "pib" | "produto_interno_bruto" | "gdp" => return "gdp".into(),
-        "radicais" | "radicals" => return "radicals".into(),
-        "legalistas" | "lealistas" | "loyalists" => return "loyalists".into(),
-        "infamia" | "infamy" => return "infamy".into(),
-        "burocracia" | "bureaucracy" => return "bureaucracy".into(),
-        "autoridade" | "authority" => return "authority".into(),
-        "influencia" | "influence" => return "influence".into(),
-        "construcao" | "capacidade_de_construcao" | "construction" => {
-            return "construction".into();
-        }
-        "padrao_de_vida" | "sol" | "standard_of_living" => return "standard_of_living".into(),
-        "alfabetizacao" | "literacy" => return "literacy".into(),
-        "populacao" | "population" => return "population".into(),
-        _ => {}
-    }
-
-    for prefix in ["preco_do_", "preco_da_", "preco_de_", "preco_", "price_of_"] {
-        if let Some(rest) = slug.strip_prefix(prefix) {
-            let commodity = canonical_commodity(rest);
-            return format!("{commodity}_price");
-        }
-    }
-
-    if let Some(rest) = slug.strip_suffix("_price") {
-        let commodity = canonical_commodity(rest);
-        return format!("{commodity}_price");
-    }
-
-    if let Some(rest) = slug.strip_suffix("_preco") {
-        let commodity = canonical_commodity(rest);
-        return format!("{commodity}_price");
-    }
-
-    slug.into()
-}
-
 /// Normalize keys across varying PT-BR/EN labels while keeping common campaign concepts stable.
-pub fn canonical_key(concept: MemoryConcept, raw_key: &str, label: &str) -> Result<String, String> {
+pub fn canonical_key(
+    profile: &crate::game::GameMemoryProfile,
+    concept: MemoryConcept,
+    raw_key: &str,
+    label: &str,
+) -> Result<String, String> {
     let base = match concept {
         MemoryConcept::Country => return Ok("country".into()),
         MemoryConcept::InGameDate => return Ok("in_game_date".into()),
@@ -373,7 +305,7 @@ pub fn canonical_key(concept: MemoryConcept, raw_key: &str, label: &str) -> Resu
     }
 
     if concept == MemoryConcept::Indicator {
-        return Ok(canonical_indicator_slug(&base));
+        return Ok((profile.canonicalize_indicator)(&base));
     }
 
     Ok(base)
@@ -565,6 +497,7 @@ fn classify_disposition(
 /// each into auto-apply, pending confirmation, or ignored hypothetical.
 /// Any malformed proposal or unknown evidence ID fails the entire change set atomically.
 pub fn validate_and_classify_proposals(
+    profile: &crate::game::GameMemoryProfile,
     raw_proposals: &[RawMemoryProposal],
     evidence: &SubmittedEvidenceMap,
     existing: &ExistingCampaignFacts,
@@ -586,7 +519,7 @@ pub fn validate_and_classify_proposals(
             })?;
 
         let label = bounded_text(&raw.label, 120, "Rótulo de proposta inválido.")?;
-        let canonical = canonical_key(raw.concept, &raw.key, &label)?;
+        let canonical = canonical_key(profile, raw.concept, &raw.key, &label)?;
         let value = parse_typed_value(raw)?;
         let unit = optional_bounded(&raw.unit, 40)?;
         let target_metric = optional_bounded(&raw.target_metric, 120)?;
@@ -702,24 +635,51 @@ mod tests {
     #[test]
     fn canonical_indicator_keys_deduplicate_varying_labels() {
         assert_eq!(
-            canonical_key(MemoryConcept::Indicator, "Preço do ferro", "Preço do ferro").unwrap(),
+            canonical_key(
+                &crate::game::victoria3::PRESET.memory,
+                MemoryConcept::Indicator,
+                "Preço do ferro",
+                "Preço do ferro"
+            )
+            .unwrap(),
             "iron_price"
         );
         assert_eq!(
-            canonical_key(MemoryConcept::Indicator, "iron_price", "Iron price").unwrap(),
+            canonical_key(
+                &crate::game::victoria3::PRESET.memory,
+                MemoryConcept::Indicator,
+                "iron_price",
+                "Iron price"
+            )
+            .unwrap(),
             "iron_price"
         );
         assert_eq!(
-            canonical_key(MemoryConcept::Indicator, "Saldo Semanal", "Saldo semanal").unwrap(),
+            canonical_key(
+                &crate::game::victoria3::PRESET.memory,
+                MemoryConcept::Indicator,
+                "Saldo Semanal",
+                "Saldo semanal"
+            )
+            .unwrap(),
             "weekly_balance"
         );
-        assert!(canonical_key(MemoryConcept::Indicator, "game_version", "Versão").is_err());
+        assert!(
+            canonical_key(
+                &crate::game::victoria3::PRESET.memory,
+                MemoryConcept::Indicator,
+                "game_version",
+                "Versão"
+            )
+            .is_err()
+        );
     }
 
     #[test]
     fn statement_vs_hypothetical_country_enforces_trust_rule() {
         let real_map = evidence_map("m1", "Estou jogando com o Brasil");
         let applied = validate_and_classify_proposals(
+            &crate::game::victoria3::PRESET.memory,
             &[country_proposal(
                 "Brasil",
                 ProposalCertainty::Confirmed,
@@ -735,6 +695,7 @@ mod tests {
         let hypo_map = evidence_map("m2", "E se eu jogasse com a Argentina?");
         // Even if the model incorrectly labels certainty as Confirmed, Rust rejects hypothetical utterance.
         let ignored = validate_and_classify_proposals(
+            &crate::game::victoria3::PRESET.memory,
             &[country_proposal(
                 "Argentina",
                 ProposalCertainty::Confirmed,
@@ -756,6 +717,7 @@ mod tests {
     fn unknown_evidence_id_rejects_entire_change_set() {
         let map = evidence_map("m1", "Estou jogando com o Brasil");
         let err = validate_and_classify_proposals(
+            &crate::game::victoria3::PRESET.memory,
             &[country_proposal(
                 "Brasil",
                 ProposalCertainty::Confirmed,
@@ -813,6 +775,7 @@ mod tests {
         let country_change = country_proposal("Chile", ProposalCertainty::Confirmed, "m1");
 
         let classified = validate_and_classify_proposals(
+            &crate::game::victoria3::PRESET.memory,
             &[target, uncertain_obs, country_change],
             &map,
             &ExistingCampaignFacts {

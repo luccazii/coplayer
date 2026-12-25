@@ -38,7 +38,7 @@ impl AnalysisInput {
 pub(crate) struct AnalysisJob {
     pub request_id: String,
     pub input: AnalysisInput,
-    pub instructions: &'static str,
+    pub instructions: String,
     pub completion: Option<Completion>,
 }
 
@@ -164,7 +164,7 @@ pub async fn provider_analyze(
             Ok(Some(AnalysisJob {
                 request_id: identifier("proof"),
                 input: AnalysisInput::Plain { prompt, images },
-                instructions: INSTRUCTIONS,
+                instructions: INSTRUCTIONS.into(),
                 completion: None,
             }))
         })

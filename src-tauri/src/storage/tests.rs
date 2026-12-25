@@ -281,6 +281,7 @@ fn aggregate_byte_limit_is_enforced_before_any_write() {
 
 fn campaign_input(name: &str) -> crate::campaign::NewCampaign {
     crate::campaign::NewCampaign {
+        game: Default::default(),
         name: name.into(),
         game_version: "1.15.0".into(),
         active_dlcs: vec![],
@@ -492,7 +493,7 @@ fn v1_migration_preserves_attachment_files_and_is_atomic() {
             .connection
             .pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))
             .unwrap(),
-        5
+        6
     );
 }
 
@@ -1146,6 +1147,7 @@ fn v5_migration_preserves_existing_workspace_and_rolls_back_on_error() {
     let store = directory.open();
     let ws = store.workspace().unwrap();
     assert_eq!(ws.campaigns[0].name, "Brasil");
+    assert_eq!(ws.campaigns[0].game.game_id, Some("victoria3"));
     assert_eq!(ws.chats[0].draft, "Rascunho intacto");
     assert_eq!(ws.messages.len(), 1);
     assert_eq!(
@@ -1336,8 +1338,13 @@ fn m4_m5_m6_memory_commit_cross_chat_retrieval_correction_config_update_and_bran
     ];
 
     let existing = store.existing_campaign_facts(&camp_a).unwrap();
-    let change_set =
-        validate_and_classify_proposals(&proposals, &p1.evidence_map, &existing).unwrap();
+    let change_set = validate_and_classify_proposals(
+        &crate::game::victoria3::PRESET.memory,
+        &proposals,
+        &p1.evidence_map,
+        &existing,
+    )
+    .unwrap();
     let outcome = store
         .commit_analysis_memory(
             &camp_a,
@@ -1609,8 +1616,13 @@ fn m4_failed_memory_write_rolls_back_and_preserves_completed_reply_and_prior_sta
         },
     ];
     let existing = store.existing_campaign_facts(&camp).unwrap();
-    let change_set =
-        validate_and_classify_proposals(&proposals, &p.evidence_map, &existing).unwrap();
+    let change_set = validate_and_classify_proposals(
+        &crate::game::victoria3::PRESET.memory,
+        &proposals,
+        &p.evidence_map,
+        &existing,
+    )
+    .unwrap();
 
     assert!(
         store
@@ -1639,4 +1651,130 @@ fn m4_failed_memory_write_rolls_back_and_preserves_completed_reply_and_prior_sta
         .unwrap();
     assert_eq!(analysis.status, "completed");
     assert_eq!(analysis.text, "Resposta legível preservada.");
+}
+
+#[test]
+fn v6_migrates_populated_v5_atomically_and_restores_constraints() {
+    let directory = TestDirectory::new();
+    private_directory(&directory.0).unwrap();
+    let database = directory.0.join("coplayer.sqlite3");
+    {
+        let conn = Connection::open(&database).unwrap();
+        for schema in [
+            include_str!("schema.sql"),
+            include_str!("campaigns.sql"),
+            include_str!("messages.sql"),
+            include_str!("analyses.sql"),
+            include_str!("memory.sql"),
+        ] {
+            conn.execute_batch(schema).unwrap();
+        }
+
+        conn.execute_batch(
+            "INSERT INTO campaigns VALUES ('c','Legacy',1);
+            INSERT INTO campaign_configurations VALUES ('v','c','1.15','[]',1,1,'player',1);
+            INSERT INTO chats VALUES ('h','c','v','Chat','Draft',0,1,0);
+            INSERT INTO local_selection VALUES (1,'c','h');
+            INSERT INTO campaign_memory_state VALUES ('c',7,1);
+            CREATE TABLE configurations_v6 (collision TEXT);",
+        )
+        .unwrap();
+    }
+
+    assert!(Store::open(&directory.0).is_err());
+    {
+        let conn = Connection::open(&database).unwrap();
+        assert_eq!(
+            conn.pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))
+                .unwrap(),
+            5
+        );
+        assert!(conn.prepare("SELECT game_id FROM campaigns").is_err());
+        conn.execute_batch("DROP TABLE configurations_v6").unwrap();
+    }
+
+    let store = directory.open();
+    let ws = store.workspace().unwrap();
+    assert_eq!(ws.campaigns[0].game.game_id, Some("victoria3"));
+    assert_eq!(ws.chats[0].draft, "Draft");
+    assert_eq!(store.memory_revision("c").unwrap(), 7);
+    let conn = &store.connection;
+    assert!(
+        conn.pragma_query_value::<bool, _>(None, "foreign_keys", |row| row.get(0))
+            .unwrap()
+    );
+    assert!(
+        !conn
+            .prepare("PRAGMA foreign_key_check")
+            .unwrap()
+            .exists([])
+            .unwrap()
+    );
+    assert!(
+        conn.execute("UPDATE campaigns SET game_id='other'", [])
+            .is_err()
+    );
+    assert!(
+        conn.execute("UPDATE campaign_configurations SET game_version='2'", [])
+            .is_err()
+    );
+}
+
+#[test]
+fn custom_game_survives_configuration_changes_reopen_and_branch_override() {
+    use crate::memory::{BranchCampaignInput, UpdateCampaignConfiguration};
+
+    let directory = TestDirectory::new();
+    let mut store = directory.open();
+    let mut input = campaign_input("Generic");
+    input.game = crate::game::GameSelection::Custom {
+        custom_name: " Example ".into(),
+        process_hint: Some(" ExampleApp ".into()),
+    };
+    input.game_version.clear();
+    input.dlcs_confirmed = false;
+    input.no_dlcs_confirmed = false;
+    let ws = store.create_campaign(input).unwrap();
+    let id = ws.campaign_id.unwrap();
+    let original = ws.configuration.unwrap();
+    assert!(original.game_version.is_empty());
+    assert!(!original.dlcs_confirmed);
+
+    let updated = store
+        .update_campaign_configuration(UpdateCampaignConfiguration {
+            campaign_id: id.clone(),
+            game_version: String::new(),
+            active_dlcs: vec!["Extra".into()],
+            dlcs_confirmed: false,
+            no_dlcs_confirmed: false,
+        })
+        .unwrap()
+        .configuration
+        .unwrap();
+    assert_ne!(updated.id, original.id);
+    assert!(!updated.dlcs_confirmed);
+    assert!(
+        store
+            .configuration_by_id(&id, &original.id)
+            .unwrap()
+            .active_dlcs
+            .is_empty()
+    );
+
+    store
+        .branch_campaign_from_save(BranchCampaignInput {
+            source_campaign_id: id,
+            copy_objectives: false,
+            campaign: campaign_input("Earlier"),
+        })
+        .unwrap();
+    drop(store);
+
+    let ws = directory.open().workspace().unwrap();
+    assert_eq!(ws.campaigns.len(), 2);
+    for campaign in ws.campaigns {
+        assert_eq!(campaign.game.display_name, "Example");
+        assert_eq!(campaign.game.process_hint.as_deref(), Some("ExampleApp"));
+    }
+    assert!(!ws.configuration.unwrap().dlcs_confirmed);
 }

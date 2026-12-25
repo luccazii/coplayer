@@ -1,5 +1,6 @@
 mod campaign;
 mod commands;
+mod game;
 mod memory;
 mod platform;
 mod provider;
@@ -34,6 +35,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::get_app_info,
             commands::app_quit,
+            commands::game_catalog,
             commands::campaign_workspace,
             commands::campaign_create,
             commands::campaign_select,

@@ -114,6 +114,28 @@ pub fn structured_analysis_schema() -> Value {
     })
 }
 
+fn configuration_block(
+    game: &crate::game::ResolvedGame,
+    config: &crate::memory::ConfigurationSnapshot,
+) -> Value {
+    let confirmed = game.view.dlc_policy == crate::game::DlcPolicy::ConfirmableChecklist;
+    let status = match (confirmed, config.active_dlcs.is_empty()) {
+        (true, true) => "confirmed_none",
+        (true, false) => "confirmed",
+        (false, true) => "unspecified",
+        (false, false) => "optional_specified",
+    };
+
+    json!({
+        "game":game.view.display_name,
+        "gameKind":game.view.kind,
+        "configurationId":config.id,
+        "version":(!config.game_version.is_empty()).then_some(&config.game_version),
+        "activeDlcs":config.active_dlcs,
+        "dlcsStatus":status,
+    })
+}
+
 /// Encode historical exchanges (player text + historical images + reply, oldest first)
 /// followed by the current request and its images for `turn/start` `input`.
 pub fn encode_analysis_input(request: &AnalysisRequest) -> Vec<Value> {
@@ -131,11 +153,7 @@ pub fn encode_analysis_input(request: &AnalysisRequest) -> Vec<Value> {
             "historicalNotice": "Historical turn from earlier in this chat. Values and screenshots reflect that past moment and may no longer be current.",
             "exchangeId": exchange.message_id,
             "recordedAtMs": exchange.created_at_ms,
-            "originalConfiguration": {
-                "game": "Victoria 3",
-                "version": exchange.configuration.game_version,
-                "activeDlcs": exchange.configuration.active_dlcs,
-            },
+            "originalConfiguration": configuration_block(&request.game,&exchange.configuration),
             "attachedImages": attached_meta,
             "omittedImageCount": exchange.omitted_images,
             "playerMessage": exchange.player_text,
@@ -175,12 +193,7 @@ pub fn encode_analysis_input(request: &AnalysisRequest) -> Vec<Value> {
 
     let current_block = json!({
         "role": "current_request",
-        "playerConfirmedConfiguration": {
-            "game": "Victoria 3",
-            "configurationId": request.configuration.id,
-            "version": request.configuration.game_version,
-            "activeDlcs": request.configuration.active_dlcs,
-        },
+        "playerConfirmedConfiguration": configuration_block(&request.game,&request.configuration),
         "campaignContext": request.campaign_context,
         "historyWindow": request.history_stats,
         "currentMessage": {
@@ -517,6 +530,7 @@ mod tests {
             path: PathBuf::from(format!("/tmp/{id}.png")),
         };
         let req = AnalysisRequest {
+            game: crate::game::GameSelection::default().resolve().unwrap(),
             campaign_id: "c1".into(),
             chat_id: "h1".into(),
             message_id: "m2".into(),
@@ -572,5 +586,37 @@ mod tests {
         );
         assert_eq!(encoded[4]["type"], "localImage");
         assert_eq!(encoded[4]["path"], "/tmp/att-2.png");
+        let block = |items: &[Value], index: usize| {
+            serde_json::from_str::<Value>(items[index]["text"].as_str().unwrap()).unwrap()
+        };
+        assert_eq!(
+            block(&encoded, 0)["originalConfiguration"]["dlcsStatus"],
+            "confirmed_none"
+        );
+
+        let mut req = req;
+        req.configuration.active_dlcs.push("Extra".into());
+        assert_eq!(
+            block(&encode_analysis_input(&req), 3)["playerConfirmedConfiguration"]["dlcsStatus"],
+            "confirmed"
+        );
+
+        req.game = crate::game::GameSelection::Custom {
+            custom_name: "Example".into(),
+            process_hint: Some("LocalOnly".into()),
+        }
+        .resolve()
+        .unwrap();
+        req.history[0].configuration.game_version.clear();
+        let items = encode_analysis_input(&req);
+        let old = &block(&items, 0)["originalConfiguration"];
+        assert_eq!(old["game"], "Example");
+        assert_eq!(old["gameKind"], "custom");
+        assert!(old["version"].is_null());
+        assert_eq!(old["dlcsStatus"], "unspecified");
+        let current = &block(&items, 3)["playerConfirmedConfiguration"];
+        assert_eq!(current["dlcsStatus"], "optional_specified");
+        assert_eq!(current["version"], "1.15.0");
+        assert!(!json!(items).to_string().contains("LocalOnly"));
     }
 }

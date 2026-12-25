@@ -46,9 +46,7 @@ pub fn app_quit(app: AppHandle) {
     app.exit(0);
 }
 
-use crate::campaign::{
-    ANALYSIS_INSTRUCTIONS, ChatAnalysis, ChatSubmission, NewCampaign, SubmitMessage, Workspace,
-};
+use crate::campaign::{ChatAnalysis, ChatSubmission, NewCampaign, SubmitMessage, Workspace};
 use crate::memory::{
     BranchCampaignInput, CorrectMemoryInput, UpdateCampaignConfiguration,
     validate_and_classify_proposals,
@@ -62,32 +60,45 @@ use storage::StorageState;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 #[tauri::command]
+pub fn game_catalog() -> Vec<crate::game::GameCatalogEntry> {
+    crate::game::catalog()
+}
+
+#[tauri::command]
 pub fn campaign_workspace(state: State<'_, StorageState>) -> Result<Workspace, String> {
     state.0.lock().map_err(|e| e.to_string())?.workspace()
 }
 
 #[tauri::command]
 pub fn campaign_create(
+    app: AppHandle,
     input: NewCampaign,
     state: State<'_, StorageState>,
 ) -> Result<Workspace, String> {
-    state
+    let workspace = state
         .0
         .lock()
         .map_err(|e| e.to_string())?
-        .create_campaign(input)
+        .create_campaign(input)?;
+    crate::platform::target::campaign_changed(&app);
+
+    Ok(workspace)
 }
 
 #[tauri::command]
 pub fn campaign_select(
+    app: AppHandle,
     campaign_id: String,
     state: State<'_, StorageState>,
 ) -> Result<Workspace, String> {
-    state
+    let workspace = state
         .0
         .lock()
         .map_err(|e| e.to_string())?
-        .select_campaign(&campaign_id)
+        .select_campaign(&campaign_id)?;
+    crate::platform::target::campaign_changed(&app);
+
+    Ok(workspace)
 }
 
 #[tauri::command]
@@ -197,7 +208,7 @@ pub async fn chat_send(
                     output_schema: structured_analysis_schema(),
                     image_count,
                 },
-                instructions: ANALYSIS_INSTRUCTIONS,
+                instructions: crate::game::compose_instructions(&request.game),
                 completion: Some(Box::new(move |result| {
                     let state = storage_app.state::<StorageState>();
                     let mut store = state.0.lock().map_err(|e| e.to_string())?;
@@ -213,6 +224,7 @@ pub async fn chat_send(
                             Some(StructuredParseOutcome::Valid { proposals, .. }) => {
                                 let existing = store.existing_campaign_facts(&campaign_id)?;
                                 match validate_and_classify_proposals(
+                                    &request.game.preset.memory,
                                     proposals,
                                     &evidence_map,
                                     &existing,
@@ -391,12 +403,16 @@ pub fn campaign_update_configuration(
 
 #[tauri::command]
 pub fn campaign_branch_from_save(
+    app: AppHandle,
     input: BranchCampaignInput,
     state: State<'_, StorageState>,
 ) -> Result<Workspace, String> {
-    state
+    let workspace = state
         .0
         .lock()
         .map_err(|e| e.to_string())?
-        .branch_campaign_from_save(input)
+        .branch_campaign_from_save(input)?;
+    crate::platform::target::campaign_changed(&app);
+
+    Ok(workspace)
 }
