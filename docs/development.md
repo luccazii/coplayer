@@ -49,7 +49,7 @@ npm run build:desktop
 
 Abrir o aplicativo gerado e verificar `Núcleo conectado` e as abas das provas. Na 0.2, iniciar o runtime, conectar a assinatura e importar imagens; somente envio explícito inicia análise. Na 0.3, conceder a permissão quando solicitado, listar e escolher uma janela e testar captura/painel. Usar uma janela sintética antes do jogo permite validação preliminar sem declarar a 0.3 concluída. Instalação limpa e assinatura/notarização Apple permanecem posteriores.
 
-O workflow `Checks` repete build, verificações Rust, executor de testes e bundle macOS. Sua execução remota depende de publicar o repositório no GitHub; a existência do arquivo não é um resultado de CI.
+GitHub Actions workflows (`Checks`, `JavaScript lint`, and `Legion Linux package`) do not run automatically on pushes or pull requests. Trigger them by commenting `/ci` on a pull request (available to repository owners, members, and collaborators) or manually via **Actions → Run workflow** (`workflow_dispatch`). `Checks` repeats build, Rust checks, Rust tests, and the macOS bundle; the existence of a workflow file is not a CI result.
 
 Na primeira instalação local, a resolução do crates.io parou de avançar com multiplexação HTTP. A execução foi retomada com `CARGO_HTTP_MULTIPLEXING=false` e `CARGO_HTTP_TIMEOUT=30` somente nos comandos afetados, sem alterar configurações globais. Aplicar esse ajuste apenas se o mesmo problema de rede ocorrer.
 

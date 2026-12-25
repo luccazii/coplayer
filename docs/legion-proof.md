@@ -10,7 +10,7 @@ Workflow: `.github/workflows/legion.yml`, nome **Legion Linux package**. Usa run
 
 O runtime oficial fica em `usr/libexec/Coplayer/runtime/codex`, configurado por `tauri.linux.conf.json`. O linuxdeploy usado pelo Tauri reescreve o RPATH dos arquivos ELF em `usr/lib`, incluindo esse runtime static PIE; `NO_STRIP` não impede essa alteração. `libexec` fica fora da varredura de bibliotecas. O núcleo resolve o caminho do pacote e a verificação extrai o AppImage final, recusa cópia duplicada em `usr/lib` e exige SHA-256 idêntico ao manifesto oficial. Nenhum hash alterado é aceito como substituto.
 
-Após publicar o projeto no repositório escolhido, o workflow executa no push de `main` e `codex/legion-*`; também pode ser iniciado por **Actions → Legion Linux package → Run workflow** quando o arquivo estiver na branch padrão. O artefato `coplayer-legion-linux-x86_64-<commit>` só é publicado após os gates passarem e fica disponível por 14 dias. Não cria release pública e não precisa de credenciais ChatGPT na CI.
+The workflow does not run automatically on pushes or pull requests. Trigger it by commenting `/ci` on a pull request (available to repository owners, members, and collaborators) or manually via **Actions → Legion Linux package → Run workflow** (`workflow_dispatch`). The `coplayer-legion-linux-x86_64-<commit>` artifact is uploaded only after all gates pass and stays available for 14 days. It does not publish a public release and does not require ChatGPT credentials in CI.
 
 O ZIP contém `Coplayer-Linux-x86_64.AppImage`, `start-coplayer.sh`, este roteiro como `LEIA-ME.md` e `SHA256SUMS`. Ainda é necessário conferir a execução no SteamOS; compilar no Ubuntu não prova compatibilidade gráfica no aparelho.
 
