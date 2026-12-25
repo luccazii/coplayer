@@ -5,7 +5,7 @@ import {
   plainTextFromInlines,
   type MarkdownBlock,
   type TableAlign,
-} from "../lib/markdown";
+} from "../../lib/markdown";
 import MarkdownInlineNodes from "./MarkdownInlineNodes.vue";
 
 defineOptions({ name: "MarkdownContent" });

@@ -50,13 +50,13 @@ A cobertura automatizada visível do frontend concentra-se nos [testes de Markdo
 
 ### 1A. Preservar o rascunho ao criar campanha — risco alto
 
-No [CompactOverlay](../src/components/CompactOverlay.vue), `switchCampaign` e `switchChat` aguardam `saveDraft`. Já “Nova campanha” abre o diálogo diretamente. Em [CreateCampaignDialog](../src/components/CreateCampaignDialog.vue), `submit` chama `campaignCreate`. No [armazenamento](../src-tauri/src/storage/campaigns.rs), `create_campaign` altera `local_selection` na transação. Depois, `onCampaignCreated` aplica o novo workspace. O texto ainda local pode se perder antes dessa substituição.
+No [CompactOverlay](../src/components/overlay/CompactOverlay.vue), `switchCampaign` e `switchChat` aguardam `saveDraft`. Já “Nova campanha” abre o diálogo diretamente. Em [CreateCampaignDialog](../src/components/campaigns/CreateCampaignDialog.vue), `submit` chama `campaignCreate`. No [armazenamento](../src-tauri/src/storage/campaigns.rs), `create_campaign` altera `local_selection` na transação. Depois, `onCampaignCreated` aplica o novo workspace. O texto ainda local pode se perder antes dessa substituição.
 
 **Aceite proposto.** Editar o chat A, criar uma campanha e voltar a A. O texto deve reaparecer. Com rascunho alterado, comprovar que a gravação com a revisão correta termina antes da criação. Simular falha e revisão obsoleta. A criação deve ser interrompida, com seleção e texto preservados e erro visível. Cobrir também a primeira campanha, sem chat anterior.
 
 ### 1B. Controlar atualizações concorrentes — risco alto
 
-`refreshProviderAndAnalysis` agenda outro ciclo no `finally`. O [diálogo de configurações](../src/components/OverlaySettingsDialog.vue) também dispara `refresh-provider`. Uma atualização manual durante uma consulta pode multiplicar ciclos ou aplicar respostas fora de ordem. Antes de implementar, comparar a branch local `feat/auto-connect-runtime` em `03a8f42`, fora desta base. Ela já limpa temporizadores. Isso não invalida consultas em andamento.
+`refreshProviderAndAnalysis` agenda outro ciclo no `finally`. O [diálogo de configurações](../src/components/settings/OverlaySettingsDialog.vue) também dispara `refresh-provider`. Uma atualização manual durante uma consulta pode multiplicar ciclos ou aplicar respostas fora de ordem. Antes de implementar, comparar a branch local `feat/auto-connect-runtime` em `03a8f42`, fora desta base. Ela já limpa temporizadores. Isso não invalida consultas em andamento.
 
 **Aceite proposto.** Disparar atualizações manuais durante uma consulta lenta e verificar um único ciclo periódico. Serializar ou agrupar pedidos, ou descartar resultados obsoletos se houver sobreposição. Inverter a ordem das respostas quando aplicável. Trocar de chat durante a consulta e desmontar o componente antes da resposta. Nenhum retorno tardio deve substituir estado mais recente, atualizar outro chat ou reativar o ciclo após a desmontagem.
 
@@ -95,7 +95,7 @@ Em [record_message](../src-tauri/src/storage/messages.rs), separar validação, 
 ## 4. Trabalhos posteriores e independentes
 
 - **Captura nativa.** Em [platform::capture](../src-tauri/src/platform/capture.rs), avaliar a consolidação da restauração de janelas repetida nos caminhos de erro. Preservar visibilidade anterior, limpeza e retorno de foco. Exigir inspeção nativa com botão e atalho, janela e monitor, sucesso e falha, verificando captura limpa e ausência de arquivos órfãos.
-- **Markdown.** Alterar [renderização](../src/components/MarkdownContent.vue) ou [parser](../src/lib/markdown.ts) somente diante de necessidade concreta. Preservar streaming, rolagem e tratamento seguro de links. Verificar conteúdo parcial e URLs inseguras.
+- **Markdown.** Alterar [renderização](../src/components/markdown/MarkdownContent.vue) ou [parser](../src/lib/markdown.ts) somente diante de necessidade concreta. Preservar streaming, rolagem e tratamento seguro de links. Verificar conteúdo parcial e URLs inseguras.
 
 ## Verificações propostas para cada entrega
 

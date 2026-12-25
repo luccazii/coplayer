@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
-import { attachmentPolicy, mebibytes, type AttachmentPolicy } from "../lib/attachments";
-import { isDesktop } from "../lib/desktop";
+import { attachmentPolicy, mebibytes, type AttachmentPolicy } from "../../lib/attachments";
+import { isDesktop } from "../../lib/desktop";
 import {
   providerAnalyze, providerCancel, providerCancelLogin, providerImportImages,
   providerLogin, providerImages, providerRemoveImage, providerStart, providerStatus, providerStop,
   type ProofImage, type ProviderStatus,
-} from "../lib/provider";
+} from "../../lib/provider";
 
 const desktop = isDesktop();
 const status = ref<ProviderStatus | null>(null);

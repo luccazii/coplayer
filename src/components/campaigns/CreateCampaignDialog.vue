@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
-import type { NewCampaign } from "../lib/campaigns";
-import { bindDialogLightDismiss } from "../lib/dialog";
-import OverlayIcons from "./OverlayIcons.vue";
+import type { NewCampaign } from "../../lib/campaigns";
+import { bindDialogLightDismiss } from "../../lib/dialog";
+import OverlayIcons from "../overlay/OverlayIcons.vue";
 
 const props = defineProps<{ create: (input: NewCampaign) => Promise<void> }>();
 const emit = defineEmits<{ close: [] }>();

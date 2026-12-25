@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { attachmentPolicy, type Attachment, type AttachmentPolicy } from "../lib/attachments";
+import { attachmentPolicy, type Attachment, type AttachmentPolicy } from "../../lib/attachments";
 import {
   campaignCreate,
   campaignSelect,
@@ -21,17 +21,17 @@ import {
   type NewCampaign,
   type LocalMessage,
   type SubmitMessage,
-} from "../lib/campaigns";
-import { createOverlayRefresh } from "../lib/overlayRefresh";
-import { useCampaignWorkspace } from "../lib/useCampaignWorkspace";
-import type { AppInfo } from "../lib/desktop";
-import { bindDialogLightDismiss } from "../lib/dialog";
-import { hideOverlay, platformStatus, type PlatformStatus } from "../lib/platform";
-import { providerStatus, type ProviderStatus } from "../lib/provider";
-import CreateCampaignDialog from "./CreateCampaignDialog.vue";
-import MarkdownContent from "./MarkdownContent.vue";
+} from "../../lib/campaigns";
+import { createOverlayRefresh } from "../../lib/overlayRefresh";
+import { useCampaignWorkspace } from "../../composables/useCampaignWorkspace";
+import type { AppInfo } from "../../lib/desktop";
+import { bindDialogLightDismiss } from "../../lib/dialog";
+import { hideOverlay, platformStatus, type PlatformStatus } from "../../lib/platform";
+import { providerStatus, type ProviderStatus } from "../../lib/provider";
+import CreateCampaignDialog from "../campaigns/CreateCampaignDialog.vue";
+import MarkdownContent from "../markdown/MarkdownContent.vue";
 import OverlayIcons from "./OverlayIcons.vue";
-import OverlaySettingsDialog from "./OverlaySettingsDialog.vue";
+import OverlaySettingsDialog from "../settings/OverlaySettingsDialog.vue";
 
 const props = defineProps<{ info: AppInfo | null; desktop: boolean }>();
 

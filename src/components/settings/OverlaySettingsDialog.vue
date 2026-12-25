@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { quitApp, type AppInfo } from "../lib/desktop";
-import { bindDialogLightDismiss } from "../lib/dialog";
+import { quitApp, type AppInfo } from "../../lib/desktop";
+import { bindDialogLightDismiss } from "../../lib/dialog";
 import {
   autoDetectCaptureTarget,
   listCaptureWindows,
@@ -13,17 +13,17 @@ import {
   type CaptureMode,
   type PlatformStatus,
   type WindowTarget,
-} from "../lib/platform";
+} from "../../lib/platform";
 import {
   providerCancelLogin,
   providerLogin,
   providerStart,
   providerStop,
   type ProviderStatus,
-} from "../lib/provider";
-import OverlayIcons from "./OverlayIcons.vue";
-import PlatformProof from "./PlatformProof.vue";
-import ProviderProof from "./ProviderProof.vue";
+} from "../../lib/provider";
+import OverlayIcons from "../overlay/OverlayIcons.vue";
+import PlatformProof from "../proofs/PlatformProof.vue";
+import ProviderProof from "../proofs/ProviderProof.vue";
 
 const props = defineProps<{
   info: AppInfo | null;

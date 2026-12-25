@@ -1,5 +1,5 @@
 import { computed, ref } from "vue";
-import { chatSaveDraft, type DraftTarget, type Workspace } from "./campaigns";
+import { chatSaveDraft, type DraftTarget, type Workspace } from "../lib/campaigns";
 
 export function useCampaignWorkspace(resetPreview: () => void) {
   const workspace = ref<Workspace | null>(null);
