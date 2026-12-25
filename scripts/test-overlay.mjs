@@ -459,3 +459,48 @@ test("creating a chat saves the previous draft before selecting the new chat", a
   ]);
   assert.equal(ui.get(composer).value, "");
 });
+
+async function changeSelection(ui, selector, value) {
+  const field = ui.get(selector);
+  field.value = value;
+  field.dispatchEvent(new field.ownerDocument.defaultView.Event("change", { bubbles: true }));
+  await flush();
+}
+
+test("settings pass the selected visual model to the next submission", async (t) => {
+  let submitted;
+  const initial = workspace();
+  initial.attachments.push(attachment);
+  const ui = await overlay(t, {
+    campaign_workspace: () => initial,
+    provider_status: () => ({ ...connected, models: [...connected.models, { id: "second" }] }),
+    chat_send(args) {
+      submitted = args.model;
+      return workspace();
+    },
+  });
+  await ui.click('[aria-label="Configurações do overlay"]');
+  await changeSelection(ui, "#ov-chat-model", "second");
+  await ui.click(".dialog-footer .secondary-btn");
+  await ui.input(composer, "question");
+  await ui.click(".bar-send-btn");
+  assert.equal(submitted, "second");
+});
+
+test("capture settings preserve window identity and refresh the display warning", async (t) => {
+  let mode = "window";
+  let selected;
+  const ui = await overlay(t, {
+    platform_status: () => ({ supported: true, permissionGranted: true, captureMode: mode }),
+    platform_list_windows: () => [{ id: 4, pid: 9, title: "Game", width: 960, height: 540 }],
+    platform_select_window(args) { selected = args; },
+    platform_set_capture_mode(args) { mode = args.mode; },
+  });
+  await ui.click('[aria-label="Configurações do overlay"]');
+  await changeSelection(ui, "#ov-capture-target", "4:9");
+  assert.equal(selected.windowId, 4);
+  assert.equal(selected.pid, 9);
+  await ui.click(".mode-btn:last-child");
+  assert.equal(mode, "display");
+  assert.match(ui.get(".privacy-warning").textContent, /Monitor inteiro/);
+});
