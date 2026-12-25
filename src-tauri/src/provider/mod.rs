@@ -110,6 +110,26 @@ impl Inner {
             ));
         }
     }
+
+    fn fail_job_start(&mut self, epoch: u64, error: &str) -> Option<Arc<Rpc>> {
+        if self.epoch != epoch {
+            return None;
+        }
+        self.epoch += 1;
+        self.status.runtime = "failed".into();
+        self.status.authenticated = false;
+        self.status.message = error.into();
+        if let Some(analysis) = self
+            .status
+            .analysis
+            .as_mut()
+            .filter(|analysis| analysis.active())
+        {
+            analysis.fail(error);
+        }
+        self.finish_analysis();
+        self.rpc.take()
+    }
 }
 
 #[derive(Default)]
@@ -607,6 +627,8 @@ impl ProviderState {
             return Err("Selecione um modelo visual listado pelo runtime.".into());
         }
         let rpc = inner.rpc.clone().ok_or("Runtime indisponível.")?;
+        // Keep both guards through preparation so the storage write and
+        // registration of the starting analysis share the same reservation.
         let Some(mut job) = tauri::async_runtime::spawn_blocking(prepare)
             .await
             .map_err(|_| "Não foi possível preparar a análise.")??
@@ -643,24 +665,7 @@ impl ProviderState {
             // A timed-out turn/start may already have reached the provider.
             let child = {
                 let mut inner = self.inner.lock().await;
-                if inner.epoch == prepared.epoch {
-                    inner.epoch += 1;
-                    inner.status.runtime = "failed".into();
-                    inner.status.authenticated = false;
-                    inner.status.message = error.clone();
-                    if let Some(analysis) = inner
-                        .status
-                        .analysis
-                        .as_mut()
-                        .filter(|analysis| analysis.active())
-                    {
-                        analysis.fail(error);
-                    }
-                    inner.finish_analysis();
-                    inner.rpc.take()
-                } else {
-                    None
-                }
+                inner.fail_job_start(prepared.epoch, error)
             };
             if let Some(child) = child {
                 child.stop().await;
@@ -676,7 +681,7 @@ impl ProviderState {
             .status
             .analysis
             .as_ref()
-            .filter(|analysis| analysis.scoped_to_chat && analysis.request_id == message_id)
+            .filter(|analysis| analysis.matches_chat_request(message_id))
             .cloned()
     }
 }
@@ -838,7 +843,7 @@ impl ProviderState {
                 .analysis
                 .as_mut()
                 .filter(|analysis| match chat_message_id {
-                    Some(id) => analysis.scoped_to_chat && analysis.request_id == id,
+                    Some(id) => analysis.matches_chat_request(id),
                     None => !analysis.scoped_to_chat,
                 })
                 .ok_or("Não há análise para cancelar.")?;
@@ -974,3 +979,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod lifecycle_tests;

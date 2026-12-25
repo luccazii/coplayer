@@ -1,6 +1,6 @@
 # Plano de refatoração do Coplayer
 
-**Proposta para o PR #32, baseada na leitura estática de `34298c2`.** As hipóteses abaixo não foram reproduzidas. Os testes e critérios de aceite são propostas para mudanças futuras. Este plano não altera o produto nem o estado das [subfases](implementation-plan.md).
+The original proposal below reflects a static review of `34298c2`. The checklist records implementation and evidence for Rust only. [Product acceptance](implementation-plan.md) remains separate.
 
 Aplicar as orientações de [Vue/TypeScript](../.agents/skills/coplayer-vue-style/SKILL.md) e [Rust](../.agents/skills/coplayer-rust-style/SKILL.md). Começar pelos riscos de perda de dados e concorrência. Para cada risco, caracterizar o comportamento atual, confrontá-lo com os [contratos locais](core-contracts.md) e, se houver divergência, entregar a correção com teste de regressão em mudança própria. Fazer as extrações depois, em diffs pequenos que preservem o comportamento.
 
@@ -9,12 +9,14 @@ Aplicar as orientações de [Vue/TypeScript](../.agents/skills/coplayer-vue-styl
 Base `f570719`. Check off a step after verifying it. Resume at the first unchecked item in the relevant section. Steps 1, 2 and Markdown are outside this Rust pass.
 
 - [x] 3A · Exercise draft and saved submissions against temporary SQLite, then separate source selection from job creation.
-- [ ] 3A · Check reservation, session, model and idempotent no-op before dispatch.
-- [ ] 3A · Verify scope, cancellation, startup failure, callback persistence, restart and late events.
+- [x] 3A · Check reservation, session, model and idempotent no-op before dispatch.
+- [x] 3A · Verify scope, cancellation, startup failure, callback persistence, restart and late events.
 - [x] 3B · Characterize replay, stale input, ownership, rollback and recovery before extracting writes.
 - [x] 3B · Review the configuration query separately and verify campaign/chat isolation.
-- [ ] Repeat 3A and run the full verification suite after integration.
+- [x] Repeat 3A and run all automated checks after integration.
 - [ ] 4 · Assess the independent capture restoration change and record native prerequisites.
+
+**Provider evidence.** Five lifecycle tests passed before extraction. The integrated suite includes six lifecycle tests. A local RPC fixture on Unix holds an interrupt open while completion arrives, then returns an error. The confirmed result survives the error and duplicate cancellation. Separate tests inject a startup error at the terminal handler, reject an older epoch and surface a failed persistence callback after one invocation. No real subscription request was made.
 
 **Storage evidence.** The 21 storage tests passed before extraction. All 22 passed after integrating the draft/saved test and again after the separate query change (`09af165`). A temporary SQLite trigger aborts the analysis insert after attachment linking. Reopening preserves the draft and allows a clean retry. Reopening a pending request marks it interrupted and an identical submission creates no new request.
 

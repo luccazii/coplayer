@@ -28,6 +28,10 @@ impl Analysis {
         matches!(self.status.as_str(), "starting" | "running" | "cancelling")
     }
 
+    pub(super) fn matches_chat_request(&self, message_id: &str) -> bool {
+        self.scoped_to_chat && self.request_id == message_id
+    }
+
     pub fn fail(&mut self, message: &str) {
         self.status = "failed".into();
         self.message = message.into();
