@@ -1,5 +1,6 @@
 mod campaign;
 mod commands;
+mod memory;
 mod platform;
 mod provider;
 mod storage;
@@ -45,6 +46,10 @@ pub fn run() {
             commands::chat_analysis_status,
             commands::chat_cancel_analysis,
             commands::chat_message_attachments,
+            commands::campaign_resolve_confirmation,
+            commands::campaign_correct_memory,
+            commands::campaign_update_configuration,
+            commands::campaign_branch_from_save,
             platform::capture::chat_capture,
             commands::get_attachment_policy,
             platform::platform_status,

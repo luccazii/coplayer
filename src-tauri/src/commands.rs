@@ -49,9 +49,17 @@ pub fn app_quit(app: AppHandle) {
 use crate::campaign::{
     ANALYSIS_INSTRUCTIONS, ChatAnalysis, ChatSubmission, NewCampaign, SubmitMessage, Workspace,
 };
-use crate::provider::{AnalysisJob, ProviderState};
+use crate::memory::{
+    BranchCampaignInput, CorrectMemoryInput, UpdateCampaignConfiguration,
+    validate_and_classify_proposals,
+};
+use crate::provider::{
+    AnalysisInput, AnalysisJob, ProviderState, StructuredParseOutcome, encode_analysis_input,
+    structured_analysis_schema,
+};
+use serde_json::json;
 use storage::StorageState;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 #[tauri::command]
 pub fn campaign_workspace(state: State<'_, StorageState>) -> Result<Workspace, String> {
@@ -167,31 +175,107 @@ pub async fn chat_send(
             };
 
             let Some(storage::PreparedAnalysis {
-                message_id,
-                prompt,
-                images,
+                request,
+                evidence_map,
+                prepared_memory_revision,
             }) = prepared
             else {
                 return Ok(None);
             };
 
+            let campaign_id = request.campaign_id.clone();
+            let chat_id = request.chat_id.clone();
+            let message_id = request.message_id.clone();
+            let image_count = request.current.attachments.len()
+                + request.history_stats.included_historical_images;
+            let items = encode_analysis_input(&request);
+
             Ok(Some(AnalysisJob {
-                request_id: message_id,
-                prompt,
-                images,
+                request_id: message_id.clone(),
+                input: AnalysisInput::Structured {
+                    items,
+                    output_schema: structured_analysis_schema(),
+                    image_count,
+                },
                 instructions: ANALYSIS_INSTRUCTIONS,
                 completion: Some(Box::new(move |result| {
-                    storage_app
-                        .state::<StorageState>()
-                        .0
-                        .lock()
-                        .map_err(|e| e.to_string())?
-                        .finish_chat_analysis(
-                            &result.request_id,
-                            &result.status,
-                            &result.text,
-                            &result.message,
-                        )
+                    let state = storage_app.state::<StorageState>();
+                    let mut store = state.0.lock().map_err(|e| e.to_string())?;
+                    store.finish_chat_analysis(
+                        &result.request_id,
+                        &result.status,
+                        &result.text,
+                        &result.message,
+                    )?;
+
+                    if result.status == "completed" {
+                        match &result.structured_outcome {
+                            Some(StructuredParseOutcome::Valid { proposals, .. }) => {
+                                let existing = store.existing_campaign_facts(&campaign_id)?;
+                                match validate_and_classify_proposals(
+                                    proposals,
+                                    &evidence_map,
+                                    &existing,
+                                ) {
+                                    Ok(change_set) => {
+                                        if let Err(err) = store.commit_analysis_memory(
+                                            &campaign_id,
+                                            &result.request_id,
+                                            prepared_memory_revision,
+                                            &change_set,
+                                        ) {
+                                            let detail = format!(
+                                                "Resposta concluída pela assinatura, mas não foi possível atualizar a memória da campanha ({err})."
+                                            );
+                                            let _ = store.record_memory_commit_status(
+                                                &result.request_id,
+                                                &campaign_id,
+                                                "failed",
+                                                &detail,
+                                            );
+                                            let _ = store.update_chat_analysis_detail(
+                                                &result.request_id,
+                                                &detail,
+                                            );
+                                        }
+                                    }
+                                    Err(err) => {
+                                        let detail = "Resposta concluída pela assinatura. Memória da campanha mantida sem alterações (propostas inválidas descartadas).";
+                                        let _ = store.record_memory_commit_status(
+                                            &result.request_id,
+                                            &campaign_id,
+                                            "discarded",
+                                            &err,
+                                        );
+                                        let _ = store.update_chat_analysis_detail(
+                                            &result.request_id,
+                                            detail,
+                                        );
+                                    }
+                                }
+                            }
+                            Some(StructuredParseOutcome::MalformedProposals { reason, .. }) => {
+                                let _ = store.record_memory_commit_status(
+                                    &result.request_id,
+                                    &campaign_id,
+                                    "discarded",
+                                    reason,
+                                );
+                            }
+                            _ => {}
+                        }
+                    }
+
+                    let _ = storage_app.emit(
+                        "campaign-memory-updated",
+                        json!({
+                            "campaignId": campaign_id,
+                            "chatId": chat_id,
+                            "messageId": message_id,
+                        }),
+                    );
+
+                    Ok(())
                 })),
             }))
         })
@@ -265,4 +349,54 @@ pub fn chat_message_attachments(
         .lock()
         .map_err(|e| e.to_string())?
         .message_attachments(&campaign_id, &chat_id, &message_id)
+}
+
+#[tauri::command]
+pub fn campaign_resolve_confirmation(
+    campaign_id: String,
+    confirmation_id: String,
+    confirm: bool,
+    state: State<'_, StorageState>,
+) -> Result<Workspace, String> {
+    state
+        .0
+        .lock()
+        .map_err(|e| e.to_string())?
+        .resolve_confirmation(&campaign_id, &confirmation_id, confirm)
+}
+
+#[tauri::command]
+pub fn campaign_correct_memory(
+    input: CorrectMemoryInput,
+    state: State<'_, StorageState>,
+) -> Result<Workspace, String> {
+    state
+        .0
+        .lock()
+        .map_err(|e| e.to_string())?
+        .correct_memory(input)
+}
+
+#[tauri::command]
+pub fn campaign_update_configuration(
+    input: UpdateCampaignConfiguration,
+    state: State<'_, StorageState>,
+) -> Result<Workspace, String> {
+    state
+        .0
+        .lock()
+        .map_err(|e| e.to_string())?
+        .update_campaign_configuration(input)
+}
+
+#[tauri::command]
+pub fn campaign_branch_from_save(
+    input: BranchCampaignInput,
+    state: State<'_, StorageState>,
+) -> Result<Workspace, String> {
+    state
+        .0
+        .lock()
+        .map_err(|e| e.to_string())?
+        .branch_campaign_from_save(input)
 }

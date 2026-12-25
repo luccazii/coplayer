@@ -3,8 +3,12 @@ import "./overlay.css";
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { attachmentPolicy, type Attachment } from "../../lib/attachments";
 import {
+  campaignBranchFromSave,
+  campaignCorrectMemory,
   campaignCreate,
+  campaignResolveConfirmation,
   campaignSelect,
+  campaignUpdateConfiguration,
   campaignWorkspace,
   chatCancelAnalysis,
   chatCreate,
@@ -13,15 +17,19 @@ import {
   chatSelect,
   chatSend,
   chatSubmitMessage,
+  type BranchCampaignInput,
+  type CorrectMemoryInput,
   type NewCampaign,
   type LocalMessage,
   type SubmitMessage,
+  type UpdateCampaignConfiguration,
 } from "../../lib/campaigns";
 import { useCampaignWorkspace } from "../../composables/useCampaignWorkspace";
 import { useOverlayNavigation } from "../../composables/useOverlayNavigation";
 import { useOverlayProvider } from "../../composables/useOverlayProvider";
 import { useOverlayCapture } from "../../composables/useOverlayCapture";
 import type { AppInfo } from "../../lib/desktop";
+import CampaignMemoryDialog from "../campaigns/CampaignMemoryDialog.vue";
 import CreateCampaignDialog from "../campaigns/CreateCampaignDialog.vue";
 import OverlaySettingsDialog from "../settings/OverlaySettingsDialog.vue";
 import ConversationsPanel from "./ConversationsPanel.vue";
@@ -46,8 +54,8 @@ const {
 
 const {
   provider, model, canSend, activeModelName, activeAnalysisMessage,
-  featuredAnalysisMessage, refreshProvider,
-} = useOverlayProvider(props, workspace);
+  featuredAnalysisMessage, refreshProvider, listenForMemoryUpdates,
+} = useOverlayProvider(props, workspace, applyWorkspace);
 
 const {
   platform, policy, captureStatusReady, captureStatusLabel, cameraTooltip,
@@ -60,12 +68,21 @@ const historyMessageId = ref("");
 const previewDialog = ref<InstanceType<typeof AttachmentPreview> | null>(null);
 const settingsDialog = ref<InstanceType<typeof OverlaySettingsDialog> | null>(null);
 const createCampaignDialog = ref<InstanceType<typeof CreateCampaignDialog> | null>(null);
+const memoryDialog = ref<InstanceType<typeof CampaignMemoryDialog> | null>(null);
 
 let disposed = false;
 
 const activeCampaign = computed(
   () => workspace.value?.campaigns.find((item) => item.id === workspace.value?.campaignId) ?? null,
 );
+const activeChatConfirmations = computed(() => {
+  const chatId = activeChat.value?.id;
+  if (!chatId) return [];
+
+  const list = workspace.value?.memory?.pendingConfirmations ?? [];
+
+  return list.filter((item) => item.chatId === chatId);
+});
 
 const canSubmit = computed(
   () =>
@@ -210,6 +227,34 @@ function cancelAnalysis({ campaignId, chatId, id }: LocalMessage) {
   return run(() => chatCancelAnalysis(campaignId, chatId, id));
 }
 
+async function resolveConfirmation(confirmationId: string, confirm: boolean) {
+  const campaignId = workspace.value?.campaignId;
+  if (!campaignId) return;
+
+  applyWorkspace(await campaignResolveConfirmation(campaignId, confirmationId, confirm), true);
+  if (confirm) {
+    notice.value = "Confirmação aplicada à memória da campanha.";
+    return;
+  }
+
+  notice.value = "Sugestão dispensada; valores anteriores preservados.";
+}
+
+async function correctMemory(input: CorrectMemoryInput) {
+  applyWorkspace(await campaignCorrectMemory(input), true);
+  notice.value = "Correção registrada pelo jogador na memória da campanha.";
+}
+
+async function updateConfiguration(input: UpdateCampaignConfiguration) {
+  applyWorkspace(await campaignUpdateConfiguration(input), true);
+  notice.value = "Versão e DLCs atualizadas. Registros anteriores foram marcados para reavaliação.";
+}
+
+async function branchFromSave(input: BranchCampaignInput) {
+  await changeSelection(() => campaignBranchFromSave(input));
+  notice.value = "Nova campanha criada para o save anterior; a campanha original foi preservada.";
+}
+
 async function saveDraftWithNotice() {
   await saveDraft();
   notice.value = "Rascunho salvo neste dispositivo.";
@@ -244,6 +289,9 @@ async function loadHistoryImages(messageId: string) {
 async function initializeOverlay() {
   try {
     await listenForOverlayEvents();
+    if (disposed) return;
+
+    await listenForMemoryUpdates();
     if (disposed) return;
 
     const [loadedPolicy, loadedWorkspace] = await Promise.all([
@@ -298,6 +346,7 @@ onUnmounted(() => {
       :campaigns="workspace?.campaigns ?? []"
       :active-campaign="activeCampaign"
       :configuration="workspace?.configuration"
+      :memory="workspace?.memory"
       :desktop="desktop"
       :busy="busy"
       :capture-status-ready="captureStatusReady"
@@ -306,6 +355,8 @@ onUnmounted(() => {
       :authenticated="!!provider?.authenticated"
       :active-model-name="activeModelName"
       @open-settings="settingsDialog?.open('settings')"
+      @open-memory="memoryDialog?.open('summary')"
+      @edit-configuration="memoryDialog?.open('config')"
       @create-campaign="openCampaignForm"
       @select-campaign="(id) => run(() => switchCampaign(id))"
     />
@@ -318,6 +369,7 @@ onUnmounted(() => {
         :chat-id="activeChat.id"
         :chat-title="activeChat.title"
         :messages="workspace.messages"
+        :pending-confirmations="activeChatConfirmations"
         :featured-message="featuredAnalysisMessage"
         :history-message-id="historyMessageId"
         :history-images="historyImages"
@@ -331,6 +383,7 @@ onUnmounted(() => {
         @send-saved="(message) => run(() => sendSavedMessage(message))"
         @preview="previewDialog?.openPreview($event)"
         @cancel="cancelAnalysis"
+        @resolve-confirmation="(id, ok) => run(() => resolveConfirmation(id, ok))"
       />
       <ResponseCard
         v-else-if="showResponseCard"
@@ -338,6 +391,7 @@ onUnmounted(() => {
         :has-history="!!activeChat && !!workspace?.messages.length"
         :first-campaign="!!workspace && !workspace.campaigns.length"
         :message="featuredAnalysisMessage"
+        :pending-confirmations="activeChatConfirmations"
         :desktop="desktop"
         :busy="busy"
         :error="error"
@@ -346,6 +400,7 @@ onUnmounted(() => {
         @dismiss="dismissBanner"
         @cancel="cancelAnalysis"
         @create-campaign="openCampaignForm"
+        @resolve-confirmation="(id, ok) => run(() => resolveConfirmation(id, ok))"
       />
 
       <MessageComposer
@@ -370,6 +425,17 @@ onUnmounted(() => {
 
     <!-- Modals -->
     <CreateCampaignDialog ref="createCampaignDialog" :create="createCampaign" />
+    <CampaignMemoryDialog
+      ref="memoryDialog"
+      :campaign="activeCampaign"
+      :configuration="workspace?.configuration"
+      :memory="workspace?.memory"
+      :busy="busy"
+      @resolve-confirmation="(id, ok) => run(() => resolveConfirmation(id, ok))"
+      @correct-memory="(input) => run(() => correctMemory(input))"
+      @update-configuration="(input) => run(() => updateConfiguration(input))"
+      @branch-from-save="(input) => run(() => branchFromSave(input))"
+    />
     <OverlaySettingsDialog
       ref="settingsDialog"
       :info="info"

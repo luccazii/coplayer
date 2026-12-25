@@ -1,5 +1,6 @@
 //! Local attachment ownership. No platform or provider API belongs in this module.
 mod campaigns;
+mod memory;
 mod messages;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use image::{ImageFormat, ImageReader, Limits};
@@ -164,7 +165,7 @@ impl Store {
         let version: u32 = connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .map_err(failure)?;
-        if version > 4 {
+        if version > 5 {
             return Err("Este banco foi criado por uma versão mais recente do Coplayer.".into());
         }
 
@@ -192,6 +193,13 @@ impl Store {
         if version < 4 {
             let tx = connection.transaction().map_err(failure)?;
             tx.execute_batch(include_str!("analyses.sql"))
+                .map_err(failure)?;
+            tx.commit().map_err(failure)?;
+        }
+
+        if version < 5 {
+            let tx = connection.transaction().map_err(failure)?;
+            tx.execute_batch(include_str!("memory.sql"))
                 .map_err(failure)?;
             tx.commit().map_err(failure)?;
         }

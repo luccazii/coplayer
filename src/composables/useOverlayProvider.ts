@@ -1,12 +1,25 @@
+import type { UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { computed, onUnmounted, ref, type Ref } from "vue";
-import { chatAnalysisStatus, type Workspace } from "../lib/campaigns";
+import {
+  campaignWorkspace,
+  chatAnalysisStatus,
+  type CampaignMemoryUpdatedEvent,
+  type Workspace,
+} from "../lib/campaigns";
 import { createOverlayRefresh } from "../lib/overlayRefresh";
 import { providerStatus, type ProviderStatus } from "../lib/provider";
 import { analysisActive } from "../lib/analysis";
 
-export function useOverlayProvider(props: { desktop: boolean }, workspace: Ref<Workspace | null>) {
+export function useOverlayProvider(
+  props: { desktop: boolean },
+  workspace: Ref<Workspace | null>,
+  applyWorkspace?: (value: Workspace, preserveDraft?: boolean) => void,
+) {
   const provider = ref<ProviderStatus | null>(null);
   const model = ref("");
+  let unlistenMemory: UnlistenFn | null = null;
+  let disposed = false;
 
   const ready = computed(() => provider.value?.runtime === "ready");
   const canSend = computed(
@@ -39,6 +52,32 @@ export function useOverlayProvider(props: { desktop: boolean }, workspace: Ref<W
     model.value = status.models.find((option) => option.isDefault)?.id ?? status.models[0]?.id ?? "";
   }
 
+  async function refreshOriginatingCampaign(campaignId: string) {
+    if (!applyWorkspace || workspace.value?.campaignId !== campaignId) return;
+
+    const loaded = await campaignWorkspace();
+    if (disposed || workspace.value?.campaignId !== campaignId) return;
+
+    applyWorkspace(loaded, true);
+  }
+
+  async function listenForMemoryUpdates() {
+    if (!props.desktop || unlistenMemory || disposed) return;
+
+    const unlisten = await getCurrentWebviewWindow().listen<CampaignMemoryUpdatedEvent>(
+      "campaign-memory-updated",
+      ({ payload }) => {
+        void refreshOriginatingCampaign(payload.campaignId);
+      },
+    );
+    if (disposed) {
+      unlisten();
+      return;
+    }
+
+    unlistenMemory = unlisten;
+  }
+
   async function readProviderAndAnalysis(isCurrent: () => boolean) {
     if (!props.desktop) return;
 
@@ -57,13 +96,28 @@ export function useOverlayProvider(props: { desktop: boolean }, workspace: Ref<W
     if (!isCurrent() || origin !== workspace.value || message !== activeAnalysisMessage.value) return;
 
     message.analysis = analysis;
+
+    if (!analysisActive(analysis)) {
+      await refreshOriginatingCampaign(message.campaignId);
+    }
   }
 
   const { refresh, stop } = createOverlayRefresh(readProviderAndAnalysis);
-  onUnmounted(stop);
+  onUnmounted(() => {
+    disposed = true;
+    stop();
+    unlistenMemory?.();
+    unlistenMemory = null;
+  });
 
   return {
-    provider, model, canSend, activeModelName, activeAnalysisMessage,
-    featuredAnalysisMessage, refreshProvider: refresh,
+    provider,
+    model,
+    canSend,
+    activeModelName,
+    activeAnalysisMessage,
+    featuredAnalysisMessage,
+    refreshProvider: refresh,
+    listenForMemoryUpdates,
   };
 }
