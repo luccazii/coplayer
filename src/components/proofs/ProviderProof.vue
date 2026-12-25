@@ -25,6 +25,7 @@ const active = computed(() => ["starting", "running", "cancelling"].includes(sta
 const ready = computed(() => status.value?.runtime === "ready");
 const resultLabel = computed(() => {
   const labels = { starting: "Preparando", running: "Em andamento", cancelling: "Cancelamento solicitado", completed: "Concluída", cancelled: "Interrompida", failed: "Falhou" };
+
   return status.value?.analysis ? labels[status.value.analysis.status] : "";
 });
 

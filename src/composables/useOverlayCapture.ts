@@ -39,16 +39,19 @@ export function useOverlayCapture(
   const windowLabel = computed(() => {
     const name = platform.value?.selected?.appName ?? "";
     if (platform.value?.autoDetected) return `${name} · automático`;
+
     return name;
   });
 
   const captureStatusLabel = computed(() => {
     if (props.info?.platform === "linux") return "Captura Linux pendente";
+
     if (!platform.value?.supported) return "Selecionar janela";
 
     if (!platform.value.permissionGranted) return "Permitir captura de tela";
 
     if (platform.value.captureMode === "display") return "Monitor inteiro";
+
     if (platform.value.selected) return windowLabel.value;
 
     return "Selecionar janela";

@@ -218,7 +218,7 @@ function parseDetails(
 
   const consumeChunk = (chunk: string): boolean => {
     const tagRe = /<(\/)?details(?:\s[^>]*)?>/gi;
-    let cursor = 0;
+    const cursor = 0;
     let match: RegExpExecArray | null;
     while ((match = tagRe.exec(chunk)) !== null) {
       const isClose = match[1] === "/";
@@ -227,6 +227,7 @@ function parseDetails(
         if (nesting === 0) {
           const before = chunk.slice(cursor, match.index);
           if (before.trim() || innerLines.length) innerLines.push(before);
+
           return true;
         }
       } else {
@@ -234,6 +235,7 @@ function parseDetails(
       }
     }
     if (chunk || innerLines.length) innerLines.push(chunk);
+
     return false;
   };
 
@@ -391,6 +393,7 @@ function parseList(
 function countLeadingSpaces(line: string): number {
   let count = 0;
   while (count < line.length && line[count] === " ") count += 1;
+
   return count;
 }
 
@@ -451,6 +454,7 @@ function splitTableRow(line: string): string[] {
 function isEscapedAt(text: string, index: number): boolean {
   let backslashes = 0;
   for (let i = index - 1; i >= 0 && text[i] === "\\"; i -= 1) backslashes += 1;
+
   return backslashes % 2 === 1;
 }
 
@@ -686,11 +690,13 @@ function findClosingDelimiter(
 
 function isWordBoundaryBefore(text: string, index: number): boolean {
   if (index === 0) return true;
+
   return !/[\p{L}\p{N}]/u.test(text[index - 1]);
 }
 
 function isWordBoundaryAfter(text: string, index: number): boolean {
   if (index >= text.length) return true;
+
   return !/[\p{L}\p{N}]/u.test(text[index]);
 }
 

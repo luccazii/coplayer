@@ -26,6 +26,7 @@ function workspace(id = "a", draft = "", analysis = null) {
   const chatId = "chat-" + id;
   const messages = [];
   if (analysis) messages.push({ id: "m", campaignId: id, chatId, analysis, text: "question" });
+
   return {
     campaigns: [{ id: "a", name: "A" }, { id: "b", name: "B" }],
     campaignId: id, chatId, attachments: [], messages,
@@ -41,6 +42,7 @@ async function overlay(t, handlers = {}, listen = async () => () => {}) {
   let timerId = 0;
   window.setTimeout = (fn, delay) => {
     timers.set(++timerId, { fn, delay });
+
     return timerId;
   };
   window.clearTimeout = (id) => timers.delete(id);
@@ -60,6 +62,7 @@ async function overlay(t, handlers = {}, listen = async () => () => {}) {
     getCurrentWebviewWindow: () => ({ listen }),
     async invoke(name, args) {
       calls.push(name);
+
       return commands[name](args);
     },
   };
@@ -73,6 +76,7 @@ async function overlay(t, handlers = {}, listen = async () => () => {}) {
   const get = (selector) => {
     const node = document.querySelector(selector);
     assert.ok(node, selector);
+
     return node;
   };
   async function click(selector) {
@@ -103,6 +107,7 @@ async function overlay(t, handlers = {}, listen = async () => () => {}) {
     await flush();
   }
   await flush();
+
   return { get, click, input, create, calls, timers, tick, unmount,
     async remount() { unmount(); stop = mount(); await flush(); } };
 }
@@ -112,7 +117,11 @@ test("creation waits for the original chat revision and restores its text on ret
   const save = Promise.withResolvers();
   let payload;
   const ui = await overlay(t, {
-    chat_save_draft(args) { payload = args; return save.promise; },
+    chat_save_draft(args) {
+      payload = args;
+
+      return save.promise;
+    },
     campaign_create: () => workspace("b"),
     campaign_select: () => workspace("a", payload.draft),
   });
@@ -156,6 +165,7 @@ test("manual refreshes during a slow poll coalesce into one fresh read and timer
   const ui = await overlay(t, {
     provider_status() {
       if (++reads === 1) return first.promise;
+
       return { ...provider, message: "new" };
     },
   });
@@ -176,6 +186,7 @@ test("partial registration rolls back immediately and unmount does not repeat cl
   let stops = 0;
   const ui = await overlay(t, {}, async (name) => {
     if (name === "chat-capture-error") throw Error("listen failed");
+
     return () => stops++;
   });
   assert.equal(stops, 1);
@@ -189,6 +200,7 @@ test("unmount releases a pending subscription once and stops registering", async
   let stops = 0;
   const ui = await overlay(t, {}, async () => {
     if (++registrations === 2) return second.promise;
+
     return () => stops++;
   });
   ui.unmount();
@@ -213,6 +225,7 @@ for (const kind of ["draft", "saved", "local"]) {
     const requests = [];
     function record(args) {
       requests.push(JSON.parse(JSON.stringify(args)));
+
       return workspace();
     }
     const ui = await overlay(t, {
@@ -246,6 +259,7 @@ test("a late analysis cannot replace a fresh workspace after leaving and returni
     campaign_workspace: () => workspace("a", "", running),
     campaign_select: ({ campaignId }) => {
       if (campaignId === "b") return workspace("b");
+
       return workspace("a", "", { ...running, status: "completed", text: "final answer" });
     },
     chat_analysis_status: () => slow.promise,
@@ -276,6 +290,7 @@ test("after remount each platform event refreshes exactly once", async (t) => {
   const listeners = new Set();
   const ui = await overlay(t, {}, async (name, handler) => {
     if (name === "platform-updated") listeners.add(handler);
+
     return () => listeners.delete(handler);
   });
   await ui.remount();
@@ -333,10 +348,12 @@ test("an older platform response cannot undo a newer capture mode", async (t) =>
   const ui = await overlay(t, {
     platform_status() {
       if (++reads === 2) return slow.promise;
+
       return { supported: true, permissionGranted: true, captureMode: "display" };
     },
   }, async (name, handler) => {
     if (name === "platform-updated") refresh = handler;
+
     return () => {};
   });
   refresh();
@@ -360,6 +377,7 @@ for (const [mode, permission, selected, expected] of [
       platform_status: () => ({ supported: true, permissionGranted: permission, captureMode: mode, selected }),
       chat_capture({ target }) {
         captures.push({ ...target });
+
         return attachment;
       },
     });
@@ -442,10 +460,12 @@ test("creating a chat saves the previous draft before selecting the new chat", a
   const ui = await overlay(t, {
     chat_save_draft: (args) => {
       requests.push({ ...args });
+
       return workspace("a", args.draft);
     },
     chat_create: (args) => {
       requests.push({ ...args });
+
       return workspace("b");
     },
   });
@@ -476,6 +496,7 @@ test("settings pass the selected visual model to the next submission", async (t)
     provider_status: () => ({ ...connected, models: [...connected.models, { id: "second" }] }),
     chat_send(args) {
       submitted = args.model;
+
       return workspace();
     },
   });

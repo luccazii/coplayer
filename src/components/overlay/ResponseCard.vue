@@ -28,6 +28,7 @@ const emit = defineEmits<{
 const responseBodyEl = useStreamingScroll(() => props.message);
 const activeAnalysisMessage = computed(() => {
   if (analysisActive(props.message?.analysis ?? null)) return props.message;
+
   return null;
 });
 

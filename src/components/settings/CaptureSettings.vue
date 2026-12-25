@@ -32,6 +32,7 @@ const selectedKey = ref("");
 
 const permissionLabel = computed(() => {
   if (!props.desktop) return "Prévia web";
+
   if (props.platform && !props.platform.supported) return "Somente macOS";
 
   if (props.platform?.permissionGranted) return "Permissão ativa";
