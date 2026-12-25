@@ -1488,6 +1488,7 @@ impl Store {
             .ok_or("Campanha indisponível.")?;
 
         let validated = NewCampaign {
+            game: self.campaign_game(&input.campaign_id)?,
             name,
             game_version: input.game_version,
             active_dlcs: input.active_dlcs,
@@ -1508,18 +1509,13 @@ impl Store {
         let new_config_id = entity_id("configuration");
         let tx = self.connection.transaction().map_err(failure)?;
 
-        tx.execute(
-            "INSERT INTO campaign_configurations VALUES (?1,?2,?3,?4,1,?5,'player',?6)",
-            params![
-                new_config_id,
-                input.campaign_id,
-                validated.game_version,
-                serde_json::to_string(&validated.active_dlcs).map_err(failure)?,
-                validated.no_dlcs_confirmed,
-                timestamp
-            ],
-        )
-        .map_err(failure)?;
+        super::campaigns::insert_configuration(
+            &tx,
+            &input.campaign_id,
+            &new_config_id,
+            &validated,
+            timestamp,
+        )?;
 
         tx.execute(
             "UPDATE campaign_items
@@ -1552,42 +1548,24 @@ impl Store {
         &mut self,
         input: BranchCampaignInput,
     ) -> Result<Workspace, String> {
-        let source_exists: bool = self
-            .connection
-            .query_row(
-                "SELECT EXISTS(SELECT 1 FROM campaigns WHERE id=?1)",
-                [&input.source_campaign_id],
-                |row| row.get(0),
-            )
-            .map_err(failure)?;
-        if !source_exists {
-            return Err("Campanha de origem indisponível.".into());
-        }
-
-        let validated = input.campaign.validate()?;
+        let mut campaign = input.campaign;
+        campaign.game = self.campaign_game(&input.source_campaign_id)?;
+        let validated = campaign.validate()?;
         let campaign_id = entity_id("campaign");
         let config_id = entity_id("configuration");
         let chat_id = entity_id("chat");
         let timestamp = now();
 
         let tx = self.connection.transaction().map_err(failure)?;
-        tx.execute(
-            "INSERT INTO campaigns VALUES (?1,?2,?3)",
-            params![campaign_id, validated.name, timestamp],
-        )
-        .map_err(failure)?;
-        tx.execute(
-            "INSERT INTO campaign_configurations VALUES (?1,?2,?3,?4,1,?5,'player',?6)",
-            params![
-                config_id,
-                campaign_id,
-                validated.game_version,
-                serde_json::to_string(&validated.active_dlcs).map_err(failure)?,
-                validated.no_dlcs_confirmed,
-                timestamp
-            ],
-        )
-        .map_err(failure)?;
+        super::campaigns::insert_campaign(&tx, &campaign_id, &validated, timestamp)?;
+        super::campaigns::insert_configuration(
+            &tx,
+            &campaign_id,
+            &config_id,
+            &validated,
+            timestamp,
+        )?;
+
         tx.execute(
             "INSERT INTO chats (id,campaign_id,configuration_id,title,created_at_ms)
              VALUES (?1,?2,?3,'Primeira conversa',?4)",

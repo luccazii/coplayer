@@ -12,9 +12,12 @@ import {
   type UpdateCampaignConfiguration,
 } from "../../lib/campaigns";
 import { bindDialogLightDismiss } from "../../lib/dialog";
+import type { GameCatalogEntry } from "../../lib/games";
+import CampaignDlcs from "./CampaignDlcs.vue";
 import OverlayIcons from "../overlay/OverlayIcons.vue";
 
 interface Props {
+  catalog: GameCatalogEntry[];
   campaign: Campaign | null;
   configuration?: Configuration | null;
   memory?: CampaignMemoryView | null;
@@ -40,7 +43,7 @@ const correctionUnit = ref("");
 
 const configVersion = ref("");
 const configDlcs = ref<string[]>([]);
-const newDlcInput = ref("");
+const editorRevision = ref(0);
 const configConfirmed = ref(false);
 const configNoDlcsConfirmed = ref(false);
 
@@ -53,8 +56,16 @@ let unbindDismiss = () => {};
 const summary = computed(() => props.memory?.summary ?? null);
 const pendingList = computed(() => props.memory?.pendingConfirmations ?? []);
 const historicalList = computed(() => props.memory?.historicalRecords ?? []);
+const game = computed(() => props.campaign?.game);
+const entry = computed(() => props.catalog.find((item) => item.gameId === game.value?.gameId));
 const canSaveConfig = computed(() => {
-  if (!configVersion.value.trim() || !configConfirmed.value) return false;
+  if (!game.value || !entry.value) return false;
+
+  if (game.value.versionRequired && !configVersion.value.trim()) return false;
+
+  if (game.value.dlcPolicy !== "confirmable_checklist") return true;
+
+  if (!configConfirmed.value) return false;
 
   if (configDlcs.value.length === 0) return configNoDlcsConfirmed.value;
 
@@ -64,7 +75,7 @@ const canSaveConfig = computed(() => {
 function syncConfigForm() {
   configVersion.value = props.configuration?.gameVersion ?? "";
   configDlcs.value = [...(props.configuration?.activeDlcs ?? [])];
-  newDlcInput.value = "";
+  editorRevision.value++;
   configConfirmed.value = false;
   configNoDlcsConfirmed.value = false;
   branchName.value = "";
@@ -119,25 +130,10 @@ function submitCorrection() {
   cancelCorrection();
 }
 
-function addConfigDlc() {
-  const value = newDlcInput.value.trim();
-  if (!value) return;
+function formatVersion(version: string) {
+  if (!version) return "Versão não informada";
 
-  const exists = configDlcs.value.some((item) => item.toLowerCase() === value.toLowerCase());
-  if (exists) {
-    formError.value = "Esta DLC já está na lista.";
-    return;
-  }
-
-  configDlcs.value.push(value);
-  configNoDlcsConfirmed.value = false;
-  newDlcInput.value = "";
-  formError.value = "";
-}
-
-function removeConfigDlc(index: number) {
-  configDlcs.value.splice(index, 1);
-  if (configDlcs.value.length > 0) configNoDlcsConfirmed.value = false;
+  return "v" + version;
 }
 
 function submitConfigurationUpdate() {
@@ -169,8 +165,8 @@ function submitBranchFromSave() {
       name: branchName.value.trim(),
       gameVersion: props.configuration.gameVersion,
       activeDlcs: [...props.configuration.activeDlcs],
-      dlcsConfirmed: true,
-      noDlcsConfirmed: props.configuration.activeDlcs.length === 0,
+      dlcsConfirmed: props.configuration.dlcsConfirmed,
+      noDlcsConfirmed: props.configuration.noDlcsConfirmed,
     },
   });
   close();
@@ -256,7 +252,7 @@ defineExpose({ open, close });
               <p v-if="item.targetMetric || item.targetDeadline" class="card-meta">
                 Indicador: {{ item.targetMetric ?? "—" }} · Prazo: {{ item.targetDeadline ?? "—" }}
               </p>
-              <p class="card-meta">{{ item.rationale }} · v{{ item.gameVersion }}</p>
+              <p class="card-meta">{{ item.rationale }} · {{ formatVersion(item.gameVersion) }}</p>
               <div class="card-actions">
                 <button
                   type="button"
@@ -283,11 +279,11 @@ defineExpose({ open, close });
           <h3>Objetivos e prioridades</h3>
           <div v-if="summary?.country || summary?.inGameDate" class="meta-strip">
             <span v-if="summary.country" class="chip">
-              País: {{ summary.country.displayValue }}
+              {{ game?.entityLabel }}: {{ summary.country.displayValue }}
               ({{ formatSourceKind(summary.country.provenance.sourceKind) }})
             </span>
             <span v-if="summary.inGameDate" class="chip">
-              Data: {{ summary.inGameDate.displayValue }}
+              {{ game?.dateLabel }}: {{ summary.inGameDate.displayValue }}
             </span>
           </div>
 
@@ -299,7 +295,7 @@ defineExpose({ open, close });
               </div>
               <p class="card-value">{{ obj.displayValue }}</p>
               <p class="card-meta">
-                v{{ obj.provenance.gameVersion }} · {{ formatTime(obj.provenance.observedAtMs) }}
+                {{ formatVersion(obj.provenance.gameVersion) }} · {{ formatTime(obj.provenance.observedAtMs) }}
               </p>
             </li>
           </ul>
@@ -335,13 +331,13 @@ defineExpose({ open, close });
                 <div class="badge-group">
                   <span class="badge">{{ formatSourceKind(obs.provenance.sourceKind) }}</span>
                   <span v-if="obs.provenance.needsReevaluation" class="badge warn">
-                    Reavaliar (v{{ obs.provenance.gameVersion }})
+                    Reavaliar ({{ formatVersion(obs.provenance.gameVersion) }})
                   </span>
                 </div>
               </div>
               <p class="card-value">{{ obs.displayValue }}</p>
               <p class="card-meta">
-                v{{ obs.provenance.gameVersion }}
+                {{ formatVersion(obs.provenance.gameVersion) }}
                 <template v-if="obs.provenance.observedInGameDate">
                   · {{ obs.provenance.observedInGameDate }}
                 </template>
@@ -401,7 +397,7 @@ defineExpose({ open, close });
               </div>
               <p class="card-value">{{ dec.displayValue }}</p>
               <p class="card-meta">
-                {{ formatSourceKind(dec.provenance.sourceKind) }} · v{{ dec.provenance.gameVersion }}
+                {{ formatSourceKind(dec.provenance.sourceKind) }} · {{ formatVersion(dec.provenance.gameVersion) }}
               </p>
             </li>
           </ul>
@@ -431,7 +427,7 @@ defineExpose({ open, close });
               </div>
               <p class="card-value">{{ hist.displayValue }}</p>
               <p class="card-meta">
-                {{ formatSourceKind(hist.provenance.sourceKind) }} · v{{ hist.provenance.gameVersion }}
+                {{ formatSourceKind(hist.provenance.sourceKind) }} · {{ formatVersion(hist.provenance.gameVersion) }}
                 · {{ formatTime(hist.provenance.observedAtMs) }}
               </p>
             </li>
@@ -448,34 +444,23 @@ defineExpose({ open, close });
           </p>
           <form class="config-form" @submit.prevent="submitConfigurationUpdate">
             <label class="field">
-              <span>Nova versão do Victoria 3</span>
-              <input v-model="configVersion" type="text" placeholder="Ex.: 1.16.0" />
-            </label>
-            <div class="dlc-add-row">
+              <span>Nova versão de {{ game?.displayName }}<template v-if="!game?.versionRequired"> (opcional)</template></span>
               <input
-                v-model="newDlcInput"
+                v-model="configVersion"
                 type="text"
-                placeholder="Adicionar DLC ativa"
-                @keydown.enter.prevent="addConfigDlc"
+                maxlength="80"
+                :required="game?.versionRequired"
+                :placeholder="game?.versionPlaceholder"
               />
-              <button type="button" class="secondary-btn small" @click="addConfigDlc">
-                Adicionar
-              </button>
-            </div>
-            <ul v-if="configDlcs.length" class="dlc-chips">
-              <li v-for="(dlc, idx) in configDlcs" :key="dlc" class="chip">
-                <span>{{ dlc }}</span>
-                <button type="button" class="chip-remove" @click="removeConfigDlc(idx)">×</button>
-              </li>
-            </ul>
-            <label class="check-row">
-              <input v-model="configConfirmed" type="checkbox" />
-              <span>Confirmo que revisei a lista de DLCs ativas.</span>
             </label>
-            <label v-if="!configDlcs.length" class="check-row">
-              <input v-model="configNoDlcsConfirmed" type="checkbox" />
-              <span>Confirmo explicitamente que esta campanha continua sem DLCs ativas.</span>
-            </label>
+            <CampaignDlcs
+              v-if="entry"
+              :key="editorRevision"
+              v-model:active="configDlcs"
+              v-model:confirmed="configConfirmed"
+              v-model:none="configNoDlcsConfirmed"
+              :game="entry"
+            />
             <button
               type="submit"
               class="primary-btn"
@@ -498,7 +483,7 @@ defineExpose({ open, close });
               <input
                 v-model="branchName"
                 type="text"
-                placeholder="Ex.: Brasil — Save 1840"
+                :placeholder="game?.campaignPlaceholder"
               />
             </label>
             <label class="check-row">
@@ -738,18 +723,6 @@ defineExpose({ open, close });
   flex-direction: column;
   gap: 5px;
   font-size: 12px;
-}
-.dlc-add-row {
-  display: flex;
-  gap: 8px;
-}
-.dlc-chips {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
 }
 .check-row {
   display: flex;

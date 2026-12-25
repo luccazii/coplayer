@@ -1,7 +1,10 @@
 import type { Attachment } from "./attachments";
 import { invoke } from "@tauri-apps/api/core";
 
+import type { CampaignGameView, GameSelection } from "./games";
+
 export interface Campaign {
+  game: CampaignGameView;
   id: string;
   name: string;
   createdAtMs: number;
@@ -122,6 +125,7 @@ export interface Workspace {
 }
 
 export interface NewCampaign {
+  game: GameSelection;
   name: string;
   gameVersion: string;
   activeDlcs: string[];
@@ -148,7 +152,7 @@ export interface UpdateCampaignConfiguration {
 export interface BranchCampaignInput {
   sourceCampaignId: string;
   copyObjectives: boolean;
-  campaign: NewCampaign;
+  campaign: Omit<NewCampaign, "game">;
 }
 
 export interface DraftTarget {

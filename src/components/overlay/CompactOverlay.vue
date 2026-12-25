@@ -29,6 +29,7 @@ import { useOverlayNavigation } from "../../composables/useOverlayNavigation";
 import { useOverlayProvider } from "../../composables/useOverlayProvider";
 import { useOverlayCapture } from "../../composables/useOverlayCapture";
 import type { AppInfo } from "../../lib/desktop";
+import { gameCatalog, type GameCatalogEntry } from "../../lib/games";
 import CampaignMemoryDialog from "../campaigns/CampaignMemoryDialog.vue";
 import CreateCampaignDialog from "../campaigns/CreateCampaignDialog.vue";
 import OverlaySettingsDialog from "../settings/OverlaySettingsDialog.vue";
@@ -67,6 +68,7 @@ const historyImages = ref<Attachment[]>([]);
 const historyMessageId = ref("");
 const previewDialog = ref<InstanceType<typeof AttachmentPreview> | null>(null);
 const settingsDialog = ref<InstanceType<typeof OverlaySettingsDialog> | null>(null);
+const catalog = ref<GameCatalogEntry[]>([]);
 const createCampaignDialog = ref<InstanceType<typeof CreateCampaignDialog> | null>(null);
 const memoryDialog = ref<InstanceType<typeof CampaignMemoryDialog> | null>(null);
 
@@ -294,11 +296,12 @@ async function initializeOverlay() {
     await listenForProviderEvents();
     if (disposed) return;
 
-    const [loadedPolicy, loadedWorkspace] = await Promise.all([
-      attachmentPolicy(), campaignWorkspace(), refreshPlatform(),
+    const [loadedPolicy, loadedWorkspace, loadedCatalog] = await Promise.all([
+      attachmentPolicy(), campaignWorkspace(), gameCatalog(), refreshPlatform(),
     ]);
     if (disposed) return;
 
+    catalog.value = loadedCatalog;
     policy.value = loadedPolicy;
     applyWorkspace(loadedWorkspace);
     void refreshProvider();
@@ -426,8 +429,9 @@ onUnmounted(() => {
     </section>
 
     <!-- Modals -->
-    <CreateCampaignDialog ref="createCampaignDialog" :create="createCampaign" />
+    <CreateCampaignDialog v-if="catalog.length" :catalog="catalog" ref="createCampaignDialog" :create="createCampaign" />
     <CampaignMemoryDialog
+      :catalog="catalog"
       ref="memoryDialog"
       :campaign="activeCampaign"
       :configuration="workspace?.configuration"

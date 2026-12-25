@@ -1,42 +1,40 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import CampaignDlcs from "./CampaignDlcs.vue";
+import type { GameCatalogEntry, GameSelection } from "../../lib/games";
 import type { NewCampaign } from "../../lib/campaigns";
 import { bindDialogLightDismiss } from "../../lib/dialog";
 import OverlayIcons from "../overlay/OverlayIcons.vue";
 
-const props = defineProps<{ create: (input: NewCampaign) => Promise<void> }>();
+const props = defineProps<{ catalog: GameCatalogEntry[]; create: (input: NewCampaign) => Promise<void> }>();
 const emit = defineEmits<{ close: [] }>();
 const dialog = ref<HTMLDialogElement | null>(null);
 const name = ref("");
 const version = ref("");
-const dlcs = ref<{ name: string; active: boolean }[]>([]);
-const dlcName = ref("");
+const gameIndex = ref(0);
+const customName = ref("");
+const processHint = ref("");
+const activeDlcs = ref<string[]>([]);
+const game = computed(() => props.catalog[gameIndex.value]);
 const confirmed = ref(false);
 const noDlcs = ref(false);
 const busy = ref(false);
 const error = ref("");
 let stopDismiss = () => {};
 
-const activeDlcs = computed(() => dlcs.value.filter((item) => item.active).map((item) => item.name));
+function selection(): GameSelection {
+  const gameId = game.value.gameId;
+  if (gameId) return { kind: "builtin", gameId };
 
-function reset() {
-  name.value = "";
+  return { kind: "custom", customName: customName.value, processHint: processHint.value };
+}
+
+function resetConfiguration() {
   version.value = "";
-  dlcs.value = [];
-  dlcName.value = "";
+  activeDlcs.value = [];
   confirmed.value = false;
   noDlcs.value = false;
   error.value = "";
-}
-
-function addDlc() {
-  const trimmed = dlcName.value.trim();
-  if (!trimmed) return;
-
-  dlcs.value.push({ name: trimmed, active: false });
-  dlcName.value = "";
-  confirmed.value = false;
-  noDlcs.value = false;
 }
 
 async function submit() {
@@ -47,14 +45,19 @@ async function submit() {
 
   try {
     await props.create({
+      game: selection(),
       name: name.value,
       gameVersion: version.value,
-      activeDlcs: activeDlcs.value,
+      activeDlcs: [...activeDlcs.value],
       dlcsConfirmed: confirmed.value,
       noDlcsConfirmed: noDlcs.value,
     });
 
-    reset();
+    name.value = "";
+    customName.value = "";
+    processHint.value = "";
+    gameIndex.value = 0;
+    resetConfiguration();
     dialog.value?.close();
   } catch (cause) {
     error.value = String(cause);
@@ -90,7 +93,10 @@ defineExpose({ open, close });
   >
     <div class="dialog-head">
       <div>
-        <p class="dialog-kicker">VICTORIA 3</p>
+        <p class="dialog-kicker">
+          <template v-if="game.kind === 'custom'">JOGO PERSONALIZADO</template>
+          <template v-else>{{ game.displayName }}</template>
+        </p>
         <h1 id="create-campaign-title">Nova campanha</h1>
       </div>
       <button type="button" class="icon-btn" aria-label="Fechar" @click="close">
@@ -99,13 +105,27 @@ defineExpose({ open, close });
     </div>
 
     <p class="dialog-note">
-      Informe a configuração ativa no jogo. País, data e objetivos podem ficar para depois.
+      Informe a configuração ativa no jogo. Você pode definir seus objetivos depois.
     </p>
 
     <p v-if="error" role="alert" class="dialog-error">{{ error }}</p>
 
     <form @submit.prevent="submit">
       <fieldset :disabled="busy">
+        <label for="ov-game">Jogo</label>
+        <select id="ov-game" v-model="gameIndex" @change="resetConfiguration">
+          <option v-for="(entry, index) in catalog" :key="entry.gameId ?? entry.kind" :value="index">
+            {{ entry.displayName }}
+          </option>
+        </select>
+        <template v-if="game.kind === 'custom'">
+          <label for="ov-game-name">Nome do jogo</label>
+          <input id="ov-game-name" v-model="customName" required maxlength="120" />
+          <label for="ov-game-app">Aplicativo do jogo (opcional)</label>
+          <input id="ov-game-app" v-model="processHint" maxlength="120" placeholder="Nome do aplicativo, sem o caminho" />
+          <p class="dialog-note">Sem esse nome, a detecção automática usa a janela em primeiro plano.</p>
+        </template>
+
         <label for="ov-campaign-name">Nome da campanha</label>
         <input
           id="ov-campaign-name"
@@ -114,69 +134,26 @@ defineExpose({ open, close });
           maxlength="120"
           required
           autocomplete="off"
-          placeholder="Ex.: Brasil 1836"
+          :placeholder="game.campaignPlaceholder"
         />
 
-        <label for="ov-game-version">Versão do jogo</label>
+        <label for="ov-game-version">Versão do jogo<span v-if="!game.versionRequired"> (opcional)</span></label>
         <input
           id="ov-game-version"
           v-model="version"
           maxlength="80"
-          required
+          :required="game.versionRequired"
           autocomplete="off"
-          placeholder="Digite a versão exibida no jogo"
+          :placeholder="game.versionPlaceholder"
         />
 
-        <h2>Checklist de DLCs ativas</h2>
-        <p class="dialog-note">
-          Adicione os nomes manualmente e marque somente as DLCs ativas. Ter comprado uma DLC não significa que ela está ativa. Nenhuma começa marcada.
-        </p>
-
-        <label for="ov-dlc-name">Nome da DLC</label>
-        <div class="dlc-entry">
-          <input
-            id="ov-dlc-name"
-            v-model="dlcName"
-            maxlength="120"
-            autocomplete="off"
-            placeholder="Adicionar DLC ao checklist"
-            @keydown.enter.prevent="addDlc"
-          />
-          <button type="button" class="secondary-btn" :disabled="!dlcName.trim()" @click="addDlc">
-            Adicionar
-          </button>
-        </div>
-
-        <ul v-if="dlcs.length" class="dlc-list">
-          <li v-for="(dlc, index) in dlcs" :key="index">
-            <label class="check-row">
-              <input
-                v-model="dlc.active"
-                type="checkbox"
-                @change="confirmed = false; noDlcs = false"
-              />
-              <span>{{ dlc.name }}</span>
-            </label>
-            <button
-              type="button"
-              class="ghost-btn"
-              :aria-label="`Remover ${dlc.name}`"
-              @click="dlcs.splice(index, 1); confirmed = false; noDlcs = false"
-            >
-              Remover
-            </button>
-          </li>
-        </ul>
-
-        <label class="check-row confirm-row">
-          <input v-model="confirmed" type="checkbox" />
-          <span>Revisei e confirmo o checklist de DLCs ativas.</span>
-        </label>
-
-        <label v-if="!activeDlcs.length" class="check-row confirm-row">
-          <input v-model="noDlcs" type="checkbox" />
-          <span>Confirmo que esta campanha está sem DLCs ativas.</span>
-        </label>
+        <CampaignDlcs
+          :key="gameIndex"
+          v-model:active="activeDlcs"
+          v-model:confirmed="confirmed"
+          v-model:none="noDlcs"
+          :game="game"
+        />
 
         <div class="dialog-actions">
           <button type="button" class="secondary-btn" @click="close">Cancelar</button>
@@ -226,6 +203,7 @@ defineExpose({ open, close });
   gap: 16px;
 }
 .dialog-kicker {
+  text-transform: uppercase;
   margin: 0 0 4px;
   font-size: 10px;
   font-weight: 600;
@@ -270,7 +248,7 @@ label {
   font-size: 12px;
   color: #d5e0e5;
 }
-input:not([type="checkbox"]) {
+select, input {
   width: 100%;
   padding: 10px 12px;
   border-radius: 10px;
@@ -278,49 +256,6 @@ input:not([type="checkbox"]) {
   background: rgba(8, 12, 14, 0.72);
   color: #f1f5f7;
   font-size: 13px;
-}
-.dlc-entry {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-.dlc-entry input {
-  flex: 1;
-  min-width: 0;
-}
-.dlc-list {
-  list-style: none;
-  margin: 10px 0 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.dlc-list li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 7px 10px;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-}
-.check-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 9px;
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.5;
-  cursor: pointer;
-}
-.check-row input {
-  margin-top: 2px;
-  accent-color: #2da8ff;
-}
-.confirm-row {
-  margin-top: 12px;
 }
 .dialog-actions {
   display: flex;

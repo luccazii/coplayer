@@ -29,6 +29,17 @@ const emit = defineEmits<{
   editConfiguration: [];
 }>();
 
+const gameSubtitle = computed(() => {
+  const title = props.activeCampaign?.game.displayName ?? "";
+  const version = props.configuration?.gameVersion;
+  if (!version) return title;
+
+  return [title, version].join(" · ");
+});
+const multipleGames = computed(() => new Set(
+  props.campaigns.map(({ game }) => game.gameId ?? game.displayName),
+).size > 1);
+
 const summary = computed(() => props.memory?.summary ?? null);
 const compactIndicators = computed(() => summary.value?.knownSituation.slice(0, 4) ?? []);
 const pendingCount = computed(() => props.memory?.pendingConfirmations.length ?? 0);
@@ -100,7 +111,7 @@ function formatIndex(index: number): string {
           <OverlayIcons name="chevron" :size="14" class="chevron-icon" />
         </button>
         <span class="game-subtitle">
-          Victoria 3<template v-if="configuration"> · {{ configuration.gameVersion }}</template>
+          {{ gameSubtitle }}
         </span>
       </div>
 
@@ -129,7 +140,7 @@ function formatIndex(index: number): string {
             :class="{ selected: item.id === activeCampaign?.id }"
             @click="emit('selectCampaign', item.id)"
           >
-            <span>{{ item.name }}</span>
+            <span>{{ item.name }}<template v-if="multipleGames"> · {{ item.game.displayName }}</template></span>
             <OverlayIcons v-if="item.id === activeCampaign?.id" name="check" :size="13" />
           </button>
         </li>
@@ -145,7 +156,7 @@ function formatIndex(index: number): string {
     </div>
 
     <div v-if="configuration" class="config-body">
-      <div class="config-block">
+      <div v-if="activeCampaign?.game.dlcPolicy !== 'unsupported'" class="config-block">
         <p class="section-label">DLCS ATIVAS</p>
         <ol v-if="configuration.activeDlcs.length" class="dlc-items">
           <li v-for="(dlc, index) in configuration.activeDlcs" :key="dlc">
@@ -153,10 +164,13 @@ function formatIndex(index: number): string {
             <span class="dlc-text">{{ dlc }}</span>
           </li>
         </ol>
-        <p v-else class="config-muted">Sem DLCs · confirmação explícita</p>
+        <p v-else-if="configuration.noDlcsConfirmed" class="config-muted">Sem DLCs · confirmação explícita</p>
+        <p v-else class="config-muted">DLCs não informadas</p>
       </div>
 
-      <p class="origin-note">Origem: informada pelo jogador</p>
+      <p v-if="configuration.gameVersion || configuration.activeDlcs.length || configuration.dlcsConfirmed" class="origin-note">
+        Origem: informada pelo jogador
+      </p>
 
       <div class="memory-compact">
         <div class="memory-compact-head">
@@ -166,8 +180,8 @@ function formatIndex(index: number): string {
 
         <template v-if="hasAnyFacts && summary">
           <p v-if="summary.country || summary.inGameDate" class="memory-line">
-            <strong>{{ summary.country?.displayValue ?? "País não informado" }}</strong>
-            <template v-if="summary.inGameDate"> · {{ summary.inGameDate.displayValue }}</template>
+            <strong v-if="summary.country">{{ activeCampaign?.game.entityLabel }}: {{ summary.country.displayValue }}</strong>
+            <template v-if="summary.inGameDate"><span v-if="summary.country"> · </span>{{ activeCampaign?.game.dateLabel }}: {{ summary.inGameDate.displayValue }}</template>
           </p>
 
           <div v-if="summary.mainObjective" class="memory-sub">
@@ -222,13 +236,8 @@ function formatIndex(index: number): string {
       </div>
     </div>
     <div v-else class="config-body">
-      <p class="config-muted">
-        {{
-          desktop
-            ? "Nenhuma campanha selecionada. Crie uma campanha informando versão e DLCs ativas."
-            : "Conecte no aplicativo desktop para carregar campanhas locais."
-        }}
-      </p>
+      <p v-if="desktop" class="config-muted">Escolha um jogo e crie sua primeira campanha.</p>
+      <p v-else class="config-muted">Conecte no aplicativo desktop para carregar campanhas locais.</p>
       <button
         v-if="desktop"
         type="button"
@@ -325,6 +334,7 @@ function formatIndex(index: number): string {
   color: #9fb0b8;
   flex-shrink: 0;
 }
+.campaign-option span, .game-subtitle { overflow-wrap: anywhere; }
 .game-subtitle {
   display: block;
   margin-top: 3px;

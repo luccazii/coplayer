@@ -80,6 +80,14 @@ Testes automatizados focam regras e contratos; simuladores servem a cenários de
 
 ## Registro de execução
 
+### Multi-game campaigns (G1–G5)
+
+- Based on `feat/campaign-memory` at `2d6ec84`. G1–G4 add the Rust catalog and game-specific memory, SQLite v6, structured analysis context, campaign-aware macOS targeting and Portuguese campaign forms. Victoria 3 is the only built-in preset. Custom games have optional version, expansion tags and application hint. See [core contracts](core-contracts.md#game-identity-and-configuration-g1g5).
+- Automated verification passed for `npm run check` (including Rust formatting and Clippy), `npm run build`, `npm run test:rust` (75), `npm run test:overlay` (33) and `node --test scripts/test-markdown.mjs` (7). The baseline has no aggregate `npm test` script. Coverage includes populated v4/v5 migration, rollback and foreign keys, game binding across branches, nullable version and DLC states, quoted titles, indicator isolation, application matching, manual target retention and both overlay forms.
+- G5 final packaging passed via `npm run build:desktop` and `verify:bundle` (236.06 MiB, macOS 14+, ARM64, intact ad hoc signature and runtime 0.159.3). The standard bundle was built without notarization. Opening it upgrades the regular database to v6, which older builds reject.
+- Native inspection used a separate application identifier and synthetic data. The release app opened a populated v5 database at `tauri://localhost` with the original Victoria 3 version, chat and draft. All seven preset DLCs started unchecked. Creating a new Victoria 3 campaign with Sphere of Influence and a custom Horizonte campaign with no optional fields succeeded through IPC. The switcher showed all three campaigns with game names. The database reported v6, no foreign key violations and confirmation flags 1/1, 1/0 and 0/0 respectively.
+- Inspection caught a misleading empty-DLC caption. A mounted regression test now checks both states. Reopening the same database in the corrected isolated native debug bundle showed “DLCs não informadas” and optional custom configuration fields. This exercise did not involve real game capture, focus, hotkeys or subscription analysis.
+
 ### Background runtime connection on launch (PR #31)
 
 - **Runtime:** Tauri setup schedules a single background startup from the initial stopped state. The process generation guards startup and failure handling against manual shutdown. The runtime reads any saved account without opening a login page or resending analysis requests.

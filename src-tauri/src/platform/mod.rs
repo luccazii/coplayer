@@ -37,6 +37,7 @@ pub enum CaptureMode {
 
 #[derive(Clone, Debug, Default)]
 struct TargetState {
+    campaign_generation: u64,
     selected: Option<WindowTarget>,
     auto_detected: bool,
     capture_mode: CaptureMode,
