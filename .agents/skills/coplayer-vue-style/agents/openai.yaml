@@ -1,4 +1,4 @@
 interface:
   display_name: "Coplayer · Vue/TypeScript"
-  short_description: "Estilo do Lucca para Vue/TypeScript no Coplayer"
-  default_prompt: "Use $coplayer-vue-style para revisar o estilo deste diff."
+  short_description: "Lucca’s Vue and TypeScript style for Coplayer"
+  default_prompt: "Use $coplayer-vue-style to review the coding style in this diff."

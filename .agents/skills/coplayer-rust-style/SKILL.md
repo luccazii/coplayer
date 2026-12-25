@@ -1,28 +1,28 @@
 ---
 name: coplayer-rust-style
-description: Oriente implementação, refatoração e revisão de Rust no Coplayer (src-tauri), incluindo métodos e funções, comandos Tauri, SQLite, provedor, concorrência e testes. Use também para pedidos de “meu estilo” em Rust. Em IPC cubra o lado Rust. Exclua alterações exclusivas de Vue ou TypeScript.
+description: Guide Rust implementation, refactoring, and review in Coplayer (src-tauri), including methods and functions, Tauri commands, SQLite, provider integration, concurrency, and tests. Use it for requests to apply “my style” to Rust as well. For IPC changes, cover the Rust side. Skip Vue-only or TypeScript-only changes.
 ---
 
-# Rust no Coplayer
+# Rust in Coplayer
 
-Priorize Rust idiomático, os contratos locais e a toolchain fixada. Leia AGENTS.md, README.md e a subfase ativa antes de editar. Siga os consumidores e os testes do trecho afetado. Preserve o escopo, as mudanças alheias e a separação entre domínio, plataforma e provedor. Use inglês no código e pt-BR na documentação e nas mensagens da interface.
+Prioritize idiomatic Rust, local contracts, and the pinned toolchain. Read AGENTS.md, README.md, and the active subphase before editing. Trace the affected code through its callers and tests. Respect the requested scope, preserve unrelated changes, and keep domain rules separate from platform and provider integrations. Write code in English and product documentation and UI messages in Brazilian Portuguese (pt-BR).
 
-## Onde colocar o comportamento
+## Where behavior belongs
 
-Uma **ação** expressa a intenção do chamador e tem um resultado observável. Ao solicitar o cancelamento de uma análise em execução, o chamador pode observar o estado `cancelling`. A conclusão ainda depende da confirmação do runtime. Verificar se o pedido corresponde à mensagem é um **passo interno** dessa ação.
+An **action** expresses the caller’s intent and has an observable outcome. When requesting cancellation of a running analysis, the caller may see the `cancelling` state. Completion still requires confirmation from the runtime. Checking whether the request matches the message is an **internal step** of that action.
 
-A ação não exige formato nem camada específica. Escolha pelo dado que governa a decisão e pelo que precisa permanecer consistente.
+An action requires no particular structure or layer. Choose where it belongs based on the data that drives the decision and what must remain consistent.
 
-- **Método** quando a operação pertence ao tipo ou protege suas invariantes. Em `campaign.rs`, `NewCampaign::validate(mut self)` normaliza a entrada e devolve o valor validado. Em `storage/messages.rs`, métodos de `Store` operam sobre a conexão e suas transações.
-- **Função livre** quando a operação faz sentido com os argumentos e não tem receptor natural, como `campaign::bounded_text`. Mantenha funções relacionadas no mesmo módulo. Passe as dependências necessárias diretamente. Comece com visibilidade privada e amplie só até o consumidor.
-- **Comando Tauri direto** para operações simples. Em `commands.rs`, `get_app_info` monta o contrato e `campaign_workspace` acessa o estado e delega a leitura. Preserve essa simplicidade.
-- **Coordenação complexa** merece uma separação testável quando mistura decisões independentes, efeitos ou ciclos de vida. Extraia a menor parte que possa ser verificada isoladamente. Use uma estrutura quando houver estado, recursos ou invariantes compartilhados e uma trait quando existir um contrato de comportamento útil. Evite reproduzir classes de serviço, interfaces ou DTOs por convenção.
+- Use a **method** when an operation belongs to a type or protects its invariants. In `campaign.rs`, `NewCampaign::validate(mut self)` normalizes the input and returns the validated value. In `storage/messages.rs`, methods on `Store` operate on the connection and its transactions.
+- Use a **free function** when the arguments suffice and there is no natural receiver, as in `campaign::bounded_text`. Keep related functions in the same module. Pass dependencies directly. Start with private visibility and widen it only as far as callers require.
+- Keep **simple Tauri commands** direct. In `commands.rs`, `get_app_info` builds the response and `campaign_workspace` accesses state and delegates the read. Preserve that simplicity.
+- Split **complex coordination** into testable parts when it mixes independent decisions, effects, or lifecycles. Extract the smallest part you can verify in isolation. Use a struct for shared state, resources, or invariants and a trait for a useful behavioral contract. Avoid introducing service classes, interfaces, or DTOs by convention.
 
-## Leitura e extração
+## Readability and extraction
 
-Deixe uma expressão clara no lugar, como `analysis.active()`. Nomeie uma condição, cálculo ou valor intermediário quando o nome explicar seu significado local. Evite nomes vagos como `flag` e `temp`. Extraia um passo para função privada ou método coeso se o nome explicar uma decisão, mesmo com uma única chamada. Reconsidere se a extração só repete a expressão, exige clones ou esconde o tempo de vida de um lock.
+Leave clear expressions like `analysis.active()` in place. Name a condition, calculation, or intermediate value when the name explains its local meaning. Avoid vague names like `flag` and `temp`. Extract a step into a private function or cohesive method when its name explains a decision, even with a single caller. Reconsider an extraction that merely repeats the expression, requires clones, or obscures a lock’s lifetime.
 
-Exemplo reduzido de `provider/mod.rs` e `provider/protocol.rs`. O método `active` já existe. Criar `is_active(analysis)` só para devolver `analysis.active()` seria uma extração desnecessária, pois não adapta o contrato nem acrescenta uma regra. Já o método proposto `matches_chat_request` dá nome à combinação de escopo e ID que seleciona o alvo. Atividade e cancelamento prévio continuam sendo verificações separadas.
+This simplified example draws on `provider/mod.rs` and `provider/protocol.rs`. The `active` method already exists. Extracting `is_active(analysis)` just to return `analysis.active()` would add indirection without adapting the contract or adding a rule. The proposed `matches_chat_request` method names the combination of scope and ID that selects the target. Check activity and prior cancellation requests separately.
 
 ```rust
 struct Analysis {
@@ -53,27 +53,27 @@ fn main() {
 }
 ```
 
-Use guardas para falhas e saídas antecipadas. Preserve `if … else` como expressão ou para ramos equivalentes, `let … else` para padrões com saída e `match` para variantes. Comente motivos, invariantes e restrições de ordem que o código não revela. Deixe rustfmt e Clippy orientar a forma.
+Use guards for failures and early exits. Keep `if … else` for expressions or equivalent branches, `let … else` for patterns that exit on mismatch, and `match` for variants. Comment on reasons, invariants, and ordering constraints the code cannot convey. Let rustfmt and Clippy guide style.
 
-## Revisão de chat_send na subfase 1.3
+## Reviewing chat_send in subphase 1.3
 
-**Fluxo existente.** Siga `commands.rs` → `provider/mod.rs` → `storage/messages.rs` e volte à conclusão. Confira também o caminho de cancelamento.
+**Current flow.** Follow `commands.rs` → `provider/mod.rs` → `storage/messages.rs` and trace the path back to completion. Check cancellation too.
 
-1. `ProviderState::prepare_job` reserva a operação exclusiva e verifica sessão e modelo antes de chamar a preparação bloqueante. O comando distingue `Draft` e `Saved`. Preserve a transação da mensagem e do pedido, a idempotência, os anexos e o chat de origem. `Ok(None)` não inicia uma tarefa.
-2. `run_job` executa em segundo plano. `Inner::finish_analysis` retira o callback com `take()` para uma análise terminal. `Store::finish_chat_analysis` atualiza só a mensagem ainda pendente. Preserve o tratamento de falhas de início e de gravação. Não descarte um erro da tarefa sem identificar quem o registra.
-3. `chat_cancel_analysis` confere campanha, chat, mensagem e estado persistido. `ProviderState::cancel` distingue prova e chat, verifica a sessão e evita repetir o pedido. `cancelling` ainda é ativo. Não grave sucesso ou cancelamento definitivo ao solicitar interrupção.
+1. `ProviderState::prepare_job` reserves exclusive access and verifies the session and model before invoking the blocking preparation step. The command distinguishes `Draft` from `Saved`. Preserve the single transaction for the message and request, idempotency, attachments, and the originating chat. `Ok(None)` starts no task.
+2. `run_job` runs in the background. When an analysis reaches a terminal state, `Inner::finish_analysis` takes the callback with `take()`. `Store::finish_chat_analysis` updates the message only if it is still pending. Preserve handling of startup and persistence failures. Before discarding a task error, identify where it gets recorded.
+3. `chat_cancel_analysis` checks the campaign, chat, message, and persisted state. `ProviderState::cancel` distinguishes proof runs from chat requests, checks the session, and prevents duplicate requests. An analysis in `cancelling` is still active. Never record success or final cancellation merely because an interruption was requested.
 
-**Se a coordenação precisar mudar**, considere isolar a escolha entre rascunho e mensagem salva em um auxiliar que receba `&mut Store`, a origem e o modelo. Teste com armazenamento temporário sem iniciar o Tauri. Mantenha a chamada dentro da preparação reservada. Não antecipe gravações, mova SQL para o provedor ou faça o domínio depender de `AppHandle`.
+**If coordination needs to change**, consider isolating the choice between a draft and a saved message in a helper that takes `&mut Store`, the source, and the model. Test it with temporary storage without starting Tauri. Keep the call inside the preparation step while the reservation is held. Avoid moving writes earlier, moving SQL into the provider, or making the domain depend on `AppHandle`.
 
-## Contratos, erros e concorrência
+## Contracts, errors, and concurrency
 
-- Escolha tipos pelo significado. Use enum para alternativas e struct para dados com identidade ou contrato próprio. Preserve nomes de comandos, Serde, formatos de erro, estados e identificadores persistidos. Mantenha conversões de protocolo na fronteira.
-- Propague erros recuperáveis com `?`. Use `Option` para ausência esperada. Distinga causas com tipos internos quando o chamador precisar reagir de formas diferentes. Preserve o atual `Result<_, String>` onde exigido pelo IPC e evite expor segredos ou dados locais.
-- Prefira empréstimos para leitura, `&mut` para mutação exclusiva e consumo para transferir posse. Em tarefas e callbacks, mova valores próprios ou clone handles quando precisarem sobreviver à chamada.
-- Delimite o lock síncrono do banco antes de `.await`. Isole trabalho bloqueante demorado. Para locks assíncronos mantidos durante uma espera, verifique a exclusão necessária, a ordem de aquisição e se a conclusão depende do mesmo lock. Preserve a reserva da operação e a proteção contra eventos de sessões antigas.
+- Choose types by meaning. Use an enum for alternatives and a struct for data with its own identity or contract. Preserve command names, Serde mappings, error formats, states, and persisted identifiers. Keep protocol conversions at the boundary.
+- Propagate recoverable errors with `?`. Use `Option` for expected absence. Distinguish causes with internal types when callers need to respond differently. Preserve the existing `Result<_, String>` where IPC requires it and avoid exposing secrets or local data.
+- Prefer borrowing for reads, `&mut` for exclusive mutation, and consuming a value to transfer ownership. Move owned values or clone handles into tasks and callbacks when they must outlive the call.
+- Scope the synchronous database lock so it is released before `.await`. Isolate long-running blocking work. For async locks held across an await, check the required exclusivity, acquisition order, and whether completion needs the same lock. Preserve the operation reservation and safeguards against stale session events.
 
-## Verificação
+## Verification
 
-Teste o resultado observável que pode regredir. Consulte `storage/tests.rs` para isolamento, rollback e recuperação e `provider/protocol.rs` para eventos tardios. Ao mudar cancelamento, verifique que outro ID não interrompe a análise e que uma conclusão tardia não sobrescreve um estado terminal. Diferencie testes propostos dos executados. Siga AGENTS.md para builds, testes e inspeção nativa. Não infira aceite da subfase a partir de testes sintéticos.
+Test the observable outcome that could regress. See `storage/tests.rs` for isolation, rollback, and recovery and `provider/protocol.rs` for late events. When changing cancellation, verify that a different ID cannot interrupt the analysis and that late completion cannot overwrite a terminal state. Distinguish proposed tests from those actually run. Follow AGENTS.md for builds, tests, and native inspection. Synthetic tests alone cannot establish subphase acceptance.
 
-Para dúvidas, consulte [métodos em Rust](https://doc.rust-lang.org/book/ch05-03-method-syntax.html), [erros recuperáveis](https://doc.rust-lang.org/book/ch09-02-recoverable-errors-with-result.html), [comandos Tauri](https://v2.tauri.app/develop/calling-rust/) e [estado compartilhado](https://v2.tauri.app/develop/state-management/).
+For guidance, see [Rust methods](https://doc.rust-lang.org/book/ch05-03-method-syntax.html), [recoverable errors](https://doc.rust-lang.org/book/ch09-02-recoverable-errors-with-result.html), [Tauri commands](https://v2.tauri.app/develop/calling-rust/), and [shared state](https://v2.tauri.app/develop/state-management/).
