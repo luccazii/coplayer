@@ -1,0 +1,4 @@
+interface:
+  display_name: "Coplayer · Rust"
+  short_description: "Arquitetura e revisão de Rust e Tauri no Coplayer"
+  default_prompt: "Use $coplayer-rust-style para revisar este diff Rust, os contratos e os riscos de regressão."

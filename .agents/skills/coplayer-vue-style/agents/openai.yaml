@@ -1,0 +1,4 @@
+interface:
+  display_name: "Coplayer · Vue/TypeScript"
+  short_description: "Estilo do Lucca para Vue/TypeScript no Coplayer"
+  default_prompt: "Use $coplayer-vue-style para revisar o estilo deste diff."
