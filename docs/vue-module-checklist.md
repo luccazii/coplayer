@@ -1,0 +1,19 @@
+# Vue overlay reorganization · PR #33
+
+Resume at the first open item. Each extraction must pass frontend type checks and the mounted overlay suite. Keep one workspace, one polling cycle and one owner for global shortcuts. Preserve the existing layout, IPC payloads and pt-BR strings.
+
+- [x] Incorporate #34 into the #33 branch (`555ef81`). [Rust module checklist](rust-module-checklist.md).
+- [x] 1. Characterize keyboard navigation, draft persistence, preview dismissal and panel behavior.
+- [ ] 2. Group components by responsibility and move the workspace composable. Update imports and the test entry.
+- [ ] 3. Separate shared overlay styles from scoped component rules.
+- [ ] 4. Extract the conversation and campaign panels.
+- [ ] 5. Separate the response card and conversation history with streaming scroll behavior.
+- [ ] 6. Extract the composer and attachment preview.
+- [ ] 7. Isolate navigation, provider updates and capture lifecycle in composables.
+- [ ] 8. Split subscription and capture settings while retaining dialog ownership.
+- [ ] 9. Run all automated tests and builds against the combined changes.
+
+## Native acceptance · deferred by request
+
+- [ ] Inspect panel layout, focus, F1/F2, Escape, dialog dismissal and streaming scroll on device.
+- [ ] Check workspace recovery, subscription and capture using the [pending native scenarios](rust-module-checklist.md#native-validation--deferred-by-request).

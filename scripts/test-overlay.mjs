@@ -384,3 +384,78 @@ test("the attachment limit still blocks capture with a ready display", async (t)
   assert.ok(!ui.calls.includes("chat_capture"));
   assert.match(ui.get(".response-card-notice").textContent, /Limite/);
 });
+
+async function pressKey(ui, key, element = ui.get(".overlay-stage")) {
+  const { KeyboardEvent } = element.ownerDocument.defaultView;
+  element.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  await flush();
+}
+
+test("panel shortcuts preserve the composer and Escape dismisses the top layer first", async (t) => {
+  const ui = await overlay(t, { platform_hide_overlay: () => {} });
+  await ui.input(composer, "unsaved");
+  await pressKey(ui, "F1");
+  await pressKey(ui, "F2");
+  await ui.click(".tab-left");
+  await ui.click(".tab-right");
+  assert.equal(ui.get(composer).value, "unsaved");
+  await ui.click(".history-btn");
+  await ui.click(".campaign-trigger");
+  await ui.click('[aria-label="Nova conversa"]');
+  const field = ui.get(".inline-chat-form input");
+  assert.equal(field.ownerDocument.activeElement, field);
+  await pressKey(ui, "Escape", field);
+  assert.equal(field.isConnected, false);
+  const menu = ui.get(".campaign-dropdown");
+  await pressKey(ui, "Escape");
+  assert.equal(menu.isConnected, false);
+  const thread = ui.get(".thread-drawer");
+  await pressKey(ui, "Escape");
+  assert.equal(thread.isConnected, false);
+  assert.equal(ui.calls.includes("platform_hide_overlay"), false);
+  await pressKey(ui, "Escape");
+  assert.equal(ui.calls.filter((name) => name === "platform_hide_overlay").length, 1);
+});
+
+test("preview owns Escape and switching campaigns closes the old attachment", async (t) => {
+  const initial = workspace();
+  initial.attachments.push(attachment);
+  const ui = await overlay(t, {
+    campaign_workspace: () => initial,
+    campaign_select: () => workspace("b"),
+  });
+  await ui.click(".chip-thumb");
+  const preview = ui.get(".preview-dialog[open]");
+  assert.equal(ui.get(".preview-dialog img").alt, attachment.name);
+  await pressKey(ui, "Escape", preview);
+  assert.equal(ui.calls.includes("platform_hide_overlay"), false);
+  await ui.click(".preview-dialog button");
+  assert.equal(preview.open, false);
+  await ui.click(".campaign-trigger");
+  await ui.click(".campaign-option:not(.selected)");
+  assert.equal(preview.querySelector("img"), null);
+  assert.equal(ui.get(".campaign-name").textContent, "B");
+});
+
+test("creating a chat saves the previous draft before selecting the new chat", async (t) => {
+  const requests = [];
+  const ui = await overlay(t, {
+    chat_save_draft: (args) => {
+      requests.push({ ...args });
+      return workspace("a", args.draft);
+    },
+    chat_create: (args) => {
+      requests.push({ ...args });
+      return workspace("b");
+    },
+  });
+  await ui.input(composer, "draft A");
+  await ui.click('[aria-label="Nova conversa"]');
+  await ui.input(".inline-chat-form input", "New chat");
+  await ui.click(".inline-chat-form button[type=submit]");
+  assert.deepEqual(requests, [
+    { campaignId: "a", chatId: "chat-a", revision: 7, draft: "draft A" },
+    { campaignId: "a", title: "New chat" },
+  ]);
+  assert.equal(ui.get(composer).value, "");
+});
