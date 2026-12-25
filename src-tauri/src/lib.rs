@@ -60,14 +60,14 @@ pub fn run() {
             platform::platform_remove_capture,
             provider::provider_status,
             provider::images::provider_images,
-            provider::provider_start,
+            provider::runtime::provider_start,
             provider::auth::provider_login,
             provider::auth::provider_cancel_login,
             provider::images::provider_import_images,
             provider::images::provider_remove_image,
             provider::provider_analyze,
             provider::provider_cancel,
-            provider::provider_stop,
+            provider::runtime::provider_stop,
         ])
         .build(tauri::generate_context!())
         .expect("failed to build Coplayer")
