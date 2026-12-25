@@ -486,6 +486,19 @@ pub fn reopen_overlay(app: &AppHandle) {
     });
 }
 
+fn restore_capture_windows(app: &AppHandle, hidden: &[String]) -> Result<(), String> {
+    // Try every surface even if an earlier one failed to reappear.
+    let mut result = Ok(());
+    for label in hidden {
+        if let Some(window) = app.get_webview_window(label)
+            && let Err(error) = window.show()
+        {
+            result = Err(error.to_string());
+        }
+    }
+    result
+}
+
 fn capture(app: &AppHandle, destination: Option<DraftTarget>) -> Result<CaptureArtifact, String> {
     let state = app.state::<PlatformState>();
     let _guard = begin(&state)?;
@@ -513,31 +526,20 @@ fn capture(app: &AppHandle, destination: Option<DraftTarget>) -> Result<CaptureA
         .join("data-v1/staging");
     storage::private_directory(&directory)?;
     let path = directory.join(format!("{}.png", storage::identifier()));
+    let mut hidden = Vec::new();
     let windows = app.webview_windows();
-    let mut hidden: Vec<String> = Vec::new();
-    for window in windows.values() {
-        let visible = match window.is_visible() {
-            Ok(visible) => visible,
-            Err(error) => {
-                for label in &hidden {
-                    if let Some(previous) = app.get_webview_window(label) {
-                        let _ = previous.show();
-                    }
-                }
-                return Err(error.to_string());
+    let hide_result = windows
+        .values()
+        .try_for_each(|window| -> tauri::Result<()> {
+            if window.is_visible()? {
+                window.hide()?;
+                hidden.push(window.label().to_owned());
             }
-        };
-        if visible {
-            if let Err(error) = window.hide() {
-                for label in &hidden {
-                    if let Some(previous) = app.get_webview_window(label) {
-                        let _ = previous.show();
-                    }
-                }
-                return Err(error.to_string());
-            }
-            hidden.push(window.label().to_owned());
-        }
+            Ok(())
+        });
+    if let Err(error) = hide_result {
+        let _ = restore_capture_windows(app, &hidden);
+        return Err(error.to_string());
     }
     // Allow the compositor to remove Coplayer surfaces before ScreenCaptureKit runs.
     std::thread::sleep(Duration::from_millis(180));
@@ -562,14 +564,7 @@ fn capture(app: &AppHandle, destination: Option<DraftTarget>) -> Result<CaptureA
         }),
     };
     let result = native(capture_request);
-    let mut restoration_error = None;
-    for label in hidden {
-        if let Some(window) = app.get_webview_window(&label)
-            && let Err(error) = window.show()
-        {
-            restoration_error = Some(error.to_string());
-        }
-    }
+    let mut restoration_error = restore_capture_windows(app, &hidden).err();
     // Both button and shortcut return to the panel so the new attachment is visible.
     if let Some(panel) = app.get_webview_window("main")
         && let Err(error) = panel.show().and_then(|_| panel.set_focus())

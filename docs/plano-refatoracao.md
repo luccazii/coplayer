@@ -14,7 +14,14 @@ Base `f570719`. Check off a step after verifying it. Resume at the first uncheck
 - [x] 3B · Characterize replay, stale input, ownership, rollback and recovery before extracting writes.
 - [x] 3B · Review the configuration query separately and verify campaign/chat isolation.
 - [x] Repeat 3A and run all automated checks after integration.
-- [ ] 4 · Assess the independent capture restoration change and record native prerequisites.
+- [x] 4 · Consolidate restoration of successfully hidden windows. Keep panel focus, error precedence and staging cleanup in the capture flow.
+- [x] 4 · Inspect the isolated native overlay and create a synthetic campaign and chat.
+- [ ] 4 · Window capture by button and ⌘⇧9. Check success and a disappearing target.
+- [ ] 4 · Display capture by button and ⌘⇧9 on a synthetic desktop. Check success and a failed capture.
+
+**Resume here.** The isolated macOS build reported “Sem permissão”. With Screen Recording access granted by the operator, reopen `src-tauri/target/debug/bundle/macos/CoplayerCheck.app` and select the synthetic campaign. To rebuild it, run `npm run tauri -- build --debug --bundles app --config '{"identifier":"dev.coplayer.refactor32","productName":"CoplayerCheck"}'`. Follow the [native checklist](platform-proof.md). For each case check panel focus, prior icon visibility, no overlay pixels on success, no new attachment on failure and an empty `data-v1/staging` directory. The attempted shortcut produced no confirmed capture result.
+
+**Automated checks.** `npm run build`, `npm run check:rust`, `npm run test:rust` (48 passed), `node --test scripts/test-markdown.mjs` (7 passed) and `npm run build:desktop` passed. Bundle verification checked the ad hoc signature, ARM64, macOS 14 minimum and runtime 0.159.3.
 
 **Provider evidence.** Five lifecycle tests passed before extraction. The integrated suite includes six lifecycle tests. A local RPC fixture on Unix holds an interrupt open while completion arrives, then returns an error. The confirmed result survives the error and duplicate cancellation. Separate tests inject a startup error at the terminal handler, reject an older epoch and surface a failed persistence callback after one invocation. No real subscription request was made.
 

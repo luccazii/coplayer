@@ -76,6 +76,12 @@ Testes automatizados focam regras e contratos; simuladores servem a cenários de
 
 ## Registro de execução
 
+### Rust refactoring · PR #32
+
+- [Resumable checklist and evidence](plano-refatoracao.md#rust-progress--pr-32). The draft/saved decision stays inside the provider reservation. Replay detection precedes generation validation. The transaction still covers the draft, message, attachment links and optional request. Chat progress and cancellation share the same scope and ID check.
+- The capture flow restores every window it successfully hid, including on partial failure. The native test used a separate bundle identifier (`dev.coplayer.refactor32`). The icon opened the overlay and the synthetic campaign showed its first chat, game version and explicit empty DLC list. Screen Recording permission was unavailable. Button and shortcut capture, restored focus and staging cleanup still require native validation.
+- All 48 Rust tests and 7 Markdown tests passed, as did the frontend build, Rust formatting and Clippy checks, and desktop bundle verification. Provider tests used synthetic events and local RPC. Subphase 1.3 remains in progress.
+
 ### Estilização Markdown das respostas e exibição completa na conversa ativa
 
 - **Base Git (2026-12-24):** implementado na branch `feat/markdown-responses`, criada a partir de `origin/main` (`488ac50`), preservando alterações locais não relacionadas de assinatura macOS fora deste PR.
