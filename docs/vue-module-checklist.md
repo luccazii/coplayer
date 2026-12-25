@@ -5,7 +5,7 @@ Resume at the first open item. Each extraction must pass frontend type checks an
 - [x] Incorporate #34 into the #33 branch (`555ef81`). [Rust module checklist](rust-module-checklist.md).
 - [x] 1. Characterize keyboard navigation, draft persistence, preview dismissal and panel behavior.
 - [x] 2. Group components by responsibility and move the workspace composable. Update imports and the test entry.
-- [ ] 3. Separate shared overlay styles from scoped component rules.
+- [x] 3. Separate shared overlay styles from scoped component rules.
 - [ ] 4. Extract the conversation and campaign panels.
 - [ ] 5. Separate the response card and conversation history with streaming scroll behavior.
 - [ ] 6. Extract the composer and attachment preview.

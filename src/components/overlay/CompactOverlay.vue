@@ -573,6 +573,8 @@ onUnmounted(() => {
   stopPreviewDismiss();
   releaseSubscriptions();
 });
+
+import "./overlay.css";
 </script>
 
 <template>
@@ -1214,37 +1216,17 @@ onUnmounted(() => {
     #0b1114;
 }
 
-/* Shared frosted dark glass (PR #23) */
-.glass-panel {
-  border-radius: 20px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(14, 20, 23, 0.82);
-  backdrop-filter: blur(22px) saturate(1.15);
-  -webkit-backdrop-filter: blur(22px) saturate(1.15);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.12),
-    0 18px 48px rgba(0, 0, 0, 0.56);
-}
-
-/* Side Panels */
-.left-panel,
-.right-panel {
+/* Bottom Floating Chat Dock (PR #23) */
+.bottom-dock {
   position: fixed;
-  top: 50%;
-  transform: translateY(-50%);
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  width: min(690px, calc(100vw - 48px));
   display: flex;
   flex-direction: column;
-  padding: 18px 16px 14px;
-  max-height: min(450px, calc(100vh - 210px));
-  z-index: 4;
-}
-.left-panel {
-  left: 20px;
-  width: 248px;
-}
-.right-panel {
-  right: 20px;
-  width: 270px;
+  gap: 8px;
+  z-index: 5;
 }
 
 .panel-header {
@@ -1270,98 +1252,6 @@ onUnmounted(() => {
   letter-spacing: -0.2px;
   color: #f1f5f7;
 }
-.icon-action {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 999px;
-  border: 0;
-  background: transparent;
-  color: #b7c6ce;
-  transition: background 140ms ease, color 140ms ease, scale 140ms ease;
-}
-.icon-action.small {
-  width: 26px;
-  height: 26px;
-}
-.icon-action:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.1);
-  color: #f1f5f7;
-}
-.icon-action:active:not(:disabled) {
-  scale: 0.95;
-}
-
-/* Edge F1/F2 + Blue Micro-LED (PR #23 — flush outside card edge) */
-.edge-key {
-  position: absolute;
-  top: 50%;
-  transform: translateY(-50%);
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  padding: 8px 2px;
-  border: 0;
-  background: transparent;
-  color: #38bdf8;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.4px;
-  text-shadow: 0 0 10px rgba(45, 168, 255, 0.7);
-}
-.edge-right {
-  right: -25px;
-}
-.edge-left {
-  left: -25px;
-}
-.led-bar {
-  display: block;
-  width: 2.5px;
-  height: 46px;
-  border-radius: 999px;
-  background: linear-gradient(
-    180deg,
-    transparent,
-    #38bdf8 26%,
-    #7dd3fc 50%,
-    #38bdf8 74%,
-    transparent
-  );
-  box-shadow: 0 0 12px rgba(45, 168, 255, 0.85);
-}
-
-.collapsed-tab {
-  position: fixed;
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: 4;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 10px 8px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(14, 20, 23, 0.84);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  color: #38bdf8;
-  font-size: 11px;
-  font-weight: 600;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-}
-.tab-left {
-  left: 0;
-  border-left: 0;
-  border-radius: 0 14px 14px 0;
-}
-.tab-right {
-  right: 0;
-  border-right: 0;
-  border-radius: 14px 0 0 14px;
-}
-
 /* Chat list */
 .inline-chat-form {
   display: flex;
@@ -1429,29 +1319,6 @@ onUnmounted(() => {
   color: #ffffff;
   font-weight: 500;
 }
-.active-dot,
-.card-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #2da8ff;
-  box-shadow: 0 0 8px rgba(45, 168, 255, 0.8);
-  flex-shrink: 0;
-}
-.card-dot.isError {
-  background: #fb7185;
-  box-shadow: 0 0 8px rgba(251, 113, 133, 0.75);
-}
-@media (prefers-reduced-motion: no-preference) {
-  .active-dot.pulsing,
-  .card-dot.pulsing {
-    animation: pulse-dot 1.15s ease-in-out infinite alternate;
-  }
-}
-@keyframes pulse-dot {
-  from { opacity: 0.4; }
-  to { opacity: 1; }
-}
 .row-icon {
   color: #8fa3ad;
   flex-shrink: 0;
@@ -1462,11 +1329,6 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
-.panel-divider {
-  height: 1px;
-  margin: 12px 2px;
-  background: rgba(255, 255, 255, 0.1);
-}
 .history-btn {
   width: 100%;
   display: flex;
@@ -1492,12 +1354,6 @@ onUnmounted(() => {
   color: #7dd3fc;
   font-size: 11px;
 }
-.panel-empty {
-  margin: 8px 4px;
-  font-size: 12px;
-  color: #8fa3ad;
-}
-
 /* Right Panel: Campanha (PR #23) */
 .campaign-header {
   display: flex;
@@ -1687,17 +1543,8 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
-/* Bottom Floating Chat Dock (PR #23) */
-.bottom-dock {
-  position: fixed;
-  left: 50%;
-  bottom: 20px;
-  transform: translateX(-50%);
-  width: min(690px, calc(100vw - 48px));
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  z-index: 5;
+.full-btn {
+  width: 100%;
 }
 
 /* Compact Response Card (PR #23) */
@@ -1789,18 +1636,6 @@ onUnmounted(() => {
 .response-card-banner.hasBody.isError {
   border-color: rgba(251, 113, 133, 0.4);
   background: rgba(127, 29, 29, 0.25);
-}
-.response-card-alert {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.45;
-  color: #fecdd3;
-}
-.response-card-notice {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.45;
-  color: #d5e0e5;
 }
 .response-card-onboarding {
   display: flex;
@@ -1996,16 +1831,6 @@ onUnmounted(() => {
 .assistant-body {
   color: #e6eef2;
 }
-.cancel-chip {
-  padding: 3px 9px;
-  border-radius: 8px;
-  border: 1px solid rgba(251, 113, 133, 0.45);
-  background: rgba(127, 29, 29, 0.35);
-  color: #fecdd3;
-  font-size: 11px;
-  flex-shrink: 0;
-}
-
 /* Input Bar with Inline Capture Chips (PR #23) */
 .input-bar {
   display: flex;
@@ -2160,28 +1985,6 @@ onUnmounted(() => {
   scale: 0.95;
 }
 
-/* Mini buttons */
-.mini-primary,
-.mini-ghost {
-  border-radius: 9px;
-  padding: 6px 11px;
-  font-size: 12px;
-  font-weight: 500;
-}
-.mini-primary {
-  border: 1px solid rgba(56, 189, 248, 0.6);
-  background: #2da8ff;
-  color: #06131c;
-}
-.mini-ghost {
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(255, 255, 255, 0.06);
-  color: #e2eaee;
-}
-.full-btn {
-  width: 100%;
-}
-
 /* Image Preview Dialog */
 .preview-dialog[open] {
   display: flex;
@@ -2220,10 +2023,5 @@ onUnmounted(() => {
   max-height: calc(90vh - 80px);
   object-fit: contain;
   border-radius: 10px;
-}
-
-@media (max-width: 900px) {
-  .left-panel { width: 224px; left: 12px; }
-  .right-panel { width: 236px; right: 12px; }
 }
 </style>
