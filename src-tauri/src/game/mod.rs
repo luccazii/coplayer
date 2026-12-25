@@ -51,6 +51,8 @@ pub struct GameMemoryProfile {
 pub struct GamePreset {
     pub id: &'static str,
     pub display_name: &'static str,
+    // Window matching currently runs only on macOS and in unit tests.
+    #[cfg_attr(not(any(target_os = "macos", test)), expect(dead_code))]
     pub process_matchers: &'static [&'static str],
     pub policy: ConfigurationPolicy,
     pub known_dlcs: &'static [&'static str],
