@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ref } from "vue";
 import type { Attachment } from "../../lib/attachments";
 import OverlayIcons from "./OverlayIcons.vue";
 
@@ -24,6 +25,9 @@ const emit = defineEmits<{
   submitLocal: [];
   send: [];
 }>();
+
+const input = ref<HTMLTextAreaElement | null>(null);
+defineExpose({ focus: () => input.value?.focus() });
 
 function onComposerKeydown(event: KeyboardEvent) {
   if (event.key !== "Enter" || event.shiftKey) return;
@@ -87,6 +91,7 @@ function onComposerKeydown(event: KeyboardEvent) {
     </div>
 
     <textarea
+      ref="input"
       v-model="draft"
       rows="1"
       maxlength="16000"

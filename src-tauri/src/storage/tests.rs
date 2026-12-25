@@ -622,6 +622,7 @@ fn explicit_local_submission_is_atomic_idempotent_and_rejects_late_capture() {
         assert_eq!(state.chats[0].draft_generation, 1);
         assert_eq!(state.messages.len(), 1);
         assert_eq!(state.messages[0].status, "local_only");
+        assert_eq!(state.chats[0].title, "question context");
         assert_eq!(state.messages[0].text, "question\ncontext");
         assert_eq!(state.messages[0].attachment_count, 1);
         let id = state.messages[0].id.clone();
@@ -1058,4 +1059,27 @@ fn saved_submission_uses_the_original_message_once_after_selection_changes() {
             .is_none()
     );
     assert_eq!(store.workspace().unwrap().messages.len(), 1);
+}
+
+#[test]
+fn new_chat_keeps_its_first_title_after_follow_up_and_restart() {
+    let directory = TestDirectory::new();
+    let mut store = directory.open();
+    store.create_campaign(campaign_input("A")).unwrap();
+    let campaign = store.selected_draft().unwrap().campaign_id;
+    store.create_chat(&campaign, "Nova conversa").unwrap();
+    let target = store.selected_draft().unwrap();
+    store
+        .submit_message(submission(&target, 0, "Como reduzir a inflação?", &[]))
+        .unwrap();
+
+    let next = store.selected_draft().unwrap();
+    store
+        .submit_message(submission(&next, 1, "E os juros?", &[]))
+        .unwrap();
+    drop(store);
+
+    let state = directory.open().workspace().unwrap();
+    let chat = state.chats.iter().find(|c| c.id == target.chat_id).unwrap();
+    assert_eq!(chat.title, "Como reduzir a inflação?");
 }

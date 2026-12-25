@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import "./overlay.css";
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import { attachmentPolicy, type Attachment } from "../../lib/attachments";
 import {
   campaignCreate,
@@ -40,8 +40,8 @@ const error = ref("");
 const notice = ref("");
 
 const {
-  leftOpen, rightOpen, threadOpen, campaignMenuOpen, addingChat, newChatTitle,
-  cancelNewChat, onBackdropClick,
+  leftOpen, rightOpen, threadOpen, campaignMenuOpen,
+  onBackdropClick,
 } = useOverlayNavigation(props, error);
 
 const {
@@ -126,22 +126,20 @@ function openCampaignForm() {
   createCampaignDialog.value?.open();
 }
 
-function openNewChatForm() {
-  if (!activeCampaign.value) {
-    openCampaignForm();
-    return;
-  }
+const composer = ref<InstanceType<typeof MessageComposer> | null>(null);
 
-  addingChat.value = true;
-}
-
-async function submitNewChat() {
+async function openNewChat() {
   const campaignId = workspace.value?.campaignId;
-  const title = newChatTitle.value;
-  if (!campaignId || !title.trim()) return;
+  if (!campaignId) return openCampaignForm();
 
-  await changeSelection(() => chatCreate(campaignId, title));
-  cancelNewChat();
+  await run(async () => {
+    await changeSelection(() => chatCreate(campaignId, "Nova conversa"));
+    campaignMenuOpen.value = false;
+    threadOpen.value = false;
+  });
+
+  await nextTick();
+  composer.value?.focus();
 }
 
 async function createCampaign(input: NewCampaign) {
@@ -277,18 +275,14 @@ onUnmounted(() => {
   >
     <ConversationsPanel
       v-model:open="leftOpen"
-      v-model:title="newChatTitle"
       :chats="workspace?.chats ?? []"
       :active-chat-id="activeChat?.id"
       :desktop="desktop"
       :busy="busy"
       :analyzing="!!activeAnalysisMessage"
-      :adding-chat="addingChat"
       :thread-open="threadOpen"
       :message-count="workspace?.messages.length ?? 0"
-      @start-chat="openNewChatForm"
-      @create-chat="run(submitNewChat)"
-      @cancel-chat="cancelNewChat"
+      @create-chat="openNewChat"
       @select-chat="(id) => run(() => switchChat(id))"
       @toggle-history="threadOpen = !threadOpen"
     />
@@ -349,6 +343,7 @@ onUnmounted(() => {
       />
 
       <MessageComposer
+        ref="composer"
         v-model:draft="draft"
         :attachments="workspace?.attachments ?? []"
         :max-attachments="policy?.maxAttachments"

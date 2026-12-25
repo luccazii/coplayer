@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from "vue";
 import type { Chat } from "../../lib/campaigns";
 import OverlayIcons from "./OverlayIcons.vue";
 
@@ -9,29 +8,17 @@ interface Props {
   desktop: boolean;
   busy: boolean;
   analyzing: boolean;
-  addingChat: boolean;
   threadOpen: boolean;
   messageCount: number;
 }
 
-const props = defineProps<Props>();
+defineProps<Props>();
 const open = defineModel<boolean>("open", { required: true });
-const newChatTitle = defineModel<string>("title", { required: true });
 const emit = defineEmits<{
-  startChat: [];
   createChat: [];
-  cancelChat: [];
   selectChat: [id: string];
   toggleHistory: [];
 }>();
-
-const newChatInput = ref<HTMLInputElement | null>(null);
-watch(() => props.addingChat, async (adding) => {
-  if (!adding) return;
-
-  await nextTick();
-  newChatInput.value?.focus();
-});
 </script>
 
 <template>
@@ -51,34 +38,11 @@ watch(() => props.addingChat, async (adding) => {
         :disabled="busy || !desktop"
         aria-label="Nova conversa"
         title="Nova conversa"
-        @click="emit('startChat')"
+        @click="emit('createChat')"
       >
         <OverlayIcons name="plus" :size="16" />
       </button>
     </div>
-
-    <form v-if="addingChat" class="inline-chat-form" @submit.prevent="emit('createChat')">
-      <input
-        ref="newChatInput"
-        v-model="newChatTitle"
-        maxlength="120"
-        required
-        placeholder="Título da conversa…"
-        aria-label="Título da nova conversa"
-      />
-      <div class="inline-chat-actions">
-        <button type="submit" class="mini-primary" :disabled="busy || !newChatTitle.trim()">
-          Criar
-        </button>
-        <button
-          type="button"
-          class="mini-ghost"
-          @click="emit('cancelChat')"
-        >
-          Cancelar
-        </button>
-      </div>
-    </form>
 
     <ul v-if="chats.length" class="chat-list" role="list">
       <li v-for="chat in chats" :key="chat.id">
@@ -171,31 +135,6 @@ watch(() => props.addingChat, async (adding) => {
   color: #f1f5f7;
 }
 /* Chat list */
-.inline-chat-form {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-bottom: 10px;
-  padding: 10px;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-}
-.inline-chat-form input {
-  width: 100%;
-  padding: 7px 10px;
-  border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(8, 12, 14, 0.72);
-  color: #f1f5f7;
-  font-size: 12px;
-}
-.inline-chat-actions {
-  display: flex;
-  gap: 6px;
-  justify-content: flex-end;
-}
-
 .chat-list {
   list-style: none;
   margin: 0;

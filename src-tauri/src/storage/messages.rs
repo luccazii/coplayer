@@ -323,6 +323,21 @@ impl Store {
             return Err("O rascunho foi alterado. Reabra o chat e revise a mensagem.".into());
         }
 
+        if target.generation == 0 {
+            let title = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            let title = if title.is_empty() {
+                "Análise de captura"
+            } else {
+                &title[..title.floor_char_boundary(120)]
+            };
+
+            tx.execute(
+                "UPDATE chats SET title=?1 WHERE id=?2 AND title IN ('Nova conversa', 'Primeira conversa')",
+                params![title.trim_end(), target.chat_id],
+            )
+            .map_err(failure)?;
+        }
+
         tx.execute(
             "INSERT INTO messages VALUES (?1,?2,?3,?4,?5,?6,'local_only',?7)",
             params![

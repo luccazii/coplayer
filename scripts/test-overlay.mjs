@@ -419,11 +419,6 @@ test("panel shortcuts preserve the composer and Escape dismisses the top layer f
   assert.equal(ui.get(composer).value, "unsaved");
   await ui.click(".history-btn");
   await ui.click(".campaign-trigger");
-  await ui.click('[aria-label="Nova conversa"]');
-  const field = ui.get(".inline-chat-form input");
-  assert.equal(field.ownerDocument.activeElement, field);
-  await pressKey(ui, "Escape", field);
-  assert.equal(field.isConnected, false);
   const menu = ui.get(".campaign-dropdown");
   await pressKey(ui, "Escape");
   assert.equal(menu.isConnected, false);
@@ -471,11 +466,10 @@ test("creating a chat saves the previous draft before selecting the new chat", a
   });
   await ui.input(composer, "draft A");
   await ui.click('[aria-label="Nova conversa"]');
-  await ui.input(".inline-chat-form input", "New chat");
-  await ui.click(".inline-chat-form button[type=submit]");
+  assert.equal(ui.get(composer).ownerDocument.activeElement, ui.get(composer));
   assert.deepEqual(requests, [
     { campaignId: "a", chatId: "chat-a", revision: 7, draft: "draft A" },
-    { campaignId: "a", title: "New chat" },
+    { campaignId: "a", title: "Nova conversa" },
   ]);
   assert.equal(ui.get(composer).value, "");
 });
