@@ -12,7 +12,7 @@ Based on #33 at `2c79273`. Resume at the first unchecked item. Each extraction c
 ## Platform
 
 - [x] 5. Isolate the native bridge and target selection in native.rs and target.rs.
-- [ ] 6. Group capture planning, restoration, storage and cleanup in capture.rs.
+- [x] 6. Group capture planning, restoration, storage and cleanup in capture.rs.
 - [ ] 7. Group window setup, panel and icon behavior, screen bounds and focus in overlay.rs.
 - [ ] 8. Extract macOS shortcut registration and dispatch into shortcuts.rs.
 
