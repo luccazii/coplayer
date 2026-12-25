@@ -193,6 +193,35 @@ test("manual refreshes during a slow poll coalesce into one fresh read and timer
   assert.equal(ui.timers.size, 1);
 });
 
+test("provider events update startup and failure indicators through a single refresh timer", async (t) => {
+  const listeners = new Map();
+  let status = provider;
+  const ui = await overlay(t, { provider_status: () => status }, async (name, handler) => {
+    listeners.set(name, handler);
+
+    return () => listeners.delete(name);
+  });
+  await ui.click(".status-links .status-link:last-child");
+
+  status = { ...provider, runtime: "starting", message: "Starting runtime" };
+  listeners.get("provider-updated")();
+  await flush();
+  assert.equal(ui.get(".status-dot.connecting").nextElementSibling.textContent, "Conectando…");
+  assert.equal(ui.get("dialog[open] .pill.connecting").textContent.trim(), "Conectando…");
+  assert.match(ui.get(".bar-send-btn").title, /em segundo plano/);
+
+  status = { ...provider, runtime: "failed", message: "Runtime unavailable" };
+  listeners.get("provider-updated")();
+  await flush();
+  assert.equal(ui.get(".status-dot.failed").closest("button").title, status.message);
+  assert.equal(ui.get("dialog[open] .pill.failed").textContent.trim(), "Falha na conexão");
+  assert.equal(ui.timers.size, 1);
+
+  ui.unmount();
+  assert.equal(listeners.size, 0);
+  assert.equal(ui.timers.size, 0);
+});
+
 test("partial registration rolls back immediately and unmount does not repeat cleanup", async (t) => {
   let stops = 0;
   const ui = await overlay(t, {}, async (name) => {

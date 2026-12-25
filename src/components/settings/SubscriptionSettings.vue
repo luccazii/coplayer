@@ -26,6 +26,17 @@ const loginLink = ref<HTMLTextAreaElement | null>(null);
 const copyNotice = ref("");
 
 const ready = computed(() => props.provider?.runtime === "ready");
+const starting = computed(() => props.provider?.runtime === "starting");
+const failed = computed(() => props.provider?.runtime === "failed");
+const connectionLabel = computed(() => {
+  if (starting.value) return "Conectando…";
+
+  if (failed.value) return "Falha na conexão";
+
+  if (props.provider?.authenticated) return "Conectada";
+
+  return "Desconectada";
+});
 const providerActive = computed(() =>
   ["starting", "running", "cancelling"].includes(props.provider?.analysis?.status ?? ""),
 );
@@ -69,8 +80,8 @@ async function copyLoginLink() {
   <section class="settings-card" aria-labelledby="settings-auth-title">
     <div class="card-head">
       <h2 id="settings-auth-title">Assinatura ChatGPT</h2>
-      <span class="pill" :class="{ online: provider?.authenticated }">
-        {{ provider?.authenticated ? "Conectada" : "Desconectada" }}
+      <span class="pill" :class="{ online: provider?.authenticated, connecting: starting, failed }">
+        {{ connectionLabel }}
       </span>
     </div>
     <p class="muted" role="status">{{ provider?.message ?? "Consultando conexão…" }}</p>
@@ -80,10 +91,10 @@ async function copyLoginLink() {
         v-if="!ready"
         type="button"
         class="primary-btn"
-        :disabled="busy || provider?.runtime === 'starting'"
+        :disabled="busy || starting"
         @click="runProviderAction(providerStart)"
       >
-        Iniciar conexão
+        {{ starting ? "Conectando…" : "Iniciar conexão" }}
       </button>
       <button
         v-if="ready && !provider?.loginPending"
@@ -104,7 +115,7 @@ async function copyLoginLink() {
         Cancelar login
       </button>
       <button
-        v-if="ready || provider?.runtime === 'starting'"
+        v-if="ready || starting"
         type="button"
         class="ghost-btn"
         :disabled="provider?.busy && !providerActive"

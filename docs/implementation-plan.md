@@ -88,6 +88,14 @@ Testes automatizados focam regras e contratos; simuladores servem a cenários de
 - Native inspection used a separate application identifier and synthetic data. The release app opened a populated v5 database at `tauri://localhost` with the original Victoria 3 version, chat and draft. All seven preset DLCs started unchecked. Creating a new Victoria 3 campaign with Sphere of Influence and a custom Horizonte campaign with no optional fields succeeded through IPC. The switcher showed all three campaigns with game names. The database reported v6, no foreign key violations and confirmation flags 1/1, 1/0 and 0/0 respectively.
 - Inspection caught a misleading empty-DLC caption. A mounted regression test now checks both states. Reopening the same database in the corrected isolated native debug bundle showed “DLCs não informadas” and optional custom configuration fields. This exercise did not involve real game capture, focus, hotkeys or subscription analysis.
 
+### Background runtime connection on launch (PR #31)
+
+- **Runtime:** Tauri setup schedules a single background startup from the initial stopped state. The process generation guards startup and failure handling against manual shutdown. The runtime reads any saved account without opening a login page or resending analysis requests.
+- **Overlay:** The campaign panel, subscription settings and message composer report connection progress. The panel and settings report connection failures. The overlay handles `provider-updated` through its existing refresh scheduler and continues to handle campaign memory updates.
+- **Original PR verification:** The macOS ARM64 bundle was verified with runtime `0.159.3`. An earlier native launch started the bundled app-server automatically and both processes exited on Quit. That run passed 43 Rust tests and 7 Markdown tests.
+- **Merge verification:** The integration with `main` passed the frontend build, ESLint, 32 overlay tests, 7 Markdown tests, Rust formatting and Clippy, and 72 Rust tests. The overlay test covers startup and failure events, refresh timer reuse, and listener cleanup.
+- **macOS verification after the merge:** The 236.06 MiB ARM64 release bundle passed signature, macOS 14+ and pinned runtime `0.159.3` checks. A native development run with a separate Tauri identifier started the app-server automatically. The native campaign panel moved from `Conectando…` to `Conectar assinatura` with a fresh profile. Quit stopped both the app and its app-server child. Subscription and gameplay acceptance remain tracked under their existing subphases.
+
 ### Campaign memory and visual follow-ups — M1–M6 (PR #37, branch `feat/campaign-memory`)
 
 - **Git base (2026-12-25):** implemented on branch `feat/campaign-memory`, created from `codex/campaign-memory-phases` (`5126b79`), keeping local macOS signing overrides outside versioned commits.

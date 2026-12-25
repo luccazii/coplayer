@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import type { Campaign, CampaignMemoryView, Configuration } from "../../lib/campaigns";
+import type { ProviderStatus } from "../../lib/provider";
 import OverlayIcons from "./OverlayIcons.vue";
 
 interface Props {
@@ -13,7 +14,7 @@ interface Props {
   captureStatusReady: boolean;
   captureStatusLabel: string;
   cameraTooltip: string;
-  authenticated: boolean;
+  provider: ProviderStatus | null;
   activeModelName: string;
 }
 
@@ -42,6 +43,17 @@ const multipleGames = computed(() => new Set(
 const summary = computed(() => props.memory?.summary ?? null);
 const compactIndicators = computed(() => summary.value?.knownSituation.slice(0, 4) ?? []);
 const pendingCount = computed(() => props.memory?.pendingConfirmations.length ?? 0);
+const providerStarting = computed(() => props.provider?.runtime === "starting");
+const providerFailed = computed(() => props.provider?.runtime === "failed");
+const providerLabel = computed(() => {
+  if (providerStarting.value) return "Conectando…";
+
+  if (providerFailed.value) return "Falha ao conectar";
+
+  if (props.provider?.authenticated) return props.activeModelName;
+
+  return "Conectar assinatura";
+});
 const hasAnyFacts = computed(() => {
   const s = summary.value;
   if (!s) return false;
@@ -248,11 +260,17 @@ function formatIndex(index: number): string {
         <span class="status-dot" :class="{ ok: captureStatusReady }"></span>
         <span class="status-text">{{ captureStatusLabel }}</span>
       </button>
-      <button type="button" class="status-link" @click="emit('openSettings')">
-        <span class="status-dot" :class="{ ok: !!authenticated }"></span>
-        <span class="status-text">
-          {{ authenticated ? activeModelName : "Conectar assinatura" }}
-        </span>
+      <button
+        type="button"
+        class="status-link"
+        :title="provider?.message || 'Configurar assinatura ChatGPT (⚙)'"
+        @click="emit('openSettings')"
+      >
+        <span
+          class="status-dot"
+          :class="{ ok: provider?.authenticated, connecting: providerStarting, failed: providerFailed }"
+        ></span>
+        <span class="status-text">{{ providerLabel }}</span>
       </button>
     </div>
   </aside>
@@ -454,6 +472,14 @@ function formatIndex(index: number): string {
 .status-dot.ok {
   background: #2da8ff;
   box-shadow: 0 0 8px rgba(45, 168, 255, 0.75);
+}
+.status-dot.connecting {
+  background: #38bdf8;
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.7);
+}
+.status-dot.failed {
+  background: #fb7185;
+  box-shadow: 0 0 8px rgba(251, 113, 133, 0.7);
 }
 .status-text {
   overflow: hidden;
