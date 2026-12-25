@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import "./overlay.css";
-import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { attachmentPolicy, type Attachment, type AttachmentPolicy } from "../../lib/attachments";
@@ -26,11 +26,9 @@ import { createOverlayRefresh } from "../../lib/overlayRefresh";
 import { useCampaignWorkspace } from "../../composables/useCampaignWorkspace";
 import { analysisActive } from "./analysis";
 import type { AppInfo } from "../../lib/desktop";
-import { bindDialogLightDismiss } from "../../lib/dialog";
 import { hideOverlay, platformStatus, type PlatformStatus } from "../../lib/platform";
 import { providerStatus, type ProviderStatus } from "../../lib/provider";
 import CreateCampaignDialog from "../campaigns/CreateCampaignDialog.vue";
-import OverlayIcons from "./OverlayIcons.vue";
 import OverlaySettingsDialog from "../settings/OverlaySettingsDialog.vue";
 
 import ConversationsPanel from "./ConversationsPanel.vue";
@@ -38,6 +36,9 @@ import CampaignPanel from "./CampaignPanel.vue";
 
 import ConversationHistory from "./ConversationHistory.vue";
 import ResponseCard from "./ResponseCard.vue";
+
+import MessageComposer from "./MessageComposer.vue";
+import AttachmentPreview from "./AttachmentPreview.vue";
 
 const props = defineProps<{ info: AppInfo | null; desktop: boolean }>();
 
@@ -60,8 +61,7 @@ const newChatTitle = ref("");
 
 const historyImages = ref<Attachment[]>([]);
 const historyMessageId = ref("");
-const preview = ref<Attachment | null>(null);
-const previewDialog = ref<HTMLDialogElement | null>(null);
+const previewDialog = ref<InstanceType<typeof AttachmentPreview> | null>(null);
 const settingsDialog = ref<InstanceType<typeof OverlaySettingsDialog> | null>(null);
 const createCampaignDialog = ref<InstanceType<typeof CreateCampaignDialog> | null>(null);
 
@@ -69,7 +69,6 @@ const providerRefresh = createOverlayRefresh(readProviderAndAnalysis);
 let platformRevision = 0;
 let disposed = false;
 const subscriptions: UnlistenFn[] = [];
-let stopPreviewDismiss = () => {};
 
 const activeCampaign = computed(
   () => workspace.value?.campaigns.find((item) => item.id === workspace.value?.campaignId) ?? null,
@@ -157,7 +156,7 @@ const showResponseCard = computed(
 function resetPreview() {
   historyImages.value = [];
   historyMessageId.value = "";
-  closePreview();
+  previewDialog.value?.closePreview();
 }
 
 async function run(action: () => Promise<unknown>) {
@@ -317,17 +316,6 @@ async function loadHistoryImages(messageId: string) {
   historyMessageId.value = messageId;
 }
 
-async function openPreview(image: Attachment) {
-  preview.value = image;
-  await nextTick();
-  previewDialog.value?.showModal();
-}
-
-function closePreview() {
-  if (previewDialog.value?.open) previewDialog.value.close();
-  preview.value = null;
-}
-
 async function refreshPlatform() {
   if (!props.desktop || disposed) return;
   const revision = ++platformRevision;
@@ -357,15 +345,6 @@ async function readProviderAndAnalysis(isCurrent: () => boolean) {
   // Switching away and back can load a newer snapshot with the same message ID.
   if (!isCurrent() || origin !== workspace.value || message !== activeAnalysisMessage.value) return;
   message.analysis = analysis;
-}
-
-function onComposerKeydown(event: KeyboardEvent) {
-  if (event.key === "Enter" && !event.shiftKey) {
-    event.preventDefault();
-    if (!busy.value && canSubmit.value && canSend.value) {
-      void run(() => submitMessage(true));
-    }
-  }
 }
 
 function hasOpenModal(): boolean {
@@ -465,7 +444,6 @@ async function initializeOverlay() {
 
 onMounted(() => {
   window.addEventListener("keydown", onWindowKeydown);
-  if (previewDialog.value) stopPreviewDismiss = bindDialogLightDismiss(previewDialog.value);
   if (props.desktop) void run(initializeOverlay);
 });
 
@@ -473,7 +451,6 @@ onUnmounted(() => {
   disposed = true;
   providerRefresh.stop();
   window.removeEventListener("keydown", onWindowKeydown);
-  stopPreviewDismiss();
   releaseSubscriptions();
 });
 </script>
@@ -538,7 +515,7 @@ onUnmounted(() => {
         @dismiss="dismissBanner"
         @toggle-attachments="(id) => run(() => loadHistoryImages(id))"
         @send-saved="(message) => run(() => sendSavedMessage(message))"
-        @preview="openPreview"
+        @preview="previewDialog?.openPreview($event)"
         @cancel="cancelAnalysis"
       />
       <ResponseCard
@@ -557,107 +534,24 @@ onUnmounted(() => {
         @create-campaign="openCampaignForm"
       />
 
-      <!-- Bottom Input Bar with Inline Capture Chips (PR #23) -->
-      <div class="input-bar" :aria-busy="busy">
-        <button
-          type="button"
-          class="bar-icon-btn"
-          :disabled="busy || !desktop || !activeChat"
-          :title="cameraTooltip"
-          :aria-label="cameraTooltip"
-          @click="handleCameraClick"
-        >
-          <OverlayIcons name="camera" :size="18" />
-        </button>
-
-        <div
-          v-if="workspace?.attachments.length"
-          class="inline-chips"
-          aria-label="Capturas anexadas ao rascunho"
-        >
-          <div
-            v-for="(image, index) in workspace.attachments"
-            :key="image.id"
-            class="capture-chip"
-            :class="{ broken: !image.available }"
-            :title="image.name"
-          >
-            <button
-              v-if="image.available"
-              type="button"
-              class="chip-thumb"
-              :aria-label="`Ampliar Captura ${index + 1}`"
-              @click="openPreview(image)"
-            >
-              <img :src="image.previewDataUrl" :alt="image.name" />
-            </button>
-            <span v-else class="chip-broken" role="alert">!</span>
-            <span class="chip-label">
-              {{ image.available ? `Captura ${index + 1}` : "Ausente" }}
-            </span>
-            <button
-              type="button"
-              class="chip-remove"
-              :disabled="busy"
-              :aria-label="`Remover Captura ${index + 1}`"
-              @click="run(() => removeAttachment(image.id))"
-            >
-              <OverlayIcons name="close" :size="11" />
-            </button>
-          </div>
-          <span v-if="policy && workspace.attachments.length > 1" class="chips-count">
-            {{ workspace.attachments.length }}/{{ policy.maxAttachments }}
-          </span>
-        </div>
-
-        <textarea
-          v-model="draft"
-          rows="1"
-          maxlength="16000"
-          :disabled="busy || !desktop || !activeChat"
-          placeholder="Pergunte ao Coplayer ou compare caminhos..."
-          aria-label="Pergunte ao Coplayer ou compare caminhos"
-          @keydown="onComposerKeydown"
-        ></textarea>
-
-        <button
-          v-if="dirty && activeChat"
-          type="button"
-          class="bar-subtle-btn"
-          :disabled="busy"
-          title="Salvar rascunho neste dispositivo"
-          @click="run(saveDraftWithNotice)"
-        >
-          Salvar
-        </button>
-
-        <button
-          v-if="canSubmit && !canSend && activeChat"
-          type="button"
-          class="bar-subtle-btn"
-          :disabled="busy"
-          title="Registrar mensagem localmente sem enviar à IA"
-          @click="run(() => submitMessage(false))"
-        >
-          Local
-        </button>
-
-        <button
-          type="button"
-          class="bar-send-btn"
-          :class="{ ready: canSubmit && canSend }"
-          :disabled="busy || !canSubmit || !canSend"
-          :title="
-            canSend
-              ? 'Enviar ao ChatGPT pela assinatura'
-              : 'Conecte sua assinatura ChatGPT nas configurações (⚙)'
-          "
-          aria-label="Enviar ao ChatGPT"
-          @click="run(() => submitMessage(true))"
-        >
-          <OverlayIcons name="send" :size="16" />
-        </button>
-      </div>
+      <MessageComposer
+        v-model:draft="draft"
+        :attachments="workspace?.attachments ?? []"
+        :max-attachments="policy?.maxAttachments"
+        :camera-tooltip="cameraTooltip"
+        :desktop="desktop"
+        :active-chat="!!activeChat"
+        :busy="busy"
+        :dirty="dirty"
+        :can-submit="canSubmit"
+        :can-send="canSend"
+        @capture="handleCameraClick"
+        @preview="previewDialog?.openPreview($event)"
+        @remove="(id) => run(() => removeAttachment(id))"
+        @save="run(saveDraftWithNotice)"
+        @submit-local="run(() => submitMessage(false))"
+        @send="run(() => submitMessage(true))"
+      />
     </section>
 
     <!-- Modals -->
@@ -674,19 +568,7 @@ onUnmounted(() => {
       @refresh-provider="providerRefresh.refresh"
     />
 
-    <dialog
-      ref="previewDialog"
-      class="preview-dialog"
-      closedby="any"
-      aria-label="Prévia da captura"
-      @close="preview = null"
-    >
-      <div class="preview-head">
-        <span>{{ preview?.name }}</span>
-        <button type="button" class="mini-ghost" autofocus @click="closePreview">Fechar</button>
-      </div>
-      <img v-if="preview" :src="preview.previewDataUrl" :alt="preview.name" />
-    </dialog>
+    <AttachmentPreview ref="previewDialog" />
   </div>
 </template>
 
@@ -716,199 +598,5 @@ onUnmounted(() => {
   flex-direction: column;
   gap: 8px;
   z-index: 5;
-}
-
-/* Input Bar with Inline Capture Chips (PR #23) */
-.input-bar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding: 8px 10px;
-  border-radius: 16px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(14, 20, 23, 0.9);
-  backdrop-filter: blur(22px) saturate(1.15);
-  -webkit-backdrop-filter: blur(22px) saturate(1.15);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.12),
-    0 14px 40px rgba(0, 0, 0, 0.56);
-}
-.input-bar:focus-within {
-  border-color: rgba(56, 189, 248, 0.52);
-}
-.bar-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
-  border: 0;
-  background: transparent;
-  color: #c7d5dc;
-  flex-shrink: 0;
-  transition: background 140ms ease, color 140ms ease;
-}
-.bar-icon-btn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.1);
-  color: #ffffff;
-}
-.inline-chips {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.capture-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 6px 3px 4px;
-  border-radius: 9px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.08);
-  color: #e6eef2;
-  font-size: 12px;
-}
-.capture-chip.broken {
-  border-color: rgba(251, 113, 133, 0.55);
-  background: rgba(127, 29, 29, 0.35);
-}
-.chip-thumb {
-  width: 28px;
-  height: 20px;
-  padding: 0;
-  border: 0;
-  border-radius: 5px;
-  overflow: hidden;
-  background: #000;
-  flex-shrink: 0;
-}
-.chip-thumb img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-}
-.chip-broken {
-  font-size: 11px;
-  font-weight: 700;
-  color: #fecdd3;
-  padding: 0 4px;
-}
-.chip-label {
-  white-space: nowrap;
-}
-.chip-remove {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 999px;
-  border: 0;
-  background: transparent;
-  color: #9fb0b8;
-}
-.chip-remove:hover {
-  background: rgba(255, 255, 255, 0.16);
-  color: #ffffff;
-}
-.chips-count {
-  font-size: 11px;
-  color: #7dd3fc;
-}
-
-.input-bar textarea {
-  flex: 1 1 200px;
-  min-width: 0;
-  resize: none;
-  border: 0;
-  background: transparent;
-  color: #f1f5f7;
-  font-size: 14px;
-  line-height: 1.4;
-  padding: 6px 4px;
-  max-height: 110px;
-}
-.input-bar textarea::placeholder {
-  color: #8fa3ad;
-}
-.input-bar textarea:focus-visible {
-  outline: none;
-}
-.bar-subtle-btn {
-  padding: 5px 10px;
-  border-radius: 9px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.06);
-  color: #d5e0e5;
-  font-size: 11px;
-  flex-shrink: 0;
-}
-.bar-send-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  height: 34px;
-  border-radius: 999px;
-  border: 0;
-  background: rgba(255, 255, 255, 0.1);
-  color: #9fb0b8;
-  flex-shrink: 0;
-  transition: background 140ms ease, color 140ms ease, scale 140ms ease;
-}
-.bar-send-btn.ready {
-  background: #2da8ff;
-  color: #ffffff;
-  box-shadow: 0 0 14px rgba(45, 168, 255, 0.45);
-}
-.bar-send-btn.ready:hover:not(:disabled) {
-  background: #53bcff;
-}
-.bar-send-btn:active:not(:disabled) {
-  scale: 0.95;
-}
-
-/* Image Preview Dialog */
-.preview-dialog[open] {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  align-items: center;
-}
-.preview-dialog {
-  max-width: min(92vw, 1280px);
-  max-height: 90vh;
-  padding: 16px;
-  border-radius: 18px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(11, 16, 19, 0.96);
-  color: #f1f5f7;
-  overscroll-behavior: contain;
-}
-.preview-dialog::backdrop {
-  background: rgba(0, 0, 0, 0.72);
-  backdrop-filter: blur(4px);
-  -webkit-backdrop-filter: blur(4px);
-  overflow: hidden;
-  overscroll-behavior: contain;
-}
-.preview-head {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  font-size: 12px;
-  color: #b7c6ce;
-}
-.preview-dialog img {
-  max-width: 100%;
-  max-height: calc(90vh - 80px);
-  object-fit: contain;
-  border-radius: 10px;
 }
 </style>

@@ -8,7 +8,7 @@ Resume at the first open item. Each extraction must pass frontend type checks an
 - [x] 3. Separate shared overlay styles from scoped component rules.
 - [x] 4. Extract the conversation and campaign panels.
 - [x] 5. Separate the response card and conversation history with streaming scroll behavior.
-- [ ] 6. Extract the composer and attachment preview.
+- [x] 6. Extract the composer and attachment preview.
 - [ ] 7. Isolate navigation, provider updates and capture lifecycle in composables.
 - [ ] 8. Split subscription and capture settings while retaining dialog ownership.
 - [ ] 9. Run all automated tests and builds against the combined changes.
