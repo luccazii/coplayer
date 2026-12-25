@@ -76,6 +76,12 @@ Testes automatizados focam regras e contratos; simuladores servem a cenários de
 
 ## Registro de execução
 
+### Combined overlay and Rust reorganization in #33
+
+- #34 was merged into the #33 branch. The [Vue checklist](vue-module-checklist.md) and [Rust checklist](rust-module-checklist.md) track the remaining native scenarios for this build.
+- CompactOverlay coordinates one workspace and delegates the panels, history, response card, composer and attachment preview. Composables own keyboard navigation, provider polling, capture subscriptions and streaming scroll. The settings dialog shares one busy state and error handler across subscription and capture controls.
+- The mounted tests exercise Vue against simulated IPC. Subphase 1.3 remains open until native acceptance.
+
 ### Rust module reorganization on top of #33
 
 - [Checklist and verification record](rust-module-checklist.md). The provider keeps shared state and terminal callbacks in `mod.rs`. Runtime events check the session epoch before applying updates. Completion runs under the same lock, which is released before awaiting child shutdown on event rejection.

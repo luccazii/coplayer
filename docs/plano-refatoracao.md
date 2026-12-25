@@ -4,7 +4,7 @@ The original proposal below reflects a static review of `34298c2`. The checklist
 
 Aplicar as orientações de [Vue/TypeScript](../.agents/skills/coplayer-vue-style/SKILL.md) e [Rust](../.agents/skills/coplayer-rust-style/SKILL.md). Começar pelos riscos de perda de dados e concorrência. Para cada risco, caracterizar o comportamento atual, confrontá-lo com os [contratos locais](core-contracts.md) e, se houver divergência, entregar a correção com teste de regressão em mudança própria. Fazer as extrações depois, em diffs pequenos que preservem o comportamento.
 
-The [Rust module checklist](rust-module-checklist.md) tracks the follow-up to #33 and its pending native checks.
+Resume the combined #33 reorganization with the [Vue checklist](vue-module-checklist.md) and [Rust checklist](rust-module-checklist.md). Native results below apply to earlier builds. Both module checklists keep native acceptance open.
 
 ## Rust progress · PR #32
 

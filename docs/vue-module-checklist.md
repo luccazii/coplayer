@@ -11,9 +11,15 @@ Resume at the first open item. Each extraction must pass frontend type checks an
 - [x] 6. Extract the composer and attachment preview.
 - [x] 7. Isolate navigation, provider updates and capture lifecycle in composables.
 - [x] 8. Split subscription and capture settings while retaining dialog ownership.
-- [ ] 9. Run all automated tests and builds against the combined changes.
+- [x] 9. Run all automated tests and builds against the combined changes.
 
 ## Native acceptance · deferred by request
 
 - [ ] Inspect panel layout, focus, F1/F2, Escape, dialog dismissal and streaming scroll on device.
 - [ ] Check workspace recovery, subscription and capture using the [pending native scenarios](rust-module-checklist.md#native-validation--deferred-by-request).
+
+## Automated evidence
+
+- Frontend type checks and the mounted overlay suite passed after each extraction. The suite grew from 23 to 28 tests, including model selection, capture target identity and the display privacy warning.
+- The combined branch passed `npm run build`, `npm run check:rust`, `npm run test:rust` (50 tests), `npm run test:overlay` (28 tests) and `node --test scripts/test-markdown.mjs` (7 tests).
+- `npm run build:desktop` verified the ad hoc signature, macOS 14 minimum, ARM64 executables and runtime 0.159.3. The app was not launched. Resume with native acceptance above.
