@@ -45,7 +45,7 @@ async function run(action: () => Promise<void>) {
     @lostpointercapture="origin = undefined"
     @click="($event.detail === 0 || !dragged) && run(openPanel)"
   >
-    <span class="face" aria-hidden="true"></span>
+    <img src="/coplayer.png" alt="" width="38" height="38" draggable="false" />
     <span v-if="error" role="alert">!</span>
   </button>
 </template>
@@ -59,7 +59,7 @@ button {
   background: transparent;
   padding: 0;
   border: none;
-  border-radius: 50%;
+  border-radius: 24%;
   user-select: none;
   -webkit-user-select: none;
   touch-action: none;
@@ -67,28 +67,11 @@ button {
 }
 button:active { cursor: grabbing; }
 button:focus-visible { outline-offset: -3px; }
-.face {
-  width: 38px;
-  height: 38px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  border-radius: 50%;
-  border: 1px solid #87d8ff;
-  background: radial-gradient(circle at 35% 12%, #304c64, #091321 60%);
-  box-shadow: inset 0 -2px 5px #168bff80, 0 1px 4px #0008;
+img {
   pointer-events: none;
+  filter: drop-shadow(0 1px 2px #0008);
 }
-.face::before, .face::after {
-  content: "";
-  width: 4px;
-  height: 10px;
-  border-radius: 4px;
-  background: #e2fbff;
-  box-shadow: 0 0 5px #25c9ff, 0 0 10px #168bff;
-}
-button:hover .face { border-color: white; }
+button:hover img { filter: drop-shadow(0 0 2px #87d8ff); }
 [role="alert"] {
   position: absolute;
   right: 3px;

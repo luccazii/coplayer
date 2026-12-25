@@ -174,6 +174,8 @@ Testes automatizados focam regras e contratos; simuladores servem a cenários de
 
 ### 1.3 — Análise pela assinatura no chat da campanha
 
+- **App icon (2026-12-25).** The blue detective artwork now identifies the desktop bundles, floating button, conversations header, favicon and README. The frontend and macOS builds, lint, Rust checks, 32 overlay tests and 72 Rust tests passed. macOS returned the detective icon for the signed local bundle through NSWorkspace. Windows and Linux icons were generated without native inspection.
+
 - **Escopo autorizado em 2026-12-12:** integrar pergunta e capturas no chat, com teste real pela assinatura no aplicativo macOS. Usar capturas sintéticas para a validação.
 - **Implementação:** envio explícito valida em Rust a configuração de origem, o destino, a revisão e os anexos do rascunho. Mensagem e pedido são gravados na mesma transação. Um novo thread efêmero é aberto para cada envio, com a configuração informada pelo jogador e, quando houver, a última troca concluída no mesmo chat, identificada como histórica. Somente os anexos do pedido atual vão ao modelo. O nome local da campanha fica no aplicativo.
 - **Estados:** progresso e cancelamento pertencem à mensagem de origem. A prova anterior e os chats compartilham uma única execução por vez. O resultado terminal é salvo com o modelo e o motivo, inclusive em falha ou interrupção. Uma mensagem pendente ao abrir o banco é marcada como interrompida, sem reenvio. A cobrança pela API não foi adicionada nesta subfase.

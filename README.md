@@ -1,3 +1,5 @@
+<img src="public/coplayer.png" alt="" width="96" height="96" />
+
 # Coplayer
 
 Coplayer is an advisory copilot for strategy games, starting with Victoria 3. It examines screenshots requested by the player, explains the situation, and compares options based on the player's priorities.

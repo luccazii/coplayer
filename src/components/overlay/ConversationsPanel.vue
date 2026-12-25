@@ -42,7 +42,7 @@ watch(() => props.addingChat, async (adding) => {
   >
     <div class="panel-header">
       <div class="panel-title">
-        <OverlayIcons name="brand" :size="17" class="brand-glyph" />
+        <img src="/coplayer.png" alt="" width="20" height="20" draggable="false" />
         <h2>Conversas</h2>
       </div>
       <button
@@ -159,9 +159,6 @@ watch(() => props.addingChat, async (adding) => {
   display: flex;
   align-items: center;
   gap: 8px;
-}
-.brand-glyph {
-  color: #cbd5dc;
 }
 .panel-header h2 {
   margin: 0;
