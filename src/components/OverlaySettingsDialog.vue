@@ -87,6 +87,28 @@ async function run(action: () => Promise<unknown>) {
   }
 }
 
+function runProviderAction(action: () => Promise<unknown>) {
+  return run(async () => {
+    await action();
+    emit("refreshProvider");
+  });
+}
+
+async function requestCapturePermission() {
+  await requestScreenPermission();
+  await refreshWindows();
+}
+
+async function toggleIcon() {
+  await setIconVisible(!props.platform?.iconVisible);
+  emit("refreshPlatform");
+}
+
+async function returnToGame() {
+  close();
+  await togglePanel();
+}
+
 async function refreshWindows() {
   emit("refreshPlatform");
   if (props.platform?.permissionGranted) {
@@ -212,7 +234,7 @@ defineExpose({ open, close });
             type="button"
             class="primary-btn"
             :disabled="busy || provider?.runtime === 'starting'"
-            @click="run(async () => { await providerStart(); emit('refreshProvider'); })"
+            @click="runProviderAction(providerStart)"
           >
             Iniciar conexão
           </button>
@@ -221,7 +243,7 @@ defineExpose({ open, close });
             type="button"
             class="secondary-btn"
             :disabled="busy || provider?.busy"
-            @click="run(async () => { await providerLogin(); emit('refreshProvider'); })"
+            @click="runProviderAction(providerLogin)"
           >
             {{ provider?.authenticated ? "Reconectar assinatura" : "Conectar assinatura ChatGPT" }}
           </button>
@@ -230,7 +252,7 @@ defineExpose({ open, close });
             type="button"
             class="secondary-btn"
             :disabled="busy"
-            @click="run(async () => { await providerCancelLogin(); emit('refreshProvider'); })"
+            @click="runProviderAction(providerCancelLogin)"
           >
             Cancelar login
           </button>
@@ -239,7 +261,7 @@ defineExpose({ open, close });
             type="button"
             class="ghost-btn"
             :disabled="provider?.busy && !providerActive"
-            @click="run(async () => { await providerStop(); emit('refreshProvider'); })"
+            @click="runProviderAction(providerStop)"
           >
             Encerrar runtime
           </button>
@@ -339,7 +361,7 @@ defineExpose({ open, close });
               type="button"
               class="primary-btn"
               :disabled="busy"
-              @click="run(async () => { await requestScreenPermission(); await refreshWindows(); })"
+              @click="run(requestCapturePermission)"
             >
               Solicitar permissão de captura
             </button>
@@ -400,7 +422,7 @@ defineExpose({ open, close });
               type="button"
               class="secondary-btn"
               :disabled="busy"
-              @click="run(async () => { await setIconVisible(!platform?.iconVisible); emit('refreshPlatform'); })"
+              @click="run(toggleIcon)"
             >
               {{ platform.iconVisible ? "Ocultar ícone flutuante" : "Mostrar ícone flutuante" }}
             </button>
@@ -408,7 +430,7 @@ defineExpose({ open, close });
               type="button"
               class="secondary-btn"
               :disabled="busy"
-              @click="run(async () => { close(); await togglePanel(); })"
+              @click="run(returnToGame)"
             >
               Voltar ao jogo
             </button>

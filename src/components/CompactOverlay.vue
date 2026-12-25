@@ -99,20 +99,14 @@ const canSubmit = computed(
 const atAttachmentLimit = computed(
   () => !policy.value || (workspace.value?.attachments.length ?? 0) >= policy.value.maxAttachments,
 );
-const canCaptureNow = computed(
-  () =>
-    props.desktop &&
-    !!platform.value?.supported &&
-    !!platform.value.permissionGranted &&
-    (platform.value.captureMode === "display" || !!platform.value.selected) &&
-    !!target.value &&
-    !atAttachmentLimit.value,
-);
 const captureStatusReady = computed(
   () =>
     !!platform.value?.supported &&
     !!platform.value.permissionGranted &&
     (platform.value.captureMode === "display" || !!platform.value.selected),
+);
+const canCaptureNow = computed(
+  () => props.desktop && captureStatusReady.value && !!target.value && !atAttachmentLimit.value,
 );
 const captureStatusLabel = computed(() => {
   if (props.info?.platform === "linux") return "Captura Linux pendente";
@@ -302,6 +296,11 @@ async function openNewChatForm() {
   newChatInput.value?.focus();
 }
 
+function cancelNewChat() {
+  addingChat.value = false;
+  newChatTitle.value = "";
+}
+
 async function submitNewChat() {
   const campaignId = workspace.value?.campaignId;
   const title = newChatTitle.value;
@@ -381,6 +380,23 @@ async function submitMessage(sendToProvider: boolean) {
 async function sendSavedMessage({ campaignId, chatId, id }: LocalMessage) {
   const message = { campaignId, chatId, messageId: id };
   applyWorkspace(await chatSend({ kind: "saved", message }, model.value), true);
+}
+
+function cancelAnalysis({ campaignId, chatId, id }: LocalMessage) {
+  return run(() => chatCancelAnalysis(campaignId, chatId, id));
+}
+
+async function saveDraftWithNotice() {
+  await saveDraft();
+  notice.value = "Rascunho salvo neste dispositivo.";
+}
+
+function dismissBanner() {
+  if (error.value) {
+    error.value = "";
+    return;
+  }
+  notice.value = "";
 }
 
 async function loadHistoryImages(messageId: string) {
@@ -490,8 +506,7 @@ function onWindowKeydown(event: KeyboardEvent) {
   if (event.key === "Escape") {
     if (hasOpenModal()) return;
     if (addingChat.value) {
-      addingChat.value = false;
-      newChatTitle.value = "";
+      cancelNewChat();
       return;
     }
     if (campaignMenuOpen.value) {
@@ -605,7 +620,7 @@ onUnmounted(() => {
           <button
             type="button"
             class="mini-ghost"
-            @click="addingChat = false; newChatTitle = ''"
+            @click="cancelNewChat"
           >
             Cancelar
           </button>
@@ -851,7 +866,7 @@ onUnmounted(() => {
             type="button"
             class="icon-action small"
             :aria-label="error ? 'Dispensar erro' : 'Dispensar aviso'"
-            @click="error ? (error = '') : (notice = '')"
+            @click="dismissBanner"
           >
             <OverlayIcons name="close" :size="14" />
           </button>
@@ -923,9 +938,7 @@ onUnmounted(() => {
                   type="button"
                   class="cancel-chip"
                   :disabled="busy || message.analysis.status === 'cancelling'"
-                  @click="
-                    run(() => chatCancelAnalysis(message.campaignId, message.chatId, message.id))
-                  "
+                  @click="cancelAnalysis(message)"
                 >
                   Cancelar
                 </button>
@@ -974,15 +987,7 @@ onUnmounted(() => {
               type="button"
               class="cancel-chip"
               :disabled="busy || activeAnalysisMessage.analysis?.status === 'cancelling'"
-              @click="
-                run(() =>
-                  chatCancelAnalysis(
-                    activeAnalysisMessage!.campaignId,
-                    activeAnalysisMessage!.chatId,
-                    activeAnalysisMessage!.id,
-                  ),
-                )
-              "
+              @click="cancelAnalysis(activeAnalysisMessage)"
             >
               Cancelar
             </button>
@@ -1130,12 +1135,7 @@ onUnmounted(() => {
           class="bar-subtle-btn"
           :disabled="busy"
           title="Salvar rascunho neste dispositivo"
-          @click="
-            run(async () => {
-              await saveDraft();
-              notice = 'Rascunho salvo neste dispositivo.';
-            })
-          "
+          @click="run(saveDraftWithNotice)"
         >
           Salvar
         </button>

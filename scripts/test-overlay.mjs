@@ -346,3 +346,41 @@ test("an older platform response cannot undo a newer capture mode", async (t) =>
   await flush();
   assert.match(ui.get(".bar-icon-btn").title, /monitor inteiro/);
 });
+
+for (const [mode, permission, selected, expected] of [
+  ["window", true, { appName: "Fixture" }, true],
+  ["window", true, null, false],
+  ["window", false, { appName: "Fixture" }, false],
+  ["display", true, null, true],
+  ["display", false, null, false],
+]) {
+  test(`capture dispatch in ${mode}, permission=${permission}, target=${!!selected}`, async (t) => {
+    const captures = [];
+    const ui = await overlay(t, {
+      platform_status: () => ({ supported: true, permissionGranted: permission, captureMode: mode, selected }),
+      chat_capture({ target }) {
+        captures.push({ ...target });
+        return attachment;
+      },
+    });
+    await ui.click(".bar-icon-btn");
+    if (expected) {
+      assert.deepEqual(captures, [draftTarget]);
+      assert.ok(ui.get(".capture-chip"));
+      return;
+    }
+    assert.deepEqual(captures, []);
+    assert.ok(ui.get("dialog[open]"));
+  });
+}
+
+test("the attachment limit still blocks capture with a ready display", async (t) => {
+  const ui = await overlay(t, {
+    get_attachment_policy: () => ({ maxAttachments: 1 }),
+    campaign_workspace: () => ({ ...workspace(), attachments: [attachment] }),
+    platform_status: () => ({ supported: true, permissionGranted: true, captureMode: "display" }),
+  });
+  await ui.click(".bar-icon-btn");
+  assert.ok(!ui.calls.includes("chat_capture"));
+  assert.match(ui.get(".response-card-notice").textContent, /Limite/);
+});

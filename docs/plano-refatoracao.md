@@ -35,7 +35,7 @@ Base `f570719`. Check off a step after verifying it. Resume at the first uncheck
 - [x] 1A / 2.1 · Save before every selection change and verify draft and saved IPC payloads.
 - [x] 1B / 2.2 · Serialize refreshes, discard stale results and respect manual scrolling.
 - [x] 1C · Release partial and late subscriptions, then verify remount.
-- [ ] 2.3 · Name settings actions, share cancellation and verify capture readiness.
+- [x] 2.3 · Name settings actions, share cancellation and verify capture readiness.
 - [ ] Run integrated checks and inspect the isolated native app.
 
 **Baseline.** Six of seven initial tests failed on `2c79273`. Creation skipped the dirty draft, two refreshes during a slow poll triggered three simultaneous reads, and partial registration leaked listeners. First campaign creation passed. Draft, saved and local payload assertions passed before and after the adapter change. The separate branch at `03a8f42` clears timers but leaves in-flight requests valid.
