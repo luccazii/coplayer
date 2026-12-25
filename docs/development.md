@@ -31,6 +31,10 @@ O bundle experimental tem mínimo macOS 14.0. A biblioteca Rust gera `rlib`, suf
 
 ## Verificações
 
+`npm run lint` checks JavaScript, TypeScript and Vue files, including scripts and prototypes. Run `npm run lint -- --fix` to apply automatic fixes and review the diff. Run `npm run check` for lint, frontend type checks and Rust checks together.
+
+ESLint flags repeated blank lines, missing separation between a simple guard and the next `if`, and missing space before a value-returning `return` that follows another statement. Review the boundaries between logical steps manually.
+
 ```sh
 npm run build
 npm run check:rust

@@ -7,5 +7,6 @@ export function runtimeManifest(platform = process.platform, architecture = proc
   };
   const name = manifests[`${platform}/${architecture}`];
   if (!name) throw new Error(`Runtime não definido para ${platform}/${architecture}.`);
+
   return JSON.parse(readFileSync(new URL(`../src-tauri/${name}`, import.meta.url), "utf8"));
 }

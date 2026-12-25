@@ -76,6 +76,11 @@ Testes automatizados focam regras e contratos; simuladores servem a cenários de
 
 ## Registro de execução
 
+### JavaScript, TypeScript and Vue linting
+
+- Added ESLint to `npm run check` and a separate Linux pull request workflow. The macOS workflow remains manual.
+- A clean npm install, `npm run check`, `npm run build` and all 35 overlay and Markdown tests passed locally. In-memory JS, TS and Vue examples triggered the expected guard, return and repeated blank line diagnostics.
+
 ### Readability after PR #33
 
 - `AGENTS.md` now calls for a single blank line between distinct steps and independent guard clauses. Ignoring blank lines leaves no changes in Rust, TypeScript or Vue files. Both `rustfmt` and `git diff --check` passed.

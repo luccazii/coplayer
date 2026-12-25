@@ -4,6 +4,7 @@ export function bindDialogLightDismiss(dialog: HTMLDialogElement): () => void {
 
   const isOutside = (event: PointerEvent) => {
     const rect = dialog.getBoundingClientRect();
+
     return (
       event.clientX < rect.left ||
       event.clientX > rect.right ||
