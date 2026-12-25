@@ -8,6 +8,7 @@ let dragged = false;
 
 function press(event: PointerEvent) {
   if (event.button !== 0 || !event.isPrimary) return;
+
   dragged = false;
   origin = { x: event.screenX, y: event.screenY };
   (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
@@ -15,7 +16,9 @@ function press(event: PointerEvent) {
 
 function move(event: PointerEvent) {
   if (!origin || !event.isPrimary || !(event.buttons & 1)) return;
+
   if (Math.hypot(event.screenX - origin.x, event.screenY - origin.y) < 4) return;
+
   origin = undefined;
   dragged = true;
   void run(dragIcon);
@@ -23,6 +26,7 @@ function move(event: PointerEvent) {
 
 async function run(action: () => Promise<void>) {
   error.value = "";
+
   try {
     await action();
   } catch (cause) {

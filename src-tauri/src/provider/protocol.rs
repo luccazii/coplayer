@@ -45,6 +45,7 @@ impl Analysis {
         {
             return;
         }
+
         let event_turn = params
             .get("turnId")
             .or_else(|| params.get("turn").and_then(|turn| turn.get("id")))
@@ -57,6 +58,7 @@ impl Analysis {
         } else {
             self.turn_id = Some(event_turn.into());
         }
+
         match method {
             "turn/started" => {
                 if !self.cancel_requested { self.status = "running".into(); }
@@ -141,6 +143,7 @@ mod tests {
                 "turn/completed",
                 &json!({"threadId":"thread-1","turn":{"id":"turn-1","status":wire}}),
             );
+
             assert_eq!(analysis.status, expected);
         }
     }
@@ -156,13 +159,16 @@ mod tests {
             "turn/completed",
             &json!({"threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}}),
         );
+
         assert_eq!(analysis.status, "failed");
+
         let mut analysis = running();
         analysis.apply("item/completed", &json!({"threadId":"thread-1","turnId":"turn-1","item":{"type":"agentMessage","phase":"final_answer","text":"Final"}}));
         analysis.apply(
             "turn/completed",
             &json!({"threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}}),
         );
+
         assert_eq!(analysis.status, "completed");
         assert_eq!(analysis.text, "Final");
     }
@@ -176,6 +182,7 @@ mod tests {
                 &json!({"threadId":thread,"turnId":turn,"delta":"stale"}),
             );
         }
+
         assert!(analysis.text.is_empty());
         assert_eq!(analysis.status, "running");
     }
@@ -191,6 +198,7 @@ mod tests {
             "item/agentMessage/delta",
             &json!({"threadId":"thread-1","turnId":"turn-1","delta":"late"}),
         );
+
         assert!(analysis.text.is_empty());
     }
 
@@ -214,6 +222,7 @@ mod tests {
             "item/agentMessage/delta",
             &json!({"threadId":"thread-1","turnId":"turn-1","delta":"x"}),
         );
+
         assert_eq!(analysis.status, "failed");
         assert_eq!(analysis.text.len(), MAX_RESPONSE_BYTES);
     }

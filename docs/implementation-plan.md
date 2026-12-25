@@ -76,6 +76,10 @@ Testes automatizados focam regras e contratos; simuladores servem a cenários de
 
 ## Registro de execução
 
+### Readability after PR #33
+
+- `AGENTS.md` now calls for a single blank line between distinct steps and independent guard clauses. Ignoring blank lines leaves no changes in Rust, TypeScript or Vue files. Both `rustfmt` and `git diff --check` passed.
+
 ### Combined overlay and Rust reorganization in #33
 
 - #34 was merged into the #33 branch. The [Vue checklist](vue-module-checklist.md) and [Rust checklist](rust-module-checklist.md) track the remaining native scenarios for this build.

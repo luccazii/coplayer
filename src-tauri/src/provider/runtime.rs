@@ -30,6 +30,7 @@ fn runtime_manifest() -> &'static RuntimeManifest {
         serde_json::from_str(manifest).expect("invalid bundled runtime manifest")
     })
 }
+
 fn private_directory(path: &Path) -> Result<(), String> {
     fs::create_dir_all(path)
         .map_err(|_| "Não foi possível preparar os dados privados do Coplayer.".to_string())?;
@@ -39,6 +40,7 @@ fn private_directory(path: &Path) -> Result<(), String> {
         fs::set_permissions(path, fs::Permissions::from_mode(0o700))
             .map_err(|_| "Não foi possível proteger o diretório privado.".to_string())?;
     }
+
     Ok(())
 }
 
@@ -73,6 +75,7 @@ fn runtime_path(app: &AppHandle) -> Result<PathBuf, String> {
     )) {
         return Err("Runtime disponível somente para macOS ARM64 e Linux x86_64.".into());
     }
+
     let binary = if cfg!(debug_assertions) {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("runtime/codex")
     } else {
@@ -84,6 +87,7 @@ fn runtime_path(app: &AppHandle) -> Result<PathBuf, String> {
         let resources = linux_runtime_directory(&resources, &app.package_info().name)?;
         resources.join("runtime/codex")
     };
+
     let mut file = fs::File::open(&binary).map_err(|_| {
         "Runtime não encontrado. Execute npm run prepare:runtime e gere o aplicativo novamente."
             .to_string()
@@ -99,9 +103,11 @@ fn runtime_path(app: &AppHandle) -> Result<PathBuf, String> {
         }
         hasher.update(&buffer[..bytes]);
     }
+
     if format!("{:x}", hasher.finalize()) != runtime_manifest().executable_sha256 {
         return Err("O runtime difere do artefato publicado e fixado. Prepare-o novamente.".into());
     }
+
     Ok(binary)
 }
 
@@ -117,6 +123,7 @@ pub async fn provider_start(
             return Ok(inner.status_snapshot());
         }
     }
+
     stop_inner(&state).await;
     let epoch = {
         let mut inner = state.inner.lock().await;
@@ -124,6 +131,7 @@ pub async fn provider_start(
         inner.status.message = "Verificando o runtime e iniciando conexão isolada…".into();
         inner.epoch
     };
+
     let result = start_inner(&app, &state, epoch).await;
     if let Err(error) = result {
         stop_inner(&state).await;
@@ -132,6 +140,7 @@ pub async fn provider_start(
         inner.status.message = error.clone();
         return Err(error);
     }
+
     Ok(state.inner.lock().await.status_snapshot())
 }
 
@@ -140,6 +149,7 @@ async fn start_inner(app: &AppHandle, state: &ProviderState, epoch: u64) -> Resu
     let binary = tokio::task::spawn_blocking(move || runtime_path(&app_clone))
         .await
         .map_err(|_| "Falha ao verificar o runtime.".to_string())??;
+
     let directory = root(app)?;
     let home = directory.join("runtime-home");
     let workspace = directory.join("workspace");
@@ -148,6 +158,7 @@ async fn start_inner(app: &AppHandle, state: &ProviderState, epoch: u64) -> Resu
     }
     fs::write(home.join("config.toml"), include_str!("runtime.toml"))
         .map_err(|_| "Falha ao preparar configuração isolada.".to_string())?;
+
     let (rpc, events) = Rpc::spawn(&binary, &home, &workspace)?;
     {
         let mut inner = state.inner.lock().await;
@@ -158,8 +169,10 @@ async fn start_inner(app: &AppHandle, state: &ProviderState, epoch: u64) -> Resu
         inner.rpc = Some(rpc.clone());
     }
     tokio::spawn(super::events::consume(state.inner.clone(), epoch, events));
+
     rpc.request("initialize", json!({"clientInfo":{"name":"coplayer","title":"Coplayer","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":false}})).await?;
     rpc.notify("initialized").await?;
+
     let account = rpc
         .request("account/read", json!({"refreshToken":false}))
         .await?;
@@ -183,6 +196,7 @@ async fn start_inner(app: &AppHandle, state: &ProviderState, epoch: u64) -> Resu
             })
         })
         .collect();
+
     let mut inner = state.inner.lock().await;
     if inner.epoch != epoch || inner.status.runtime == "failed" {
         return Err("Runtime desconectado durante a inicialização.".into());
@@ -190,6 +204,7 @@ async fn start_inner(app: &AppHandle, state: &ProviderState, epoch: u64) -> Resu
     inner.status.runtime = "ready".into();
     inner.status.models = model_options;
     update_account(&mut inner.status, &account);
+
     Ok(())
 }
 
@@ -202,6 +217,7 @@ async fn stop_inner(state: &ProviderState) {
         inner.status.login_pending = false;
         inner.status.login_url = None;
         inner.login_id = None;
+
         if let Some(analysis) = inner
             .status
             .analysis
@@ -216,6 +232,7 @@ async fn stop_inner(state: &ProviderState) {
             "Runtime encerrado. A conexão salva permanece no diretório privado do Coplayer.".into();
         inner.rpc.take()
     };
+
     if let Some(rpc) = rpc {
         rpc.stop().await;
     }
@@ -248,6 +265,7 @@ mod tests {
         let _: tauri::utils::config::Config = serde_json::from_value(config.clone()).unwrap();
         assert!(config["bundle"]["resources"].is_null());
         assert_eq!(config["productName"], "Coplayer");
+
         let destination = linux_runtime_directory(Path::new("/usr/lib/Coplayer"), "Coplayer")
             .unwrap()
             .join("runtime/codex");
@@ -266,6 +284,7 @@ mod tests {
         for path in ["/", "/tmp/target/release", "/usr/lib/Other"] {
             assert!(linux_runtime_directory(Path::new(path), "Coplayer").is_err());
         }
+
         let (macos_config, _) = tauri::utils::config::parse::read_from(
             tauri::utils::platform::Target::MacOS,
             Path::new(env!("CARGO_MANIFEST_DIR")),

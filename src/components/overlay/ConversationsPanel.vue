@@ -28,6 +28,7 @@ const emit = defineEmits<{
 const newChatInput = ref<HTMLInputElement | null>(null);
 watch(() => props.addingChat, async (adding) => {
   if (!adding) return;
+
   await nextTick();
   newChatInput.value?.focus();
 });

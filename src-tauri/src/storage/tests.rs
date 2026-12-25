@@ -1,25 +1,30 @@
 use super::*;
 
 struct TestDirectory(PathBuf);
+
 impl TestDirectory {
     fn new() -> Self {
         Self(std::env::temp_dir().join(format!("coplayer-test-{}", identifier())))
     }
+
     fn open(&self) -> Store {
         Store::open(&self.0).unwrap()
     }
 }
+
 impl Drop for TestDirectory {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
+
 fn png() -> Vec<u8> {
     let image = image::RgbImage::from_pixel(12, 8, image::Rgb([21, 87, 163]));
     let mut data = Cursor::new(Vec::new());
     image.write_to(&mut data, ImageFormat::Png).unwrap();
     data.into_inner()
 }
+
 fn pending(name: &str) -> PendingAttachment {
     PendingAttachment {
         name: name.into(),
@@ -42,6 +47,7 @@ fn reopen_preserves_identity_metadata_and_bytes_without_external_paths() {
         assert!(json.get("path").is_none());
         item.id
     };
+
     let store = directory.open();
     let restored = store.list(Source::Import).unwrap();
     assert_eq!(restored.len(), 1);
@@ -79,6 +85,7 @@ fn invalid_batch_never_commits_partial_attachments() {
         assert!(store.list(Source::Import).unwrap().is_empty());
         assert_eq!(fs::read_dir(&store.directory).unwrap().count(), 0);
     }
+
     let large = image::RgbImage::new(MAX_DIMENSION + 1, 1);
     let mut bytes = Cursor::new(Vec::new());
     large.write_to(&mut bytes, ImageFormat::Png).unwrap();
@@ -100,6 +107,7 @@ fn count_scope_and_identifier_checks_reject_unowned_files() {
             .add(Source::Import, vec![pending("extra.png")])
             .is_err()
     );
+
     let capture = store
         .add(Source::Capture, vec![pending("game")])
         .unwrap()
@@ -118,6 +126,7 @@ fn count_scope_and_identifier_checks_reject_unowned_files() {
             )
             .is_err()
     );
+
     let outside = directory.0.join("keep.png");
     fs::write(&outside, png()).unwrap();
     assert!(store.remove(Source::Import, "../keep").is_err());
@@ -175,6 +184,7 @@ fn recovery_finishes_deletion_and_removes_only_owned_orphans() {
         fs::write(&unrelated, png()).unwrap();
         (deleted_path, orphan, unrelated)
     };
+
     let store = directory.open();
     assert!(store.list(Source::Capture).unwrap().is_empty());
     assert!(!deleted_path.exists());
@@ -196,6 +206,7 @@ fn failed_transaction_cleans_files_and_preserves_existing_records() {
             .add(Source::Import, vec![pending("first"), pending("bad")])
             .is_err()
     );
+
     let items = store.list(Source::Import).unwrap();
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].id, existing.id);
@@ -212,6 +223,7 @@ fn future_schema_is_not_downgraded() {
             .pragma_update(None, "user_version", 99)
             .unwrap();
     }
+
     assert!(Store::open(&directory.0).is_err());
 }
 
@@ -409,6 +421,7 @@ fn campaign_creation_rolls_back_all_records_and_selection() {
             .create_chat(first.campaign_id.as_ref().unwrap(), "Rejected chat")
             .is_err()
     );
+
     let state = store.workspace().unwrap();
     assert_eq!(state.campaigns.len(), 1);
     assert_eq!(state.chat_id, first.chat_id);
@@ -438,11 +451,13 @@ fn v1_migration_preserves_attachment_files_and_is_atomic() {
         let bytes = png();
         fs::write(attachments.join(format!("{id}.png")), &bytes).unwrap();
         connection.execute("INSERT INTO attachments VALUES (?1,'import','legacy.png','image/png',?2,12,8,?3,1,0)", params![id,bytes.len() as i64,digest(&bytes)]).unwrap();
+
         // Inject a collision midway through v2 to prove all earlier DDL rolls back.
         connection
             .execute_batch("CREATE TABLE chats (legacy TEXT);")
             .unwrap();
     }
+
     assert!(Store::open(&directory.0).is_err());
     {
         let connection = Connection::open(&database).unwrap();
@@ -460,6 +475,7 @@ fn v1_migration_preserves_attachment_files_and_is_atomic() {
         assert_eq!(count, 0);
         connection.execute_batch("DROP TABLE chats;").unwrap();
     }
+
     let store = directory.open();
     let images = store.list(Source::Import).unwrap();
     assert_eq!(images.len(), 1);
@@ -808,6 +824,7 @@ fn v3_migration_failure_preserves_v2_campaigns_and_recovers_on_retry() {
             .unwrap();
         connection.execute_batch("INSERT INTO campaigns VALUES ('c','Preserved',1); INSERT INTO campaign_configurations VALUES ('v','c','1.15.0','[]',1,1,'player',1); INSERT INTO chats VALUES ('h','c','v','Chat','Saved',0,1); INSERT INTO local_selection VALUES (1,'c','h'); CREATE TABLE messages (collision TEXT);").unwrap();
     }
+
     assert!(Store::open(&directory.0).is_err());
     {
         let connection = Connection::open(&database).unwrap();
@@ -855,6 +872,7 @@ fn chat_analysis_keeps_attachments_and_history_in_the_origin_chat() {
             .as_deref(),
         Some("Os anexos mudaram. Revise as capturas antes de registrar a mensagem.")
     );
+
     store
         .create_campaign(campaign_input("Outra campanha"))
         .unwrap();
@@ -864,6 +882,7 @@ fn chat_analysis_keeps_attachments_and_history_in_the_origin_chat() {
             .prepare_chat_analysis(submission(&other, 0, "Outra pergunta", &ids), "model")
             .is_err()
     );
+
     let prepared = store
         .prepare_chat_analysis(submission(&origin, 0, "Qual o saldo?", &ids), "model")
         .unwrap()
@@ -886,6 +905,7 @@ fn chat_analysis_keeps_attachments_and_history_in_the_origin_chat() {
             .chat_analysis(&other.campaign_id, &other.chat_id, &prepared.message_id)
             .is_err()
     );
+
     store
         .finish_chat_analysis(&prepared.message_id, "completed", "Saldo +100", "Concluída")
         .unwrap();
@@ -902,6 +922,7 @@ fn chat_analysis_keeps_attachments_and_history_in_the_origin_chat() {
     store
         .finish_chat_analysis(&other_question.message_id, "failed", "parcial", "Falhou")
         .unwrap();
+
     store
         .select_chat(&origin.campaign_id, &origin.chat_id)
         .unwrap();

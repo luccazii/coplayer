@@ -7,33 +7,39 @@ use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut,
 pub(super) fn register(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let panel_shortcut = Shortcut::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::Space);
     let capture_shortcut = Shortcut::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::Digit9);
+
     app.plugin(
         tauri_plugin_global_shortcut::Builder::new()
             .with_handler(move |app, shortcut, event| {
                 if event.state() != ShortcutState::Pressed {
                     return;
                 }
+
                 let app = app.clone();
                 let is_capture = shortcut == &capture_shortcut;
                 if !is_capture && shortcut != &panel_shortcut {
                     return;
                 }
+
                 tauri::async_runtime::spawn_blocking(move || dispatch(&app, is_capture));
             })
             .build(),
     )?;
+
     let mut errors = Vec::new();
     for (shortcut, label) in [(panel_shortcut, "⌘⇧Espaço"), (capture_shortcut, "⌘⇧9")] {
         if let Err(error) = app.global_shortcut().register(shortcut) {
             errors.push(format!("{label}: {error}"));
         }
     }
+
     if !errors.is_empty() {
         *app.state::<PlatformState>()
             .shortcut_error
             .lock()
             .map_err(|e| e.to_string())? = Some(errors.join("; "));
     }
+
     Ok(())
 }
 
@@ -51,6 +57,7 @@ fn dispatch(app: &AppHandle, is_capture: bool) {
     } else {
         toggle_panel(app)
     };
+
     if let Err(error) = result {
         let _ = app.emit_to(
             "main",
@@ -61,6 +68,7 @@ fn dispatch(app: &AppHandle, is_capture: bool) {
             },
             &error,
         );
+
         if !app.state::<PlatformState>().busy.load(Ordering::Acquire)
             && let Some(panel) = app.get_webview_window("main")
         {

@@ -27,6 +27,7 @@ const emit = defineEmits<{
 
 function onComposerKeydown(event: KeyboardEvent) {
   if (event.key !== "Enter" || event.shiftKey) return;
+
   event.preventDefault();
   if (!props.busy && props.canSubmit && props.canSend) emit("send");
 }

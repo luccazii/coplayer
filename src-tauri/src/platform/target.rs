@@ -56,14 +56,17 @@ fn pick_auto_target(windows: &[WindowTarget], frontmost_pid: Option<i32>) -> Opt
     {
         return Some(best);
     }
+
     if let Some(best) =
         pick_largest_window(windows.iter().filter(|w| is_victoria3_app(&w.app_name)))
     {
         return Some(best);
     }
+
     if let Some(pid) = frontmost_pid {
         return pick_largest_window(windows.iter().filter(|w| w.pid == pid));
     }
+
     None
 }
 
@@ -75,6 +78,7 @@ fn parse_resolved_target(value: &Value, frontmost_pid: Option<i32>) -> Option<Wi
     {
         return Some(parsed);
     }
+
     let windows = value
         .get("windows")
         .and_then(|raw| serde_json::from_value::<Vec<WindowTarget>>(raw.clone()).ok())?;
@@ -144,6 +148,7 @@ pub(super) fn refresh_auto_target_locked(
         target.selected = None;
         target.auto_detected = false;
     }
+
     Ok(target.selected.clone())
 }
 
@@ -165,14 +170,17 @@ pub async fn platform_select_window(
             .into_iter()
             .find(|window| window.id == window_id && window.pid == pid)
             .ok_or("A janela não está mais disponível. Atualize a lista.")?;
+
         {
             let mut target = state.target.lock().map_err(|e| e.to_string())?;
             target.selected = Some(selected.clone());
             target.auto_detected = false;
         }
+
         #[cfg(target_os = "macos")]
         fit_overlay_to_screen(&app, Some(&selected));
         emit_platform_updated(&app);
+
         Ok(selected)
     })
     .await
@@ -199,6 +207,7 @@ pub async fn platform_auto_detect_target(app: AppHandle) -> Result<Option<Window
                 fit_overlay_to_screen(&app, Some(target));
             }
             emit_platform_updated(&app);
+
             Ok(resolved)
         }
         #[cfg(not(target_os = "macos"))]
@@ -247,6 +256,7 @@ mod tests {
             ),
             Some(fixture_main.clone())
         );
+
         // When Victoria 3 is running, it takes priority even if another app was frontmost.
         assert_eq!(
             pick_auto_target(
@@ -255,6 +265,7 @@ mod tests {
             ),
             Some(vic3_main.clone())
         );
+
         // Without Victoria 3 or matching frontmost PID, do not pick an unrelated background window.
         assert_eq!(pick_auto_target(&[browser, fixture_main], None), None);
     }

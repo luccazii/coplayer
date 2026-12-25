@@ -28,6 +28,7 @@ fn host_browser_command(
         ] {
             command.env_remove(key);
         }
+
         if let Some(appdir) = appdir.filter(|value| !value.is_empty()) {
             for key in ["PATH", "XDG_DATA_DIRS"] {
                 if let Some(value) = environment.get(std::ffi::OsStr::new(key)) {
@@ -40,6 +41,7 @@ fn host_browser_command(
             }
         }
     }
+
     command
 }
 
@@ -50,6 +52,7 @@ pub async fn open_browser(url: &str) -> bool {
     let mut command = Command::new("/usr/bin/open");
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     return false;
+
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         command
@@ -58,6 +61,7 @@ pub async fn open_browser(url: &str) -> bool {
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .kill_on_drop(true);
+
         timeout(Duration::from_secs(10), command.status())
             .await
             .is_ok_and(|result| result.is_ok_and(|status| status.success()))

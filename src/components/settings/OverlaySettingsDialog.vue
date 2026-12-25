@@ -36,8 +36,10 @@ let stopDismiss = () => {};
 
 async function run(action: () => Promise<unknown>) {
   if (busy.value) return;
+
   busy.value = true;
   error.value = "";
+
   try {
     await action();
   } catch (cause) {
@@ -51,9 +53,11 @@ async function open(tab: "settings" | "proofs" = "settings") {
   activeTab.value = tab;
   error.value = "";
   dialog.value?.showModal();
+
   if (props.desktop) {
     emit("refreshPlatform");
   }
+
   if (props.desktop && props.platform?.permissionGranted) {
     try {
       windows.value = await listCaptureWindows();

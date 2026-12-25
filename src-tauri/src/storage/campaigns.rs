@@ -4,6 +4,7 @@ use crate::campaign::{Campaign, Chat, Configuration, NewCampaign, Workspace, bou
 pub(super) fn entity_id(kind: &str) -> String {
     identifier().replacen("attachment", kind, 1)
 }
+
 pub(super) fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -120,6 +121,7 @@ impl Store {
                 |row| row.get(0),
             )
             .map_err(failure)?;
+
         NewCampaign {
             name,
             game_version: config.game_version.clone(),
@@ -128,14 +130,17 @@ impl Store {
             no_dlcs_confirmed: config.no_dlcs_confirmed,
         }
         .validate()?;
+
         Ok(config)
     }
+
     pub fn create_campaign(&mut self, input: NewCampaign) -> Result<Workspace, String> {
         let input = input.validate()?;
         let campaign = entity_id("campaign");
         let config = entity_id("configuration");
         let chat = entity_id("chat");
         let timestamp = now();
+
         let tx = self.connection.transaction().map_err(failure)?;
         tx.execute(
             "INSERT INTO campaigns VALUES (?1,?2,?3)",
@@ -161,8 +166,10 @@ impl Store {
         )
         .map_err(failure)?;
         tx.commit().map_err(failure)?;
+
         self.workspace()
     }
+
     pub fn select_chat(&self, campaign_id: &str, chat_id: &str) -> Result<Workspace, String> {
         self.analysis_context(campaign_id, chat_id)?;
         self.connection
@@ -171,8 +178,10 @@ impl Store {
                 params![campaign_id, chat_id],
             )
             .map_err(failure)?;
+
         self.workspace()
     }
+
     pub fn select_campaign(&self, campaign_id: &str) -> Result<Workspace, String> {
         let chat: String = self
             .connection
@@ -184,12 +193,15 @@ impl Store {
             .optional()
             .map_err(failure)?
             .ok_or("Campanha indisponível.")?;
+
         self.select_chat(campaign_id, &chat)
     }
+
     pub fn create_chat(&mut self, campaign_id: &str, title: &str) -> Result<Workspace, String> {
         let title = bounded_text(title, 120, "Informe o título do chat (até 120 bytes).")?;
         let config: String = self.connection.query_row("SELECT id FROM campaign_configurations WHERE campaign_id=?1 ORDER BY created_at_ms DESC, id DESC LIMIT 1", [campaign_id], |row| row.get(0)).optional().map_err(failure)?.ok_or("Campanha indisponível.")?;
         let chat = entity_id("chat");
+
         let tx = self.connection.transaction().map_err(failure)?;
         tx.execute("INSERT INTO chats (id,campaign_id,configuration_id,title,created_at_ms) VALUES (?1,?2,?3,?4,?5)", params![chat, campaign_id, config, title, now()]).map_err(failure)?;
         tx.execute(
@@ -198,8 +210,10 @@ impl Store {
         )
         .map_err(failure)?;
         tx.commit().map_err(failure)?;
+
         self.workspace()
     }
+
     pub fn save_draft(
         &self,
         campaign_id: &str,
@@ -212,12 +226,14 @@ impl Store {
                 "O rascunho deve ter até 16.000 bytes e não pode conter caracteres nulos.".into(),
             );
         }
+
         let changed = self.connection.execute("UPDATE chats SET draft=?1, revision=revision+1 WHERE campaign_id=?2 AND id=?3 AND revision=?4", params![draft, campaign_id, chat_id, revision]).map_err(failure)?;
         if changed != 1 {
             return Err(
                 "Chat indisponível ou alterado. Reabra o chat antes de salvar novamente.".into(),
             );
         }
+
         self.workspace()
     }
 }

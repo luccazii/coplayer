@@ -57,6 +57,7 @@ use tauri::{AppHandle, Manager, State};
 pub fn campaign_workspace(state: State<'_, StorageState>) -> Result<Workspace, String> {
     state.0.lock().map_err(|e| e.to_string())?.workspace()
 }
+
 #[tauri::command]
 pub fn campaign_create(
     input: NewCampaign,
@@ -68,6 +69,7 @@ pub fn campaign_create(
         .map_err(|e| e.to_string())?
         .create_campaign(input)
 }
+
 #[tauri::command]
 pub fn campaign_select(
     campaign_id: String,
@@ -79,6 +81,7 @@ pub fn campaign_select(
         .map_err(|e| e.to_string())?
         .select_campaign(&campaign_id)
 }
+
 #[tauri::command]
 pub fn chat_create(
     campaign_id: String,
@@ -91,6 +94,7 @@ pub fn chat_create(
         .map_err(|e| e.to_string())?
         .create_chat(&campaign_id, &title)
 }
+
 #[tauri::command]
 pub fn chat_select(
     campaign_id: String,
@@ -103,6 +107,7 @@ pub fn chat_select(
         .map_err(|e| e.to_string())?
         .select_chat(&campaign_id, &chat_id)
 }
+
 #[tauri::command]
 pub fn chat_save_draft(
     campaign_id: String,
@@ -130,6 +135,7 @@ pub fn chat_remove_attachment(
         .map_err(|e| e.to_string())?
         .remove_chat_attachment(&target, &id)
 }
+
 #[tauri::command]
 pub fn chat_submit_message(
     input: SubmitMessage,
@@ -159,6 +165,7 @@ pub async fn chat_send(
                 let mut store = state.0.lock().map_err(|e| e.to_string())?;
                 store.prepare_submission(source, &selected_model)?
             };
+
             let Some(storage::PreparedAnalysis {
                 message_id,
                 prompt,
@@ -167,6 +174,7 @@ pub async fn chat_send(
             else {
                 return Ok(None);
             };
+
             Ok(Some(AnalysisJob {
                 request_id: message_id,
                 prompt,
@@ -188,12 +196,14 @@ pub async fn chat_send(
             }))
         })
         .await?;
+
     if let Some(prepared) = prepared {
         tauri::async_runtime::spawn(async move {
             // Terminal results, including startup failures, are recorded by the completion callback.
             let _ = app.state::<ProviderState>().run_job(&app, prepared).await;
         });
     }
+
     storage.0.lock().map_err(|e| e.to_string())?.workspace()
 }
 
@@ -210,6 +220,7 @@ pub async fn chat_analysis_status(
         &chat_id,
         &message_id,
     )?;
+
     if result.status == "pending"
         && let Some(progress) = provider.chat_progress(&message_id).await
     {
@@ -217,6 +228,7 @@ pub async fn chat_analysis_status(
         result.detail = progress.message;
         result.text = progress.text;
     }
+
     Ok(result)
 }
 
@@ -233,9 +245,11 @@ pub async fn chat_cancel_analysis(
         &chat_id,
         &message_id,
     )?;
+
     if analysis.status == "pending" {
         provider.cancel(Some(&message_id)).await?;
     }
+
     Ok(())
 }
 

@@ -21,23 +21,30 @@ async function refreshStatus() {
   captures.value = status.value.captures;
   selectedKey.value = status.value.selected ? key(status.value.selected) : "";
 }
+
 function key(window: WindowTarget) { return `${window.id}:${window.pid}`; }
+
 async function perform(action: () => Promise<void>) {
   if (busy.value) return;
+
   busy.value = true;
   error.value = "";
   message.value = "";
+
   try { await action(); }
   catch (cause) { error.value = String(cause); }
   finally { busy.value = false; }
 }
+
 async function refreshWindows() {
   await refreshStatus();
   if (status.value?.permissionGranted) windows.value = await listCaptureWindows();
 }
+
 async function selectWindow() {
   const target = windows.value.find((window) => key(window) === selectedKey.value);
   if (!target) return;
+
   try {
     const selected = await selectCaptureWindow(target);
     if (status.value) status.value.selected = selected;
@@ -47,18 +54,23 @@ async function selectWindow() {
     selectedKey.value = status.value?.selected ? key(status.value.selected) : "";
     throw cause;
   }
+
   message.value = `Janela selecionada: ${target.appName} · ${target.title}`;
 }
+
 function remember(capture: CaptureArtifact) {
   captures.value = [...captures.value.filter((item) => item.id !== capture.id), capture];
   message.value = "Captura adicionada localmente. Nenhuma análise foi iniciada.";
 }
+
 async function attach() { remember(await captureWindow()); }
+
 async function remove(id: string) {
   try { await removeCapture(id); }
   finally { await refreshStatus(); }
   message.value = "Captura removida desta prova e seu arquivo local excluído.";
 }
+
 async function enableOverlay() {
   await setIconVisible(!status.value?.iconVisible);
   await refreshStatus();
@@ -66,17 +78,21 @@ async function enableOverlay() {
 
 onMounted(async () => {
   if (!isDesktop()) return;
+
   await perform(async () => {
     const captureListener = await listen<CaptureArtifact>("platform-capture", (event) => remember(event.payload));
     if (disposed) { captureListener(); return; }
     subscriptions.push(captureListener);
+
     const errorListener = await listen<string>("platform-error", (event) => { error.value = event.payload; });
     if (disposed) { errorListener(); return; }
     subscriptions.push(errorListener);
+
     policy.value = await attachmentPolicy();
     await refreshStatus();
   });
 });
+
 onBeforeUnmount(() => { disposed = true; subscriptions.forEach((unlisten) => unlisten()); });
 </script>
 
