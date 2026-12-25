@@ -52,6 +52,7 @@ const INLINE_BR_RE = /^<br\s*\/?>/i;
 export function parseMarkdown(source: string): MarkdownBlock[] {
   const normalized = source.replace(/\r\n?/g, "\n");
   if (!normalized.trim()) return [];
+
   return parseBlocks(normalized.split("\n"), 0);
 }
 
@@ -217,7 +218,7 @@ function parseDetails(
 
   const consumeChunk = (chunk: string): boolean => {
     const tagRe = /<(\/)?details(?:\s[^>]*)?>/gi;
-    let cursor = 0;
+    const cursor = 0;
     let match: RegExpExecArray | null;
     while ((match = tagRe.exec(chunk)) !== null) {
       const isClose = match[1] === "/";
@@ -226,6 +227,7 @@ function parseDetails(
         if (nesting === 0) {
           const before = chunk.slice(cursor, match.index);
           if (before.trim() || innerLines.length) innerLines.push(before);
+
           return true;
         }
       } else {
@@ -233,6 +235,7 @@ function parseDetails(
       }
     }
     if (chunk || innerLines.length) innerLines.push(chunk);
+
     return false;
   };
 
@@ -390,13 +393,16 @@ function parseList(
 function countLeadingSpaces(line: string): number {
   let count = 0;
   while (count < line.length && line[count] === " ") count += 1;
+
   return count;
 }
 
 function isTableStart(headerLine: string, delimiterLine: string): boolean {
   if (!headerLine.includes("|") || !delimiterLine.includes("-")) return false;
+
   const headerCells = splitTableRow(headerLine);
   if (!headerCells.length) return false;
+
   return parseTableDelimiter(delimiterLine, headerCells.length) !== null;
 }
 
@@ -441,17 +447,20 @@ function splitTableRow(line: string): string[] {
     current += ch;
   }
   cells.push(current.trim());
+
   return cells;
 }
 
 function isEscapedAt(text: string, index: number): boolean {
   let backslashes = 0;
   for (let i = index - 1; i >= 0 && text[i] === "\\"; i -= 1) backslashes += 1;
+
   return backslashes % 2 === 1;
 }
 
 function parseTableDelimiter(line: string, expectedCols: number): TableAlign[] | null {
   if (!line.includes("|") && expectedCols < 2) return null;
+
   const cells = splitTableRow(line);
   if (cells.length !== expectedCols) return null;
 
@@ -459,6 +468,7 @@ function parseTableDelimiter(line: string, expectedCols: number): TableAlign[] |
   for (const rawCell of cells) {
     const cell = rawCell.trim();
     if (!/^:?-{1,}:?$/.test(cell)) return null;
+
     const left = cell.startsWith(":");
     const right = cell.endsWith(":");
     if (left && right) alignments.push("center");
@@ -466,11 +476,13 @@ function parseTableDelimiter(line: string, expectedCols: number): TableAlign[] |
     else if (left) alignments.push("left");
     else alignments.push(null);
   }
+
   return alignments;
 }
 
 export function parseInline(text: string, depth = 0): MarkdownInline[] {
   if (!text) return [];
+
   if (depth >= MAX_INLINE_DEPTH) return [{ type: "text", text }];
 
   const nodes: MarkdownInline[] = [];
@@ -619,6 +631,7 @@ export function parseInline(text: string, depth = 0): MarkdownInline[] {
   }
 
   flush();
+
   return nodes;
 }
 
@@ -634,6 +647,7 @@ function findClosingBackticks(text: string, from: number, count: number): number
       i += 1;
     }
   }
+
   return -1;
 }
 
@@ -670,16 +684,19 @@ function findClosingDelimiter(
     }
     i += 1;
   }
+
   return -1;
 }
 
 function isWordBoundaryBefore(text: string, index: number): boolean {
   if (index === 0) return true;
+
   return !/[\p{L}\p{N}]/u.test(text[index - 1]);
 }
 
 function isWordBoundaryAfter(text: string, index: number): boolean {
   if (index >= text.length) return true;
+
   return !/[\p{L}\p{N}]/u.test(text[index]);
 }
 
@@ -728,6 +745,7 @@ function matchLink(
   const label = text.slice(start + 1, closeBracket);
   const rawUrl = text.slice(closeBracket + 2, closeParen).trim();
   if (!label || !rawUrl) return null;
+
   return { label, rawUrl, nextIndex: closeParen + 1 };
 }
 
@@ -738,6 +756,7 @@ export function safeHref(rawUrl: string): string | null {
     if (parsed.protocol === "http:" || parsed.protocol === "https:") {
       return parsed.href;
     }
+
     return null;
   } catch {
     return null;

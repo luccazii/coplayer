@@ -44,6 +44,7 @@ impl Rpc {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .kill_on_drop(true);
+
         // macOS APIs need the user's real home; CODEX_HOME alone owns credentials
         // and config. No API keys, parent Codex env, or shell startup are inherited.
         if let Some(home) = std::env::var_os("HOME") {
@@ -52,6 +53,7 @@ impl Rpc {
         if let Some(tmp) = std::env::var_os("TMPDIR") {
             command.env("TMPDIR", tmp);
         }
+
         let mut child = command
             .spawn()
             .map_err(|_| "Não foi possível iniciar o runtime empacotado.".to_string())?;
@@ -63,6 +65,7 @@ impl Rpc {
             pending: Mutex::new(HashMap::new()),
             sequence: AtomicU64::new(1),
         });
+
         let weak = Arc::downgrade(&rpc);
         let (events, receiver) = mpsc::channel(128);
         tokio::spawn(async move {
@@ -78,10 +81,12 @@ impl Rpc {
                     Ok(_) if line.len() as u64 > MAX_LINE => break,
                     Ok(_) => {}
                 }
+
                 let Ok(message) = serde_json::from_slice::<Value>(&line) else {
                     break;
                 };
                 let Some(rpc) = weak.upgrade() else { return };
+
                 if message.get("method").is_some() && message.get("id").is_some() {
                     // No approvals, tool execution, token delegation or elicitation
                     // are supported by this consultative proof.
@@ -101,6 +106,7 @@ impl Rpc {
                     break;
                 }
             }
+
             if let Some(rpc) = weak.upgrade() {
                 for (_, sender) in rpc.pending.lock().await.drain() {
                     let _ = sender.send(Err("A conexão com o runtime foi encerrada.".into()));
@@ -109,6 +115,7 @@ impl Rpc {
             }
             let _ = events.send(json!({"method":"coplayer/disconnected"})).await;
         });
+
         Ok((rpc, receiver))
     }
 
@@ -116,6 +123,7 @@ impl Rpc {
         let mut bytes =
             serde_json::to_vec(message).map_err(|_| "Mensagem inválida.".to_string())?;
         bytes.push(b'\n');
+
         let mut input = self.input.lock().await;
         input
             .write_all(&bytes)
@@ -131,6 +139,7 @@ impl Rpc {
         let id = self.sequence.fetch_add(1, Ordering::Relaxed);
         let (sender, receiver) = oneshot::channel();
         self.pending.lock().await.insert(id, sender);
+
         let result = timeout(Duration::from_secs(40), async {
             self.write(&json!({"id":id,"method":method,"params":params}))
                 .await?;
@@ -142,7 +151,9 @@ impl Rpc {
         .unwrap_or_else(|_| {
             Err("O runtime não respondeu a tempo. Encerre e reinicie para tentar novamente.".into())
         });
+
         self.pending.lock().await.remove(&id);
+
         result
     }
 
@@ -158,11 +169,11 @@ impl Rpc {
 }
 
 #[cfg(all(test, unix))]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
-    fn fixture(script: &str) -> std::path::PathBuf {
+    pub(in crate::provider) fn fixture(script: &str) -> std::path::PathBuf {
         let directory = std::env::temp_dir().join(super::super::identifier("coplayer-rpc-test"));
         std::fs::create_dir_all(&directory).unwrap();
         let binary = directory.join("runtime");
@@ -176,6 +187,7 @@ mod tests {
         let directory = fixture("IFS= read -r line\nexit 0");
         let (rpc, mut events) =
             Rpc::spawn(&directory.join("runtime"), &directory, &directory).unwrap();
+
         let result = timeout(Duration::from_secs(3), rpc.request("probe", json!({})))
             .await
             .unwrap();
@@ -184,6 +196,7 @@ mod tests {
             events.recv().await.unwrap()["method"],
             "coplayer/disconnected"
         );
+
         rpc.stop().await;
         std::fs::remove_dir_all(directory).unwrap();
     }
@@ -202,6 +215,7 @@ IFS= read -r line"#,
         );
         let (rpc, mut events) =
             Rpc::spawn(&directory.join("runtime"), &directory, &directory).unwrap();
+
         let result = timeout(Duration::from_secs(3), rpc.request("probe", json!({})))
             .await
             .unwrap()
@@ -211,6 +225,7 @@ IFS= read -r line"#,
             events.recv().await.unwrap()["method"],
             "coplayer/toolRejected"
         );
+
         rpc.stop().await;
         std::fs::remove_dir_all(directory).unwrap();
     }

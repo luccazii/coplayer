@@ -10,9 +10,11 @@
     "prepare:runtime": "node scripts/prepare-runtime.mjs",
     "dev": "vite",
     "dev:desktop": "tauri dev",
+    "lint": "eslint . --max-warnings=0",
     "check:frontend": "vue-tsc --noEmit && tsc --noEmit -p tsconfig.node.json",
     "check:rust": "cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check && cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings",
-    "check": "npm run check:frontend && npm run check:rust",
+    "check": "npm run lint && npm run check:frontend && npm run check:rust",
+    "test:overlay": "node --test scripts/test-overlay.mjs",
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml --locked",
     "build": "npm run check:frontend && vite build",
     "build:desktop": "tauri build --bundles app && npm run verify:bundle",
@@ -23,15 +25,22 @@
     "tauri": "tauri"
   },
   "dependencies": {
-    "vue": "^3.5.13",
-    "@tauri-apps/api": "^2"
+    "@tauri-apps/api": "^2",
+    "vue": "^3.5.13"
   },
   "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@stylistic/eslint-plugin": "6.1.1",
+    "@tauri-apps/cli": "^2",
     "@types/node": "^22",
     "@vitejs/plugin-vue": "^6.0.7",
+    "eslint": "10.17.0",
+    "eslint-plugin-vue": "10.14.0",
+    "globals": "17.15.1",
+    "jsdom": "26.1.0",
     "typescript": "~6.0.3",
+    "typescript-eslint": "8.77.0",
     "vite": "^8.0.16",
-    "vue-tsc": "^3.3.5",
-    "@tauri-apps/cli": "^2"
+    "vue-tsc": "^3.3.5"
   }
 }

@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
-import { attachmentPolicy, mebibytes, type AttachmentPolicy } from "../lib/attachments";
-import { isDesktop } from "../lib/desktop";
+import { attachmentPolicy, mebibytes, type AttachmentPolicy } from "../../lib/attachments";
+import { isDesktop } from "../../lib/desktop";
 import {
   providerAnalyze, providerCancel, providerCancelLogin, providerImportImages,
   providerLogin, providerImages, providerRemoveImage, providerStart, providerStatus, providerStop,
   type ProofImage, type ProviderStatus,
-} from "../lib/provider";
+} from "../../lib/provider";
 
 const desktop = isDesktop();
 const status = ref<ProviderStatus | null>(null);
@@ -25,11 +25,13 @@ const active = computed(() => ["starting", "running", "cancelling"].includes(sta
 const ready = computed(() => status.value?.runtime === "ready");
 const resultLabel = computed(() => {
   const labels = { starting: "Preparando", running: "Em andamento", cancelling: "Cancelamento solicitado", completed: "Concluída", cancelled: "Interrompida", failed: "Falhou" };
+
   return status.value?.analysis ? labels[status.value.analysis.status] : "";
 });
 
 async function refresh() {
   if (!desktop || polling || disposed) return;
+
   polling = true;
   try {
     const previousLoginUrl = status.value?.loginUrl;
@@ -41,35 +43,46 @@ async function refresh() {
   } catch (cause) { error.value = String(cause); }
   finally { polling = false; }
 }
+
 async function poll() {
   await refresh();
   if (!disposed) pollTimer = setTimeout(poll, 650);
 }
+
 async function run(action: () => Promise<unknown>) {
   if (busy.value) return;
+
   busy.value = true;
   error.value = "";
+
   try { await action(); }
   catch (cause) { error.value = String(cause); }
   finally { busy.value = false; await refresh(); }
 }
+
 async function interrupt() {
   // Cancellation and stop remain usable while turn/start is waiting for RPC.
   error.value = "";
   try { await providerCancel(); }
   catch (cause) { error.value = String(cause); }
+
   await refresh();
 }
+
 async function stop() {
   error.value = "";
   try { await providerStop(); }
   catch (cause) { error.value = String(cause); }
+
   await refresh();
 }
+
 async function importImages() { await providerImportImages(); images.value = await providerImages(); }
+
 async function copyLoginLink() {
   const url = status.value?.loginUrl;
   if (!url) return;
+
   try {
     await navigator.clipboard.writeText(url);
     copyNotice.value = "Link copiado. Cole no navegador deste dispositivo para concluir o login.";
@@ -79,16 +92,21 @@ async function copyLoginLink() {
     copyNotice.value = "Link selecionado. Use Ctrl+C ou o menu de copiar e cole no navegador.";
   }
 }
+
 async function removeImage(id: string) {
   try { await providerRemoveImage(id); }
   finally { images.value = await providerImages(); }
 }
+
 onMounted(async () => {
   if (!desktop) return;
+
   try { [images.value, policy.value] = await Promise.all([providerImages(), attachmentPolicy()]); }
   catch (cause) { error.value = String(cause); }
+
   await poll();
 });
+
 onUnmounted(() => { disposed = true; if (pollTimer) clearTimeout(pollTimer); });
 </script>
 

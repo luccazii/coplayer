@@ -5,7 +5,7 @@ import {
   plainTextFromInlines,
   type MarkdownBlock,
   type TableAlign,
-} from "../lib/markdown";
+} from "../../lib/markdown";
 import MarkdownInlineNodes from "./MarkdownInlineNodes.vue";
 
 defineOptions({ name: "MarkdownContent" });
@@ -29,8 +29,11 @@ const renderedBlocks = computed<MarkdownBlock[]>(() =>
 
 function headingTag(level: 1 | 2 | 3 | 4 | 5 | 6): "h3" | "h4" | "h5" | "h6" {
   if (level <= 2) return "h3";
+
   if (level === 3) return "h4";
+
   if (level === 4) return "h5";
+
   return "h6";
 }
 

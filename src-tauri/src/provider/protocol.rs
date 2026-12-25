@@ -1,3 +1,4 @@
+use super::structured::{StructuredParseOutcome, extract_streaming_reply, parse_structured_output};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -18,14 +19,24 @@ pub struct Analysis {
     #[serde(skip)]
     pub scoped_to_chat: bool,
     #[serde(skip)]
+    pub structured: bool,
+    #[serde(skip)]
+    pub raw_text: String,
+    #[serde(skip)]
     pub requires_shutdown: bool,
     #[serde(skip)]
     pub final_text: Option<String>,
+    #[serde(skip)]
+    pub structured_outcome: Option<StructuredParseOutcome>,
 }
 
 impl Analysis {
     pub fn active(&self) -> bool {
         matches!(self.status.as_str(), "starting" | "running" | "cancelling")
+    }
+
+    pub(super) fn matches_chat_request(&self, message_id: &str) -> bool {
+        self.scoped_to_chat && self.request_id == message_id
     }
 
     pub fn fail(&mut self, message: &str) {
@@ -41,6 +52,7 @@ impl Analysis {
         {
             return;
         }
+
         let event_turn = params
             .get("turnId")
             .or_else(|| params.get("turn").and_then(|turn| turn.get("id")))
@@ -53,18 +65,31 @@ impl Analysis {
         } else {
             self.turn_id = Some(event_turn.into());
         }
+
         match method {
             "turn/started" => {
-                if !self.cancel_requested { self.status = "running".into(); }
+                if !self.cancel_requested {
+                    self.status = "running".into();
+                }
                 self.message = "Análise em andamento pela assinatura.".into();
             }
             "item/agentMessage/delta" => {
                 if let Some(delta) = params.get("delta").and_then(Value::as_str) {
-                    if self.text.len().saturating_add(delta.len()) <= MAX_RESPONSE_BYTES {
+                    if self.structured {
+                        if self.raw_text.len().saturating_add(delta.len()) <= MAX_RESPONSE_BYTES {
+                            self.raw_text.push_str(delta);
+                            self.text = extract_streaming_reply(&self.raw_text);
+                        } else {
+                            self.requires_shutdown = true;
+                            self.fail("Resposta excedeu o limite experimental. Encerre e reinicie o runtime.");
+                        }
+                    } else if self.text.len().saturating_add(delta.len()) <= MAX_RESPONSE_BYTES {
                         self.text.push_str(delta);
                     } else {
                         self.requires_shutdown = true;
-                        self.fail("Resposta excedeu o limite experimental. Encerre e reinicie o runtime.");
+                        self.fail(
+                            "Resposta excedeu o limite experimental. Encerre e reinicie o runtime.",
+                        );
                     }
                 }
             }
@@ -76,26 +101,66 @@ impl Analysis {
                 {
                     if text.len() <= MAX_RESPONSE_BYTES {
                         self.final_text = Some(text.into());
-                        self.text = text.into();
+                        if self.structured {
+                            self.raw_text = text.into();
+                            self.text = extract_streaming_reply(&self.raw_text);
+                        } else {
+                            self.text = text.into();
+                        }
                     } else {
                         self.requires_shutdown = true;
                         self.fail("Resposta final excedeu o limite experimental.");
                     }
                 }
             }
-            "turn/completed" => {
-                match params.pointer("/turn/status").and_then(Value::as_str) {
-                    Some("completed") if self.final_text.as_ref().is_some_and(|text| !text.trim().is_empty()) => {
+            "turn/completed" => match params.pointer("/turn/status").and_then(Value::as_str) {
+                Some("completed")
+                    if self
+                        .final_text
+                        .as_ref()
+                        .is_some_and(|text| !text.trim().is_empty()) =>
+                {
+                    if self.structured {
+                        let raw = self.final_text.as_deref().unwrap_or_default();
+                        match parse_structured_output(raw) {
+                            StructuredParseOutcome::Valid { reply, proposals } => {
+                                self.text = reply.clone();
+                                self.structured_outcome =
+                                    Some(StructuredParseOutcome::Valid { reply, proposals });
+                                self.status = "completed".into();
+                                self.message = "Resposta concluída pela assinatura.".into();
+                            }
+                            StructuredParseOutcome::MalformedProposals { reply, reason } => {
+                                self.text = reply.clone();
+                                self.structured_outcome =
+                                    Some(StructuredParseOutcome::MalformedProposals {
+                                        reply,
+                                        reason,
+                                    });
+                                self.status = "completed".into();
+                                self.message = "Resposta concluída pela assinatura. Memória da campanha mantida sem alterações (propostas inválidas descartadas).".into();
+                            }
+                            StructuredParseOutcome::InvalidOutput(err) => {
+                                self.structured_outcome = None;
+                                self.fail(&err);
+                            }
+                        }
+                    } else {
                         self.status = "completed".into();
                         self.message = "Resposta concluída pela assinatura.".into();
                     }
-                    Some("interrupted") => {
-                        self.status = "cancelled".into();
-                        self.message = "Análise interrompida; conteúdo parcial não é uma conclusão.".into();
-                    }
-                    _ => self.fail("A análise falhou. Verifique a conexão, a autenticação ou os limites da assinatura."),
                 }
-            }
+                Some("interrupted") => {
+                    self.structured_outcome = None;
+                    self.status = "cancelled".into();
+                    self.message =
+                        "Análise interrompida; conteúdo parcial não é uma conclusão.".into();
+                }
+                _ => {
+                    self.structured_outcome = None;
+                    self.fail("A análise falhou. Verifique a conexão, a autenticação ou os limites da assinatura.");
+                }
+            },
             "error" => {
                 self.message = "O provedor informou um erro; aguardando resultado terminal.".into();
             }
@@ -137,6 +202,7 @@ mod tests {
                 "turn/completed",
                 &json!({"threadId":"thread-1","turn":{"id":"turn-1","status":wire}}),
             );
+
             assert_eq!(analysis.status, expected);
         }
     }
@@ -152,13 +218,16 @@ mod tests {
             "turn/completed",
             &json!({"threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}}),
         );
+
         assert_eq!(analysis.status, "failed");
+
         let mut analysis = running();
         analysis.apply("item/completed", &json!({"threadId":"thread-1","turnId":"turn-1","item":{"type":"agentMessage","phase":"final_answer","text":"Final"}}));
         analysis.apply(
             "turn/completed",
             &json!({"threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}}),
         );
+
         assert_eq!(analysis.status, "completed");
         assert_eq!(analysis.text, "Final");
     }
@@ -172,6 +241,7 @@ mod tests {
                 &json!({"threadId":thread,"turnId":turn,"delta":"stale"}),
             );
         }
+
         assert!(analysis.text.is_empty());
         assert_eq!(analysis.status, "running");
     }
@@ -187,6 +257,7 @@ mod tests {
             "item/agentMessage/delta",
             &json!({"threadId":"thread-1","turnId":"turn-1","delta":"late"}),
         );
+
         assert!(analysis.text.is_empty());
     }
 
@@ -210,7 +281,38 @@ mod tests {
             "item/agentMessage/delta",
             &json!({"threadId":"thread-1","turnId":"turn-1","delta":"x"}),
         );
+
         assert_eq!(analysis.status, "failed");
         assert_eq!(analysis.text.len(), MAX_RESPONSE_BYTES);
+    }
+
+    #[test]
+    fn structured_mid_stream_interruption_keeps_clean_reply_prefix_and_no_proposals() {
+        let mut analysis = running();
+        analysis.structured = true;
+
+        for chunk in [
+            r#"{"schemaVersion":1,"#,
+            r#""reply":"Resumo parcial"#,
+            r#" do ferro","proposals":[{"concept":"country""#,
+        ] {
+            analysis.apply(
+                "item/agentMessage/delta",
+                &json!({"threadId":"thread-1","turnId":"turn-1","delta":chunk}),
+            );
+        }
+
+        assert_eq!(analysis.text, "Resumo parcial do ferro");
+        assert!(!analysis.text.contains("schemaVersion"));
+        assert!(!analysis.text.contains("proposals"));
+
+        analysis.apply(
+            "turn/completed",
+            &json!({"threadId":"thread-1","turn":{"id":"turn-1","status":"interrupted"}}),
+        );
+
+        assert_eq!(analysis.status, "cancelled");
+        assert_eq!(analysis.text, "Resumo parcial do ferro");
+        assert!(analysis.structured_outcome.is_none());
     }
 }

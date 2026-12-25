@@ -153,6 +153,7 @@ async function toggleFullscreen() {
 function syncFullscreen() { isFullscreen.value = Boolean(document.fullscreenElement); }
 function handleKeys(event: KeyboardEvent) {
   if (preview.value?.open || event.isComposing) return;
+
   if (event.key === "Escape") {
     if (appearanceOpen.value) appearanceOpen.value = false;
     else if (narrow.value && (leftOpen.value || rightOpen.value)) { leftOpen.value = false; rightOpen.value = false; }

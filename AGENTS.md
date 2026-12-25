@@ -2,7 +2,9 @@
 
 Read `README.md` and the active subphase in `docs/implementation-plan.md` before changing code. Product rules live in `docs/product-decisions.md`, acceptance scenarios in `docs/acceptance-criteria.md`, and terminology in `CONTEXT.md`.
 
-- Keep code, identifiers, and commit messages in English. Project documentation and initial UI are in Brazilian Portuguese; bilingual product acceptance is scheduled separately.
+- Write code, identifiers, commit messages, and pull request titles and descriptions in English. Use English for all new or revised implementation documentation, including plans, technical design notes, and verification records.
+- Keep the initial UI in Brazilian Portuguese. Bilingual product acceptance remains a separate subphase.
+- In Rust and TypeScript (including Vue scripts), use one blank line between distinct steps, between independent guard clauses, and before the final return or Rust tail expression in nontrivial functions. Keep closely related statements together. Never stack blank lines.
 - Keep the UI in Vue/TypeScript and business rules in Rust. Platform integrations and provider adapters must remain separate from domain rules. Do not introduce a distributed Node/Python backend.
 - Work within the requested subphase. Do not present a scaffold, simulated provider, browser preview, or successful build as evidence of subscription access, capture, overlay, or Gaming Mode support.
 - Preserve unrelated changes and the approved specifications. Record decisions and evidence in the implementation plan; mark a subphase complete only after its acceptance checks pass.
@@ -10,4 +12,4 @@ Read `README.md` and the active subphase in `docs/implementation-plan.md` before
 - Run `npm run build`, `npm run check:rust`, and the relevant tests. Run `npm run build:desktop` for desktop/bootstrap changes. Inspect the native app when changing its integration; browser rendering alone does not validate Tauri IPC.
 - Never commit credentials, runtime authentication directories, screenshots of real campaigns, or local user data. Use ignored local paths for temporary validation artifacts.
 
-The project currently has no gameplay, capture, database, or provider implementation. Do not add empty abstraction layers or mock product features to imply otherwise.
+Avoid empty abstraction layers and mock product features that imply capabilities the project has yet to implement.

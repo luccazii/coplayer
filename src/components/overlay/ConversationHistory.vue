@@ -1,0 +1,438 @@
+<script setup lang="ts">
+import { watch } from "vue";
+import type { Attachment } from "../../lib/attachments";
+import {
+  formatConfirmationReason,
+  type LocalMessage,
+  type PendingConfirmationView,
+} from "../../lib/campaigns";
+import { useStreamingScroll } from "../../composables/useStreamingScroll";
+import MarkdownContent from "../markdown/MarkdownContent.vue";
+import OverlayIcons from "./OverlayIcons.vue";
+import { analysisActive, analysisLabels } from "../../lib/analysis";
+
+interface Props {
+  campaignName?: string;
+  chatId: string;
+  chatTitle: string;
+  messages: LocalMessage[];
+  pendingConfirmations?: PendingConfirmationView[];
+  featuredMessage: LocalMessage | null;
+  historyMessageId: string;
+  historyImages: Attachment[];
+  busy: boolean;
+  canSend: boolean;
+  error: string;
+  notice: string;
+}
+
+const props = defineProps<Props>();
+const emit = defineEmits<{
+  collapse: [];
+  dismiss: [];
+  toggleAttachments: [messageId: string];
+  sendSaved: [message: LocalMessage];
+  preview: [image: Attachment];
+  cancel: [message: LocalMessage];
+  resolveConfirmation: [confirmationId: string, confirm: boolean];
+}>();
+
+function confirmationsForMessage(messageId: string): PendingConfirmationView[] {
+  const list = props.pendingConfirmations ?? [];
+
+  return list.filter((item) => item.messageId === messageId);
+}
+
+const threadListEl = useStreamingScroll(() => props.featuredMessage);
+watch(
+  [threadListEl, () => props.chatId, () => props.messages.length],
+  ([list]) => {
+    if (list) list.scrollTop = list.scrollHeight;
+  },
+  { flush: "post" },
+);
+</script>
+
+<template>
+  <div class="glass-panel thread-drawer">
+    <div class="thread-header">
+      <div class="thread-title-group">
+        <span
+          class="card-dot"
+          :class="{ pulsing: analysisActive(featuredMessage?.analysis ?? null) }"
+          aria-hidden="true"
+        ></span>
+        <div>
+          <p class="thread-kicker">{{ campaignName }}</p>
+          <h3>{{ chatTitle }}</h3>
+        </div>
+      </div>
+      <button
+        type="button"
+        class="icon-action"
+        aria-label="Recolher histórico"
+        title="Recolher histórico (Esc)"
+        @click="emit('collapse')"
+      >
+        <OverlayIcons name="collapse" :size="15" />
+      </button>
+    </div>
+
+    <div v-if="error || notice" class="thread-banner" :class="{ isError: !!error }">
+      <p v-if="error" role="alert" class="response-card-alert">{{ error }}</p>
+      <p v-else role="status" class="response-card-notice">{{ notice }}</p>
+      <button
+        type="button"
+        class="icon-action small"
+        :aria-label="error ? 'Dispensar erro' : 'Dispensar aviso'"
+        @click="emit('dismiss')"
+      >
+        <OverlayIcons name="close" :size="14" />
+      </button>
+    </div>
+
+    <ol v-if="messages.length" ref="threadListEl" class="thread-list">
+      <li v-for="message in messages" :key="message.id" class="thread-item">
+        <div class="user-turn">
+          <p class="turn-text">{{ message.text || "Mensagem com capturas" }}</p>
+          <div class="turn-meta">
+            <span v-if="!message.analysis" class="muted-tag">
+              Registrada apenas neste dispositivo
+            </span>
+            <button
+              v-if="message.attachmentCount"
+              type="button"
+              class="inline-link"
+              :disabled="busy"
+              @click="emit('toggleAttachments', message.id)"
+            >
+              <OverlayIcons name="image" :size="13" />
+              <span>
+                {{
+                  historyMessageId === message.id
+                    ? "Ocultar anexos"
+                    : `Ver ${message.attachmentCount} anexo(s)`
+                }}
+              </span>
+            </button>
+            <button
+              v-if="!message.analysis && canSend"
+              type="button"
+              class="inline-link accent"
+              :disabled="busy"
+              @click="emit('sendSaved', message)"
+            >
+              Enviar ao ChatGPT
+            </button>
+          </div>
+
+          <div
+            v-if="historyMessageId === message.id && historyImages.length"
+            class="history-thumbs"
+          >
+            <figure v-for="image in historyImages" :key="image.id">
+              <button
+                v-if="image.available"
+                type="button"
+                class="thumb-btn"
+                @click="emit('preview', image)"
+              >
+                <img :src="image.previewDataUrl" :alt="image.name" />
+              </button>
+              <p v-else role="alert" class="missing-file">Arquivo ausente ou alterado.</p>
+              <figcaption>{{ image.name }}</figcaption>
+            </figure>
+          </div>
+        </div>
+
+        <div v-if="message.analysis" class="assistant-turn">
+          <div class="analysis-meta">
+            <span class="analysis-status" :data-status="message.analysis.status">
+              {{ analysisLabels[message.analysis.status] }}
+            </span>
+            <span>{{ message.analysis.model }}</span>
+            <span v-if="message.analysis.detail">· {{ message.analysis.detail }}</span>
+            <button
+              v-if="analysisActive(message.analysis)"
+              type="button"
+              class="cancel-chip"
+              :disabled="busy || message.analysis.status === 'cancelling'"
+              @click="emit('cancel', message)"
+            >
+              Cancelar
+            </button>
+          </div>
+          <p
+            v-if="message.analysis.text && message.analysis.status !== 'completed'"
+            class="partial-tag"
+          >
+            Resposta parcial
+          </p>
+          <MarkdownContent
+            v-if="message.analysis.text.trim()"
+            class="assistant-body"
+            :source="message.analysis.text"
+          />
+
+          <ul
+            v-if="confirmationsForMessage(message.id).length"
+            class="inline-confirmations"
+            aria-label="Confirmações de memória pendentes"
+          >
+            <li
+              v-for="item in confirmationsForMessage(message.id)"
+              :key="item.id"
+              class="inline-confirm-card"
+            >
+              <div class="confirm-copy">
+                <strong>{{ item.label }}: {{ item.displayValue }}</strong>
+                <span class="confirm-reason">{{ formatConfirmationReason(item.reason) }}</span>
+              </div>
+              <div class="confirm-buttons">
+                <button
+                  type="button"
+                  class="inline-link accent"
+                  :disabled="busy"
+                  @click="emit('resolveConfirmation', item.id, true)"
+                >
+                  Confirmar
+                </button>
+                <button
+                  type="button"
+                  class="inline-link"
+                  :disabled="busy"
+                  @click="emit('resolveConfirmation', item.id, false)"
+                >
+                  Dispensar
+                </button>
+              </div>
+            </li>
+          </ul>
+        </div>
+      </li>
+    </ol>
+    <p v-else class="panel-empty">Nenhuma mensagem nesta conversa ainda.</p>
+  </div>
+</template>
+
+<style scoped>
+/* Expandable Thread Drawer */
+.thread-drawer {
+  border-radius: 16px;
+  display: flex;
+  flex-direction: column;
+  max-height: min(64vh, 580px);
+  padding: 14px 16px;
+  background: rgba(14, 20, 23, 0.9);
+  user-select: text;
+}
+.thread-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+}
+.thread-banner.isError {
+  border-color: rgba(251, 113, 133, 0.4);
+  background: rgba(127, 29, 29, 0.25);
+}
+.thread-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+.thread-title-group {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.thread-kicker {
+  margin: 0;
+  font-size: 10px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: #38bdf8;
+}
+.thread-header h3 {
+  margin: 2px 0 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.thread-list {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0 4px 0 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(159, 176, 184, 0.45) transparent;
+}
+@supports not (scrollbar-color: auto) {
+  .thread-list { scrollbar-width: auto; }
+  .thread-list::-webkit-scrollbar { width: 5px; }
+  .thread-list::-webkit-scrollbar-thumb { background: rgba(159, 176, 184, 0.45); border-radius: 5px; }
+}
+.thread-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+.thread-item:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.user-turn {
+  align-self: flex-end;
+  max-width: 90%;
+  padding: 10px 13px;
+  border-radius: 14px 14px 4px 14px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+.turn-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.turn-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 6px;
+}
+.muted-tag {
+  font-size: 11px;
+  color: #9fb0b8;
+}
+.inline-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: #d5e0e5;
+  font-size: 11px;
+}
+.inline-link.accent {
+  border-color: rgba(56, 189, 248, 0.45);
+  color: #7dd3fc;
+}
+.history-thumbs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.history-thumbs figure {
+  margin: 0;
+  width: 110px;
+}
+.history-thumbs figcaption {
+  margin-top: 4px;
+  font-size: 10px;
+  color: #9fb0b8;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.thumb-btn {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 8px;
+  overflow: hidden;
+  background: rgba(0, 0, 0, 0.4);
+}
+.thumb-btn img {
+  display: block;
+  width: 100%;
+  height: 64px;
+  object-fit: cover;
+}
+.missing-file {
+  margin: 0;
+  font-size: 11px;
+  color: #fecdd3;
+}
+.assistant-turn {
+  padding-left: 12px;
+  border-left: 2px solid rgba(45, 168, 255, 0.55);
+}
+.analysis-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: #9fb0b8;
+  margin-bottom: 6px;
+}
+.analysis-status {
+  font-weight: 600;
+  color: #7dd3fc;
+}
+.analysis-status[data-status="failed"],
+.analysis-status[data-status="cancelled"] {
+  color: #fda4af;
+}
+.partial-tag {
+  margin: 0 0 4px;
+  font-size: 11px;
+  color: #fbbf24;
+}
+.assistant-body {
+  color: #e6eef2;
+}
+.inline-confirmations {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.inline-confirm-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  background: rgba(245, 158, 11, 0.1);
+}
+.confirm-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+}
+.confirm-reason {
+  font-size: 11px;
+  color: #fde68a;
+}
+.confirm-buttons {
+  display: flex;
+  gap: 6px;
+}
+</style>

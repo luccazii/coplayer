@@ -1,14 +1,22 @@
 use super::campaigns::{entity_id, now};
 use super::*;
 use crate::campaign::{
-    ChatAnalysis, Configuration, DraftTarget, LocalMessage, SubmitMessage, Workspace,
+    ChatAnalysis, ChatSubmission, Configuration, DraftTarget, LocalMessage, SubmitMessage,
+    Workspace,
 };
-use serde_json::{Value, json};
+use crate::memory::{
+    AnalysisRequest, ConfigurationSnapshot, CurrentTurnCandidate, EvidenceSource,
+    HistoricalAttachmentCandidate, HistoricalExchangeCandidate, MAX_TEXT_SAFETY_BYTES,
+    SubmittedEvidenceMap, TokenBudget, VerifiedEvidenceOrigin, VerifiedImageRef,
+    assemble_history_window, select_campaign_context,
+};
+
+const MAX_HISTORY_SQL_ROWS: i64 = 64;
 
 pub(crate) struct PreparedAnalysis {
-    pub message_id: String,
-    pub prompt: String,
-    pub images: Vec<PathBuf>,
+    pub request: AnalysisRequest,
+    pub evidence_map: SubmittedEvidenceMap,
+    pub prepared_memory_revision: i64,
 }
 
 impl Store {
@@ -19,6 +27,7 @@ impl Store {
             [], |row| Ok(DraftTarget { campaign_id: row.get(0)?, chat_id: row.get(1)?, generation: row.get(2)? })
         ).optional().map_err(failure)?.ok_or("Selecione uma campanha e um chat antes de capturar.".into())
     }
+
     pub fn validate_draft(&self, target: &DraftTarget) -> Result<(), String> {
         self.analysis_context(&target.campaign_id, &target.chat_id)?;
         let generation: i64 = self
@@ -34,8 +43,10 @@ impl Store {
                 "O rascunho já foi enviado. Capture novamente para a nova mensagem.".into(),
             );
         }
+
         Ok(())
     }
+
     pub fn capture_destination(&self, target: &DraftTarget) -> Result<(), String> {
         self.validate_draft(target)?;
         let rows = self.scoped_rows(None, Some(&target.chat_id), None)?;
@@ -46,8 +57,10 @@ impl Store {
                 "O rascunho atingiu o limite de anexos. Remova um antes de capturar.".into(),
             );
         }
+
         Ok(())
     }
+
     pub fn add_chat_capture(
         &mut self,
         target: &DraftTarget,
@@ -58,6 +71,7 @@ impl Store {
             .pop()
             .ok_or("Nenhuma captura foi armazenada.".into())
     }
+
     pub fn remove_chat_attachment(
         &mut self,
         target: &DraftTarget,
@@ -67,6 +81,7 @@ impl Store {
         self.remove_scoped(None, Some(&target.chat_id), id)?;
         self.workspace()
     }
+
     pub(super) fn messages(&self, chat_id: &str) -> Result<Vec<LocalMessage>, String> {
         let mut statement = self.connection.prepare(
             "SELECT m.id, m.campaign_id, m.chat_id, m.configuration_id, m.text,
@@ -103,8 +118,10 @@ impl Store {
             .map_err(failure)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(failure)?;
+
         Ok(messages)
     }
+
     pub fn message_attachments(
         &self,
         campaign_id: &str,
@@ -112,17 +129,42 @@ impl Store {
         message_id: &str,
     ) -> Result<Vec<Attachment>, String> {
         self.analysis_context(campaign_id, chat_id)?;
-        let belongs: bool = self.connection.query_row("SELECT EXISTS(SELECT 1 FROM messages WHERE campaign_id=?1 AND chat_id=?2 AND id=?3)", params![campaign_id,chat_id,message_id], |r| r.get(0)).map_err(failure)?;
+        let belongs: bool = self
+            .connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM messages WHERE campaign_id=?1 AND chat_id=?2 AND id=?3)",
+                params![campaign_id, chat_id, message_id],
+                |r| r.get(0),
+            )
+            .map_err(failure)?;
         if !belongs {
             return Err("Mensagem indisponível neste chat.".into());
         }
+
         self.previews(self.scoped_rows(None, Some(chat_id), Some(message_id))?)
     }
+
     pub fn submit_message(&mut self, input: SubmitMessage) -> Result<Workspace, String> {
         self.record_message(input, None)?;
         self.workspace()
     }
-    pub(crate) fn prepare_chat_analysis(
+
+    pub(crate) fn prepare_submission(
+        &mut self,
+        source: ChatSubmission,
+        model: &str,
+    ) -> Result<Option<PreparedAnalysis>, String> {
+        match source {
+            ChatSubmission::Draft(input) => self.prepare_chat_analysis(input, model),
+            ChatSubmission::Saved {
+                campaign_id,
+                chat_id,
+                message_id,
+            } => self.prepare_saved_analysis(&campaign_id, &chat_id, message_id, model),
+        }
+    }
+
+    pub(super) fn prepare_chat_analysis(
         &mut self,
         input: SubmitMessage,
         model: &str,
@@ -130,92 +172,421 @@ impl Store {
         self.record_message(input, Some(model))
     }
 
-    pub(crate) fn prepare_saved_analysis(
+    pub(super) fn prepare_saved_analysis(
         &self,
         campaign_id: &str,
         chat_id: &str,
         message_id: String,
         model: &str,
     ) -> Result<Option<PreparedAnalysis>, String> {
-        let configuration = self.analysis_context(campaign_id, chat_id)?;
-        let (text, analyzed) = self.connection.query_row(
-            "SELECT m.text, EXISTS(SELECT 1 FROM chat_analyses WHERE message_id=m.id)
-             FROM messages m WHERE m.id=?1 AND m.campaign_id=?2 AND m.chat_id=?3 AND m.configuration_id=?4",
-            params![message_id, campaign_id, chat_id, configuration.id],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)),
-        ).optional().map_err(failure)?.ok_or("Mensagem indisponível neste chat.")?;
+        self.analysis_context(campaign_id, chat_id)?;
+        let saved: Option<(i64, i64, String, String, bool)> = self
+            .connection
+            .query_row(
+                "SELECT m.rowid, m.created_at_ms, m.configuration_id, m.text,
+                        EXISTS(SELECT 1 FROM chat_analyses WHERE message_id=m.id)
+                 FROM messages m
+                 WHERE m.id=?1 AND m.campaign_id=?2 AND m.chat_id=?3",
+                params![message_id, campaign_id, chat_id],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(failure)?;
+        let Some((target_rowid, created_at_ms, config_id, text, analyzed)) = saved else {
+            return Err("Mensagem indisponível neste chat.".into());
+        };
         if analyzed {
             return Ok(None);
         }
+
+        let configuration = self.configuration_by_id(campaign_id, &config_id)?;
         let rows = self.scoped_rows(None, Some(chat_id), Some(&message_id))?;
-        let job = self.prepare_request(
-            message_id,
-            &configuration,
+        let verified_images = self.verified_image_refs(&rows)?;
+
+        let job = self.prepare_request_with_budget(
+            campaign_id,
             chat_id,
+            message_id,
+            created_at_ms,
+            &configuration,
             &text,
-            self.verified_paths(&rows)?,
+            verified_images,
+            Some((created_at_ms, target_rowid)),
+            TokenBudget::for_model(model),
         )?;
+
         self.connection
             .execute(
                 "INSERT INTO chat_analyses (message_id, model, status) VALUES (?1,?2,'pending')",
-                params![job.message_id, model],
+                params![job.request.message_id, model],
             )
             .map_err(failure)?;
+
         Ok(Some(job))
     }
 
-    fn verified_paths(&self, rows: &[(Attachment, String)]) -> Result<Vec<PathBuf>, String> {
+    fn verified_image_refs(
+        &self,
+        rows: &[(Attachment, String)],
+    ) -> Result<Vec<VerifiedImageRef>, String> {
         rows.iter()
             .map(|(attachment, hash)| {
                 self.verified_bytes(attachment, hash)?;
-                self.path(&attachment.id, &attachment.mime)
+                let path = self.path(&attachment.id, &attachment.mime)?;
+                Ok(VerifiedImageRef {
+                    id: attachment.id.clone(),
+                    name: attachment.name.clone(),
+                    mime: attachment.mime.clone(),
+                    bytes: attachment.bytes,
+                    width: attachment.width,
+                    height: attachment.height,
+                    created_at_ms: attachment.created_at_ms,
+                    path,
+                })
             })
             .collect()
     }
 
-    fn prepare_request(
+    fn historical_attachments_for_message(
         &self,
-        message_id: String,
-        configuration: &Configuration,
         chat_id: &str,
-        text: &str,
-        images: Vec<PathBuf>,
-    ) -> Result<PreparedAnalysis, String> {
-        Ok(PreparedAnalysis {
-            message_id,
-            prompt: json!({
-                "playerConfirmedConfiguration": {
-                    "game": "Victoria 3",
-                    "version": configuration.game_version,
-                    "activeDlcs": configuration.active_dlcs,
-                },
-                "previousExchangeInThisChat": self.previous_exchange(chat_id)?,
-                "currentPlayerMessage": text,
+        message_id: &str,
+    ) -> Result<Vec<HistoricalAttachmentCandidate>, String> {
+        let mut stmt = self
+            .connection
+            .prepare(
+                "SELECT id, name, mime, byte_count, width, height, created_at_ms, sha256, deleted
+                 FROM attachments
+                 WHERE owner_chat_id=?1 AND message_id=?2
+                 ORDER BY created_at_ms ASC, rowid ASC",
+            )
+            .map_err(failure)?;
+
+        let rows: Vec<(Attachment, String, bool)> = stmt
+            .query_map(params![chat_id, message_id], |row| {
+                Ok((
+                    Attachment {
+                        id: row.get(0)?,
+                        name: row.get(1)?,
+                        mime: row.get(2)?,
+                        bytes: row.get::<_, i64>(3)? as u64,
+                        width: row.get(4)?,
+                        height: row.get(5)?,
+                        created_at_ms: row.get(6)?,
+                        available: false,
+                        preview_data_url: String::new(),
+                    },
+                    row.get::<_, String>(7)?,
+                    row.get::<_, i64>(8)? != 0,
+                ))
             })
-            .to_string(),
-            images,
+            .map_err(failure)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(failure)?;
+
+        let mut candidates = Vec::with_capacity(rows.len());
+        for (attachment, hash, deleted) in rows {
+            if deleted {
+                candidates.push(HistoricalAttachmentCandidate::Unavailable);
+                continue;
+            }
+
+            if self.verified_bytes(&attachment, &hash).is_ok()
+                && let Ok(path) = self.path(&attachment.id, &attachment.mime)
+            {
+                candidates.push(HistoricalAttachmentCandidate::Available(VerifiedImageRef {
+                    id: attachment.id,
+                    name: attachment.name,
+                    mime: attachment.mime,
+                    bytes: attachment.bytes,
+                    width: attachment.width,
+                    height: attachment.height,
+                    created_at_ms: attachment.created_at_ms,
+                    path,
+                }));
+            } else {
+                candidates.push(HistoricalAttachmentCandidate::Unavailable);
+            }
+        }
+
+        Ok(candidates)
+    }
+
+    fn prior_completed_exchanges(
+        &self,
+        campaign_id: &str,
+        chat_id: &str,
+        before_position: Option<(i64, i64)>,
+    ) -> Result<(Vec<HistoricalExchangeCandidate>, usize, usize), String> {
+        let (total_count, total_attachment_count): (i64, i64) = match before_position {
+            Some((ts, rowid)) => self
+                .connection
+                .query_row(
+                    "SELECT count(*),
+                            COALESCE(SUM((SELECT count(*) FROM attachments att WHERE att.owner_chat_id=m.chat_id AND att.message_id=m.id)), 0)
+                     FROM messages m
+                     JOIN chat_analyses a ON a.message_id=m.id
+                     WHERE m.campaign_id=?1 AND m.chat_id=?2 AND a.status='completed'
+                       AND (m.created_at_ms < ?3 OR (m.created_at_ms = ?3 AND m.rowid < ?4))",
+                    params![campaign_id, chat_id, ts, rowid],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .map_err(failure)?,
+            None => self
+                .connection
+                .query_row(
+                    "SELECT count(*),
+                            COALESCE(SUM((SELECT count(*) FROM attachments att WHERE att.owner_chat_id=m.chat_id AND att.message_id=m.id)), 0)
+                     FROM messages m
+                     JOIN chat_analyses a ON a.message_id=m.id
+                     WHERE m.campaign_id=?1 AND m.chat_id=?2 AND a.status='completed'",
+                    params![campaign_id, chat_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .map_err(failure)?,
+        };
+
+        let raw_rows: Vec<(String, i64, String, String, String)> = match before_position {
+            Some((ts, rowid)) => {
+                let mut stmt = self
+                    .connection
+                    .prepare(
+                        "SELECT m.id, m.created_at_ms, m.configuration_id, m.text, a.response
+                         FROM messages m
+                         JOIN chat_analyses a ON a.message_id=m.id
+                         WHERE m.campaign_id=?1 AND m.chat_id=?2 AND a.status='completed'
+                           AND (m.created_at_ms < ?3 OR (m.created_at_ms = ?3 AND m.rowid < ?4))
+                         ORDER BY m.created_at_ms DESC, m.rowid DESC
+                         LIMIT ?5",
+                    )
+                    .map_err(failure)?;
+                stmt.query_map(
+                    params![campaign_id, chat_id, ts, rowid, MAX_HISTORY_SQL_ROWS],
+                    |row| {
+                        Ok((
+                            row.get(0)?,
+                            row.get(1)?,
+                            row.get(2)?,
+                            row.get(3)?,
+                            row.get(4)?,
+                        ))
+                    },
+                )
+                .map_err(failure)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(failure)?
+            }
+            None => {
+                let mut stmt = self
+                    .connection
+                    .prepare(
+                        "SELECT m.id, m.created_at_ms, m.configuration_id, m.text, a.response
+                         FROM messages m
+                         JOIN chat_analyses a ON a.message_id=m.id
+                         WHERE m.campaign_id=?1 AND m.chat_id=?2 AND a.status='completed'
+                         ORDER BY m.created_at_ms DESC, m.rowid DESC
+                         LIMIT ?3",
+                    )
+                    .map_err(failure)?;
+                stmt.query_map(params![campaign_id, chat_id, MAX_HISTORY_SQL_ROWS], |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                })
+                .map_err(failure)?
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(failure)?
+            }
+        };
+
+        let mut loaded_attachments = 0usize;
+        let mut candidates = Vec::with_capacity(raw_rows.len());
+        for (msg_id, created_at_ms, config_id, player_text, assistant_reply) in raw_rows {
+            let cfg = self.configuration_by_id(campaign_id, &config_id)?;
+            let attachments = self.historical_attachments_for_message(chat_id, &msg_id)?;
+            loaded_attachments += attachments.len();
+            candidates.push(HistoricalExchangeCandidate {
+                message_id: msg_id,
+                created_at_ms,
+                configuration: ConfigurationSnapshot::from(&cfg),
+                player_text,
+                assistant_reply,
+                attachments,
+            });
+        }
+
+        let extra_omitted_images =
+            (total_attachment_count as usize).saturating_sub(loaded_attachments);
+        Ok((candidates, total_count as usize, extra_omitted_images))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn prepare_request_with_budget(
+        &self,
+        campaign_id: &str,
+        chat_id: &str,
+        message_id: String,
+        created_at_ms: i64,
+        configuration: &Configuration,
+        text: &str,
+        images: Vec<VerifiedImageRef>,
+        before_position: Option<(i64, i64)>,
+        budget: TokenBudget,
+    ) -> Result<PreparedAnalysis, String> {
+        let current_cfg = ConfigurationSnapshot::from(configuration);
+        let prepared_memory_revision = self.memory_revision(campaign_id)?;
+        let cutoff_ms = before_position.map(|(ts, _)| ts);
+        let knowledge = self.knowledge_snapshot_for_request(campaign_id, cutoff_ms)?;
+        let campaign_context = select_campaign_context(
+            text,
+            &current_cfg,
+            &knowledge,
+            budget.reserved_campaign_context_tokens,
+        );
+
+        let (candidates, total_prior, extra_omitted_images) =
+            self.prior_completed_exchanges(campaign_id, chat_id, before_position)?;
+
+        let assembled = assemble_history_window(
+            budget,
+            &current_cfg,
+            CurrentTurnCandidate {
+                message_id: message_id.clone(),
+                created_at_ms,
+                text: text.to_owned(),
+                attachments: images,
+            },
+            candidates,
+            total_prior,
+            extra_omitted_images,
+        )?;
+
+        let mut evidence_map = SubmittedEvidenceMap::default();
+        evidence_map.insert(
+            EvidenceSource::CurrentMessage,
+            message_id.clone(),
+            VerifiedEvidenceOrigin {
+                observed_at_ms: created_at_ms,
+                configuration_id: configuration.id.clone(),
+                chat_id: chat_id.to_owned(),
+                message_id: message_id.clone(),
+                player_text: Some(text.to_owned()),
+            },
+        );
+        for img in &assembled.current.attachments {
+            evidence_map.insert(
+                EvidenceSource::CurrentImage,
+                img.id.clone(),
+                VerifiedEvidenceOrigin {
+                    observed_at_ms: img.created_at_ms,
+                    configuration_id: configuration.id.clone(),
+                    chat_id: chat_id.to_owned(),
+                    message_id: message_id.clone(),
+                    player_text: None,
+                },
+            );
+        }
+        for ex in &assembled.history {
+            evidence_map.insert(
+                EvidenceSource::HistoricalMessage,
+                ex.message_id.clone(),
+                VerifiedEvidenceOrigin {
+                    observed_at_ms: ex.created_at_ms,
+                    configuration_id: ex.configuration.id.clone(),
+                    chat_id: chat_id.to_owned(),
+                    message_id: ex.message_id.clone(),
+                    player_text: Some(ex.player_text.clone()),
+                },
+            );
+            for img in &ex.attachments {
+                evidence_map.insert(
+                    EvidenceSource::HistoricalImage,
+                    img.id.clone(),
+                    VerifiedEvidenceOrigin {
+                        observed_at_ms: img.created_at_ms,
+                        configuration_id: ex.configuration.id.clone(),
+                        chat_id: chat_id.to_owned(),
+                        message_id: ex.message_id.clone(),
+                        player_text: None,
+                    },
+                );
+            }
+        }
+
+        Ok(PreparedAnalysis {
+            request: AnalysisRequest {
+                campaign_id: campaign_id.to_owned(),
+                chat_id: chat_id.to_owned(),
+                message_id,
+                configuration: current_cfg,
+                campaign_context,
+                history: assembled.history,
+                history_stats: assembled.stats,
+                current: assembled.current,
+            },
+            evidence_map,
+            prepared_memory_revision,
         })
     }
+
     fn record_message(
         &mut self,
         input: SubmitMessage,
         model: Option<&str>,
     ) -> Result<Option<PreparedAnalysis>, String> {
+        let text = validate_submission_input(&input)?;
         let target = &input.target;
-        let text = input.text.trim();
-        if input.text.len() > 16_000 || input.text.contains('\0') {
-            return Err(
-                "A mensagem deve ter até 16.000 bytes e não pode conter caracteres nulos.".into(),
-            );
+        self.analysis_context(&target.campaign_id, &target.chat_id)?;
+        let configuration = self.current_campaign_configuration(&target.campaign_id)?;
+
+        // Recognize a retry before checking whether its draft generation was consumed.
+        if self.is_submission_retry(&input, text, model.is_some())? {
+            return Ok(None);
         }
-        if input.attachment_ids.len() > MAX_ATTACHMENTS
-            || input.attachment_ids.iter().collect::<HashSet<_>>().len()
-                != input.attachment_ids.len()
-        {
-            return Err("Lista de anexos inválida.".into());
-        }
-        let configuration = self.analysis_context(&target.campaign_id, &target.chat_id)?;
-        // Retry of the same explicit submission must not duplicate the message.
+
+        let images = self.validate_submission_draft(&input, text)?;
+        let id = entity_id("message");
+        let timestamp = now();
+        let prepared = if let Some(selected_model) = model {
+            Some(self.prepare_request_with_budget(
+                &target.campaign_id,
+                &target.chat_id,
+                id.clone(),
+                timestamp,
+                &configuration,
+                text,
+                images,
+                None,
+                TokenBudget::for_model(selected_model),
+            )?)
+        } else {
+            None
+        };
+
+        self.write_message(&input, &id, &configuration.id, text, model, timestamp)?;
+
+        Ok(prepared)
+    }
+
+    fn is_submission_retry(
+        &self,
+        input: &SubmitMessage,
+        text: &str,
+        request_analysis: bool,
+    ) -> Result<bool, String> {
+        let target = &input.target;
         let existing: Option<(String, String, bool)> = self
             .connection
             .query_row(
@@ -226,16 +597,27 @@ impl Store {
             )
             .optional()
             .map_err(failure)?;
-        if let Some((id, stored_text, analyzed)) = existing {
-            let rows = self.scoped_rows(None, Some(&target.chat_id), Some(&id))?;
-            if analyzed == model.is_some()
-                && stored_text == text
-                && same_ids(&rows, &input.attachment_ids)
-            {
-                return Ok(None);
-            }
+
+        let Some((id, stored_text, analyzed)) = existing else {
+            return Ok(false);
+        };
+        let rows = self.scoped_rows(None, Some(&target.chat_id), Some(&id))?;
+        if analyzed != request_analysis
+            || stored_text != text
+            || !same_ids(&rows, &input.attachment_ids)
+        {
             return Err("Esta versão do rascunho já foi registrada com outro conteúdo.".into());
         }
+
+        Ok(true)
+    }
+
+    fn validate_submission_draft(
+        &self,
+        input: &SubmitMessage,
+        text: &str,
+    ) -> Result<Vec<VerifiedImageRef>, String> {
+        let target = &input.target;
         self.validate_draft(target)?;
         let rows = self.scoped_rows(None, Some(&target.chat_id), None)?;
         if !same_ids(&rows, &input.attachment_ids) {
@@ -243,37 +625,62 @@ impl Store {
                 "Os anexos mudaram. Revise as capturas antes de registrar a mensagem.".into(),
             );
         }
+
         if text.is_empty() && rows.is_empty() {
             return Err("Escreva uma mensagem ou adicione uma captura.".into());
         }
-        let images = self.verified_paths(&rows)?;
-        let id = entity_id("message");
-        let prepared = if model.is_some() {
-            Some(self.prepare_request(id.clone(), &configuration, &target.chat_id, text, images)?)
-        } else {
-            None
-        };
+
+        self.verified_image_refs(&rows)
+    }
+
+    fn write_message(
+        &mut self,
+        input: &SubmitMessage,
+        id: &str,
+        configuration_id: &str,
+        text: &str,
+        model: Option<&str>,
+        timestamp: i64,
+    ) -> Result<(), String> {
+        let target = &input.target;
         let tx = self.connection.transaction().map_err(failure)?;
-        let changed = tx.execute("UPDATE chats SET draft='', revision=revision+1, draft_generation=draft_generation+1 WHERE id=?1 AND campaign_id=?2 AND revision=?3 AND draft_generation=?4", params![target.chat_id,target.campaign_id,input.revision,target.generation]).map_err(failure)?;
+        let changed = tx
+            .execute(
+                "UPDATE chats SET draft='', revision=revision+1, draft_generation=draft_generation+1 WHERE id=?1 AND campaign_id=?2 AND revision=?3 AND draft_generation=?4",
+                params![
+                    target.chat_id,
+                    target.campaign_id,
+                    input.revision,
+                    target.generation
+                ],
+            )
+            .map_err(failure)?;
         if changed != 1 {
             return Err("O rascunho foi alterado. Reabra o chat e revise a mensagem.".into());
         }
+
         tx.execute(
             "INSERT INTO messages VALUES (?1,?2,?3,?4,?5,?6,'local_only',?7)",
             params![
                 id,
                 target.campaign_id,
                 target.chat_id,
-                configuration.id,
+                configuration_id,
                 target.generation,
                 text,
-                now()
+                timestamp
             ],
         )
         .map_err(failure)?;
+
         for attachment in &input.attachment_ids {
-            tx.execute("UPDATE attachments SET message_id=?1 WHERE id=?2 AND owner_chat_id=?3 AND message_id IS NULL AND deleted=0", params![id,attachment,target.chat_id]).map_err(failure)?;
+            tx.execute(
+                "UPDATE attachments SET message_id=?1 WHERE id=?2 AND owner_chat_id=?3 AND message_id IS NULL AND deleted=0",
+                params![id, attachment, target.chat_id],
+            )
+            .map_err(failure)?;
         }
+
         if let Some(model) = model {
             tx.execute(
                 "INSERT INTO chat_analyses (message_id, model, status) VALUES (?1,?2,'pending')",
@@ -281,18 +688,8 @@ impl Store {
             )
             .map_err(failure)?;
         }
-        tx.commit().map_err(failure)?;
-        Ok(prepared)
-    }
 
-    fn previous_exchange(&self, chat_id: &str) -> Result<Option<Value>, String> {
-        self.connection.query_row(
-            "SELECT m.text, substr(a.response, 1, 4000) FROM messages m
-             JOIN chat_analyses a ON a.message_id=m.id WHERE m.chat_id=?1 AND a.status='completed'
-             ORDER BY m.created_at_ms DESC, m.rowid DESC LIMIT 1",
-            [chat_id],
-            |row| Ok(json!({"playerMessage": row.get::<_, String>(0)?, "assistantResponse": row.get::<_, String>(1)?})),
-        ).optional().map_err(failure)
+        tx.commit().map_err(failure)
     }
 
     pub(crate) fn chat_analysis(
@@ -301,12 +698,23 @@ impl Store {
         chat_id: &str,
         message_id: &str,
     ) -> Result<ChatAnalysis, String> {
-        self.connection.query_row(
-            "SELECT a.status, a.model, a.response, a.detail FROM chat_analyses a JOIN messages m ON m.id=a.message_id
-             WHERE m.id=?1 AND m.campaign_id=?2 AND m.chat_id=?3",
-            params![message_id, campaign_id, chat_id],
-            |row| Ok(ChatAnalysis { status: row.get(0)?, model: row.get(1)?, text: row.get(2)?, detail: row.get(3)? }),
-        ).optional().map_err(failure)?.ok_or("Análise indisponível neste chat.".into())
+        self.connection
+            .query_row(
+                "SELECT a.status, a.model, a.response, a.detail FROM chat_analyses a JOIN messages m ON m.id=a.message_id
+                 WHERE m.id=?1 AND m.campaign_id=?2 AND m.chat_id=?3",
+                params![message_id, campaign_id, chat_id],
+                |row| {
+                    Ok(ChatAnalysis {
+                        status: row.get(0)?,
+                        model: row.get(1)?,
+                        text: row.get(2)?,
+                        detail: row.get(3)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(failure)?
+            .ok_or("Análise indisponível neste chat.".into())
     }
 
     pub(crate) fn finish_chat_analysis(
@@ -316,13 +724,47 @@ impl Store {
         response: &str,
         detail: &str,
     ) -> Result<(), String> {
-        self.connection.execute(
-            "UPDATE chat_analyses SET status=?2, response=?3, detail=?4 WHERE message_id=?1 AND status='pending'",
-            params![message_id, status, response, detail],
-        ).map_err(failure)?;
+        self.connection
+            .execute(
+                "UPDATE chat_analyses SET status=?2, response=?3, detail=?4 WHERE message_id=?1 AND status='pending'",
+                params![message_id, status, response, detail],
+            )
+            .map_err(failure)?;
+        Ok(())
+    }
+
+    pub(crate) fn update_chat_analysis_detail(
+        &self,
+        message_id: &str,
+        detail: &str,
+    ) -> Result<(), String> {
+        self.connection
+            .execute(
+                "UPDATE chat_analyses SET detail=?2 WHERE message_id=?1",
+                params![message_id, detail],
+            )
+            .map_err(failure)?;
         Ok(())
     }
 }
+
+fn validate_submission_input(input: &SubmitMessage) -> Result<&str, String> {
+    if input.text.len() > MAX_TEXT_SAFETY_BYTES || input.text.contains('\0') {
+        return Err(
+            "A mensagem excedeu o limite local de texto ou não pode conter caracteres nulos."
+                .into(),
+        );
+    }
+
+    if input.attachment_ids.len() > MAX_ATTACHMENTS
+        || input.attachment_ids.iter().collect::<HashSet<_>>().len() != input.attachment_ids.len()
+    {
+        return Err("Lista de anexos inválida.".into());
+    }
+
+    Ok(input.text.trim())
+}
+
 fn same_ids(rows: &[(Attachment, String)], ids: &[String]) -> bool {
     rows.len() == ids.len() && rows.iter().all(|(item, _)| ids.contains(&item.id))
 }

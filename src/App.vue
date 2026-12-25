@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from "vue";
 import { getAppInfo, isDesktop, type AppInfo } from "./lib/desktop";
-import CompactOverlay from "./components/CompactOverlay.vue";
-import FloatingIcon from "./components/FloatingIcon.vue";
+import CompactOverlay from "./components/overlay/CompactOverlay.vue";
+import FloatingIcon from "./components/overlay/FloatingIcon.vue";
 
 const iconSurface = new URLSearchParams(window.location.search).get("surface") === "icon";
 const desktop = isDesktop();
@@ -13,7 +13,9 @@ onMounted(async () => {
     document.documentElement.classList.add("native-overlay");
     return;
   }
+
   if (!desktop) return;
+
   try {
     info.value = await getAppInfo();
     if (info.value.overlayTransparent) {

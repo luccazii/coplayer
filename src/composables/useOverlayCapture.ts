@@ -1,0 +1,150 @@
+import { computed, onUnmounted, ref, type Ref } from "vue";
+import type { UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import type { AttachmentPolicy } from "../lib/attachments";
+import { chatCapture, type ChatCaptureEvent, type DraftTarget, type Workspace } from "../lib/campaigns";
+import type { AppInfo } from "../lib/desktop";
+import { platformStatus, type PlatformStatus } from "../lib/platform";
+
+interface CaptureContext {
+  workspace: Ref<Workspace | null>;
+  target: Readonly<Ref<DraftTarget | null>>;
+  error: Ref<string>;
+  notice: Ref<string>;
+}
+
+export function useOverlayCapture(
+  props: { desktop: boolean; info: AppInfo | null },
+  { workspace, target, error, notice }: CaptureContext,
+) {
+  const platform = ref<PlatformStatus | null>(null);
+  const policy = ref<AttachmentPolicy | null>(null);
+  let platformRevision = 0;
+  let disposed = false;
+  const subscriptions: UnlistenFn[] = [];
+
+  const atAttachmentLimit = computed(
+    () => !policy.value || (workspace.value?.attachments.length ?? 0) >= policy.value.maxAttachments,
+  );
+  const captureStatusReady = computed(
+    () =>
+      !!platform.value?.supported &&
+      !!platform.value.permissionGranted &&
+      (platform.value.captureMode === "display" || !!platform.value.selected),
+  );
+  const canCaptureNow = computed(
+    () => props.desktop && captureStatusReady.value && !!target.value && !atAttachmentLimit.value,
+  );
+
+  const windowLabel = computed(() => {
+    const name = platform.value?.selected?.appName ?? "";
+    if (platform.value?.autoDetected) return `${name} · automático`;
+
+    return name;
+  });
+
+  const captureStatusLabel = computed(() => {
+    if (props.info?.platform === "linux") return "Captura Linux pendente";
+
+    if (!platform.value?.supported) return "Selecionar janela";
+
+    if (!platform.value.permissionGranted) return "Permitir captura de tela";
+
+    if (platform.value.captureMode === "display") return "Monitor inteiro";
+
+    if (platform.value.selected) return windowLabel.value;
+
+    return "Selecionar janela";
+  });
+
+  const cameraTooltip = computed(() => {
+    if (!props.desktop || !platform.value?.supported) {
+      return "Configurar captura nas configurações (⚙)";
+    }
+
+    if (!platform.value.permissionGranted) {
+      return "Configurar permissão de captura (⚙)";
+    }
+
+    if (atAttachmentLimit.value) {
+      return "Limite de capturas atingido neste rascunho";
+    }
+
+    if (platform.value.captureMode === "display") {
+      return "Capturar monitor inteiro (Coplayer oculto) (⌘⇧9)";
+    }
+
+    if (platform.value.selected) {
+      return `Capturar ${windowLabel.value} (⌘⇧9)`;
+    }
+
+    return "Configurar janela de captura (⚙)";
+  });
+
+  function rememberCapture({ target: origin, attachment }: ChatCaptureEvent) {
+    const current = target.value;
+    if (
+      !workspace.value || !current || current.chatId !== origin.chatId ||
+      current.campaignId !== origin.campaignId || current.generation !== origin.generation
+    ) {
+      notice.value = "Captura salva no chat de origem. A conversa atual não foi alterada.";
+      return;
+    }
+
+    const attachments = workspace.value.attachments;
+    if (!attachments.some((item) => item.id === attachment.id)) attachments.push(attachment);
+
+    notice.value = "Captura adicionada ao rascunho. Nenhuma análise foi iniciada.";
+  }
+
+  async function captureDraft() {
+    if (!target.value) return;
+
+    const destination = { ...target.value };
+    rememberCapture({ target: destination, attachment: await chatCapture(destination) });
+  }
+
+  async function refreshPlatform() {
+    if (!props.desktop || disposed) return;
+
+    const revision = ++platformRevision;
+    try {
+      const status = await platformStatus();
+      if (!disposed && revision === platformRevision) platform.value = status;
+    } catch (cause) {
+      if (!disposed && revision === platformRevision) error.value = String(cause);
+    }
+  }
+
+  function releaseSubscriptions() {
+    for (const stop of subscriptions.splice(0)) stop();
+  }
+
+  async function listenForOverlayEvents() {
+    const webview = getCurrentWebviewWindow();
+    const listeners = [
+      () => webview.listen<ChatCaptureEvent>("chat-capture", (event) => rememberCapture(event.payload)),
+      () => webview.listen<string>("chat-capture-error", (event) => { error.value = event.payload; }),
+      () => webview.listen<string>("platform-error", (event) => { error.value = event.payload; }),
+      () => webview.listen("platform-updated", () => { void refreshPlatform(); }),
+    ];
+
+    for (const listen of listeners) {
+      const stop = await listen();
+      if (disposed) return stop();
+
+      subscriptions.push(stop);
+    }
+  }
+
+  onUnmounted(() => {
+    disposed = true;
+    releaseSubscriptions();
+  });
+
+  return {
+    platform, policy, captureStatusReady, captureStatusLabel, cameraTooltip,
+    atAttachmentLimit, canCaptureNow, captureDraft, refreshPlatform,
+    listenForOverlayEvents, releaseSubscriptions,
+  };
+}

@@ -1,22 +1,229 @@
 import type { Attachment } from "./attachments";
 import { invoke } from "@tauri-apps/api/core";
-export interface Campaign { id: string; name: string; createdAtMs: number }
+
+export interface Campaign {
+  id: string;
+  name: string;
+  createdAtMs: number;
+}
+
 export interface Configuration {
-  id: string; campaignId: string; gameVersion: string; activeDlcs: string[];
-  dlcsConfirmed: boolean; noDlcsConfirmed: boolean; source: "player"; createdAtMs: number;
+  id: string;
+  campaignId: string;
+  gameVersion: string;
+  activeDlcs: string[];
+  dlcsConfirmed: boolean;
+  noDlcsConfirmed: boolean;
+  source: "player";
+  createdAtMs: number;
 }
+
 export interface Chat {
-  id: string; campaignId: string; configurationId: string; title: string;
-  draft: string; revision: number; draftGeneration: number; createdAtMs: number;
+  id: string;
+  campaignId: string;
+  configurationId: string;
+  title: string;
+  draft: string;
+  revision: number;
+  draftGeneration: number;
+  createdAtMs: number;
 }
+
+export interface MemoryProvenance {
+  sourceKind: "player" | "statement" | "observation" | "inference" | "correction";
+  evidenceSource: string;
+  evidenceId: string | null;
+  observedAtMs: number;
+  observedInGameDate: string | null;
+  configurationId: string;
+  gameVersion: string;
+  activeDlcs: string[];
+  configurationMatchesCurrent: boolean;
+  isStale: boolean;
+  needsReevaluation: boolean;
+  correctedFromValue: string | null;
+  replacesId: string | null;
+}
+
+export interface MemoryRecordView {
+  id: string;
+  targetKind: "item" | "observation";
+  concept: string;
+  key: string;
+  label: string;
+  displayValue: string;
+  rawValue: unknown;
+  valueType: string;
+  unit: string | null;
+  targetMetric: string | null;
+  targetDeadline: string | null;
+  relatedObjectiveKey: string | null;
+  status: "active" | "current" | "historical" | "corrected" | "superseded";
+  provenance: MemoryProvenance;
+}
+
+export interface PendingConfirmationView {
+  id: string;
+  chatId: string;
+  messageId: string;
+  concept: string;
+  key: string;
+  label: string;
+  displayValue: string;
+  unit: string | null;
+  targetMetric: string | null;
+  targetDeadline: string | null;
+  reason: string;
+  rationale: string;
+  evidenceSource: string;
+  evidenceId: string;
+  observedAtMs: number;
+  gameVersion: string;
+  createdAtMs: number;
+}
+
+export interface CampaignSummaryView {
+  country: MemoryRecordView | null;
+  inGameDate: MemoryRecordView | null;
+  mainObjective: MemoryRecordView | null;
+  objectives: MemoryRecordView[];
+  priorities: string[];
+  priorityRecord: MemoryRecordView | null;
+  confirmedTargets: MemoryRecordView[];
+  knownSituation: MemoryRecordView[];
+  decisions: MemoryRecordView[];
+  openQuestions: MemoryRecordView[];
+  updatedAtMs: number;
+}
+
+export interface CampaignMemoryView {
+  campaignId: string;
+  memoryRevision: number;
+  summary: CampaignSummaryView;
+  pendingConfirmations: PendingConfirmationView[];
+  historicalRecords: MemoryRecordView[];
+}
+
+export interface CampaignMemoryUpdatedEvent {
+  campaignId: string;
+  chatId: string;
+  messageId: string;
+}
+
 export interface Workspace {
-  campaigns: Campaign[]; campaignId: string | null; chatId: string | null;
-  chats: Chat[]; configuration: Configuration | null; attachments: Attachment[]; messages: LocalMessage[];
+  campaigns: Campaign[];
+  campaignId: string | null;
+  chatId: string | null;
+  chats: Chat[];
+  configuration: Configuration | null;
+  memory?: CampaignMemoryView | null;
+  attachments: Attachment[];
+  messages: LocalMessage[];
 }
+
 export interface NewCampaign {
-  name: string; gameVersion: string; activeDlcs: string[];
-  dlcsConfirmed: boolean; noDlcsConfirmed: boolean;
+  name: string;
+  gameVersion: string;
+  activeDlcs: string[];
+  dlcsConfirmed: boolean;
+  noDlcsConfirmed: boolean;
 }
+
+export interface CorrectMemoryInput {
+  campaignId: string;
+  targetKind: "item" | "observation";
+  recordId: string;
+  newValue: string;
+  unit?: string | null;
+}
+
+export interface UpdateCampaignConfiguration {
+  campaignId: string;
+  gameVersion: string;
+  activeDlcs: string[];
+  dlcsConfirmed: boolean;
+  noDlcsConfirmed: boolean;
+}
+
+export interface BranchCampaignInput {
+  sourceCampaignId: string;
+  copyObjectives: boolean;
+  campaign: NewCampaign;
+}
+
+export interface DraftTarget {
+  campaignId: string;
+  chatId: string;
+  generation: number;
+}
+
+export interface LocalMessage {
+  id: string;
+  campaignId: string;
+  chatId: string;
+  configurationId: string;
+  text: string;
+  status: "local_only" | "analysis_requested";
+  createdAtMs: number;
+  attachmentCount: number;
+  analysis: ChatAnalysis | null;
+}
+
+export interface ChatAnalysis {
+  status: "pending" | "starting" | "running" | "cancelling" | "completed" | "cancelled" | "failed";
+  model: string;
+  text: string;
+  detail: string;
+}
+
+export interface ChatCaptureEvent {
+  target: DraftTarget;
+  attachment: Attachment;
+}
+
+export interface SubmitMessage {
+  target: DraftTarget;
+  revision: number;
+  text: string;
+  attachmentIds: string[];
+}
+
+export interface MessageTarget {
+  campaignId: string;
+  chatId: string;
+  messageId: string;
+}
+
+export type ChatSubmission =
+  | { kind: "draft"; message: SubmitMessage }
+  | { kind: "saved"; message: MessageTarget };
+
+const sourceLabels: Record<string, string> = {
+  player: "Confirmado pelo jogador",
+  statement: "Declaração do jogador",
+  observation: "Observação visual",
+  inference: "Inferência",
+  correction: "Corrigido pelo jogador",
+};
+
+const reasonLabels: Record<string, string> = {
+  goal_target_requires_confirmation: "Meta proposta requer confirmação de indicador e prazo",
+  priority_change_requires_confirmation: "Alteração de prioridades requer confirmação",
+  goal_conflict: "Conflito entre objetivos requer decisão do jogador",
+  country_change_requires_confirmation: "Mudança de país requer confirmação",
+  uncertain_reading: "Leitura incerta na captura",
+  suggestion_requires_confirmation: "Sugestão do copiloto aguarda confirmação",
+  stale_conflict: "Conflito com atualização mais recente da campanha",
+};
+
+export function formatSourceKind(sourceKind: string): string {
+  return sourceLabels[sourceKind] ?? "Registro local";
+}
+
+export function formatConfirmationReason(reason: string): string {
+  return reasonLabels[reason] ?? "Aguardando confirmação do jogador";
+}
+
 export const campaignWorkspace = () => invoke<Workspace>("campaign_workspace");
 export const campaignCreate = (input: NewCampaign) => invoke<Workspace>("campaign_create", { input });
 export const campaignSelect = (campaignId: string) => invoke<Workspace>("campaign_select", { campaignId });
@@ -25,30 +232,30 @@ export const chatSelect = (campaignId: string, chatId: string) => invoke<Workspa
 export const chatSaveDraft = (campaignId: string, chatId: string, revision: number, draft: string) =>
   invoke<Workspace>("chat_save_draft", { campaignId, chatId, revision, draft });
 
-export interface DraftTarget { campaignId: string; chatId: string; generation: number }
-export interface LocalMessage {
-  id: string; campaignId: string; chatId: string; configurationId: string;
-  text: string; status: "local_only" | "analysis_requested"; createdAtMs: number; attachmentCount: number;
-  analysis: ChatAnalysis | null;
-}
-export interface ChatAnalysis {
-  status: "pending" | "starting" | "running" | "cancelling" | "completed" | "cancelled" | "failed";
-  model: string;
-  text: string;
-  detail: string;
-}
-export interface ChatCaptureEvent { target: DraftTarget; attachment: Attachment }
 export const chatCapture = (target: DraftTarget) => invoke<Attachment>("chat_capture", { target });
 export const chatRemoveAttachment = (target: DraftTarget, id: string) => invoke<Workspace>("chat_remove_attachment", { target, id });
-export const chatSubmitMessage = (target: DraftTarget, revision: number, text: string, attachmentIds: string[]) =>
-  invoke<Workspace>("chat_submit_message", { input: { target, revision, text, attachmentIds } });
-export const chatSend = (target: DraftTarget, revision: number, text: string, attachmentIds: string[], model: string) =>
-  invoke<Workspace>("chat_send", { source: { kind: "draft", message: { target, revision, text, attachmentIds } }, model });
-export const chatSendSaved = (campaignId: string, chatId: string, messageId: string, model: string) =>
-  invoke<Workspace>("chat_send", { source: { kind: "saved", message: { campaignId, chatId, messageId } }, model });
+export const chatSubmitMessage = (input: SubmitMessage) =>
+  invoke<Workspace>("chat_submit_message", { input });
+export const chatSend = (source: ChatSubmission, model: string) =>
+  invoke<Workspace>("chat_send", { source, model });
 export const chatAnalysisStatus = (campaignId: string, chatId: string, messageId: string) =>
   invoke<ChatAnalysis>("chat_analysis_status", { campaignId, chatId, messageId });
 export const chatCancelAnalysis = (campaignId: string, chatId: string, messageId: string) =>
   invoke<void>("chat_cancel_analysis", { campaignId, chatId, messageId });
 export const chatMessageAttachments = (campaignId: string, chatId: string, messageId: string) =>
   invoke<Attachment[]>("chat_message_attachments", { campaignId, chatId, messageId });
+
+export const campaignResolveConfirmation = (
+  campaignId: string,
+  confirmationId: string,
+  confirm: boolean,
+) => invoke<Workspace>("campaign_resolve_confirmation", { campaignId, confirmationId, confirm });
+
+export const campaignCorrectMemory = (input: CorrectMemoryInput) =>
+  invoke<Workspace>("campaign_correct_memory", { input });
+
+export const campaignUpdateConfiguration = (input: UpdateCampaignConfiguration) =>
+  invoke<Workspace>("campaign_update_configuration", { input });
+
+export const campaignBranchFromSave = (input: BranchCampaignInput) =>
+  invoke<Workspace>("campaign_branch_from_save", { input });
