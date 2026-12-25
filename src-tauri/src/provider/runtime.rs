@@ -1,6 +1,6 @@
 use super::{ModelOption, ProviderState, ProviderStatus, Rpc, auth::update_account};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -147,7 +147,7 @@ async fn start_inner(app: &AppHandle, state: &ProviderState, epoch: u64) -> Resu
     }
     fs::write(home.join("config.toml"), include_str!("runtime.toml"))
         .map_err(|_| "Falha ao preparar configuração isolada.".to_string())?;
-    let (rpc, mut events) = Rpc::spawn(&binary, &home, &workspace)?;
+    let (rpc, events) = Rpc::spawn(&binary, &home, &workspace)?;
     {
         let mut inner = state.inner.lock().await;
         if inner.epoch != epoch {
@@ -156,100 +156,7 @@ async fn start_inner(app: &AppHandle, state: &ProviderState, epoch: u64) -> Resu
         }
         inner.rpc = Some(rpc.clone());
     }
-    let shared = state.inner.clone();
-    tokio::spawn(async move {
-        while let Some(event) = events.recv().await {
-            let mut inner = shared.lock().await;
-            if inner.epoch != epoch {
-                return;
-            }
-            let method = event.get("method").and_then(Value::as_str).unwrap_or("");
-            let params = &event["params"];
-            let mut shutdown = false;
-            match method {
-                "coplayer/disconnected" => {
-                    inner.status.runtime = "failed".into();
-                    inner.status.authenticated = false;
-                    inner.status.login_pending = false;
-                    inner.status.login_url = None;
-                    inner.login_id = None;
-                    inner.status.message =
-                        "Runtime desconectado. Inicie novamente; pedidos não são reenviados."
-                            .into();
-                    if let Some(analysis) = inner
-                        .status
-                        .analysis
-                        .as_mut()
-                        .filter(|analysis| analysis.active())
-                    {
-                        analysis.fail("Runtime desconectado; a análise não foi concluída.");
-                    }
-                }
-                "account/updated" => {
-                    inner.status.authenticated = params["authMode"].as_str() == Some("chatgpt");
-                    if inner.status.authenticated {
-                        inner.status.login_pending = false;
-                        inner.status.login_url = None;
-                        inner.login_id = None;
-                    }
-                    inner.status.plan = params["planType"].as_str().map(str::to_string);
-                    inner.status.message = if inner.status.authenticated {
-                        "Assinatura conectada; acesso ao modelo ainda precisa da análise real."
-                    } else {
-                        "Assinatura desconectada. Conecte novamente."
-                    }
-                    .into();
-                }
-                "account/login/completed" => {
-                    if inner.login_id.as_deref() == params["loginId"].as_str() {
-                        inner.status.login_pending = false;
-                        inner.status.login_url = None;
-                        inner.login_id = None;
-                        if params["success"].as_bool() != Some(true) {
-                            inner.status.message =
-                                "Login não concluído. Você pode tentar novamente.".into();
-                        }
-                    }
-                }
-                "coplayer/toolRejected" => {
-                    shutdown = true;
-                    inner.status.message =
-                        "O runtime solicitou uma ferramenta; a solicitação foi recusada.".into();
-                }
-                _ => {
-                    if let Some(analysis) = inner.status.analysis.as_mut() {
-                        analysis.apply(method, params);
-                        shutdown = analysis.requires_shutdown;
-                    }
-                }
-            }
-            if shutdown {
-                inner.status.runtime = "failed".into();
-                inner.status.authenticated = false;
-                inner.status.login_pending = false;
-                inner.status.login_url = None;
-                inner.login_id = None;
-                inner.status.message = "Runtime encerrado após exceder limites da prova ou solicitar ferramenta não permitida.".into();
-                if let Some(analysis) = inner
-                    .status
-                    .analysis
-                    .as_mut()
-                    .filter(|analysis| analysis.active())
-                {
-                    analysis
-                        .fail("A prova foi interrompida por um limite local; não houve conclusão.");
-                }
-                inner.finish_analysis();
-                let child = inner.rpc.take();
-                drop(inner);
-                if let Some(child) = child {
-                    child.stop().await;
-                }
-                return;
-            }
-            inner.finish_analysis();
-        }
-    });
+    tokio::spawn(super::events::consume(state.inner.clone(), epoch, events));
     rpc.request("initialize", json!({"clientInfo":{"name":"coplayer","title":"Coplayer","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":false}})).await?;
     rpc.notify("initialized").await?;
     let account = rpc
