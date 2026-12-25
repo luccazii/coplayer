@@ -76,6 +76,13 @@ Testes automatizados focam regras e contratos; simuladores servem a cenários de
 
 ## Registro de execução
 
+### Vue overlay refactoring · PR #33
+
+- [Vue checklist](plano-refatoracao.md#vue-progress--pr-33). Campaign creation now waits for the same draft save as chat and campaign selection. A failed save leaves the form open with an error. The IPC adapter keeps the original draft and saved payloads.
+- Manual refreshes invalidate a pending read and coalesce into a single follow-up. Analysis results belong to the workspace snapshot that started the read. The card and history follow streaming only when already near the bottom. Each listener is released on setup failure or unmount, including late registrations.
+- `npm run test:overlay` passed 23 tests using the mounted Vue components, simulated Tauri IPC and controlled timers. The suite checks both capture modes, permissions and limits at the dispatch boundary. Native capture remains pending.
+- In the isolated macOS app, an unsaved draft survived creation of a second synthetic campaign. The new chat started empty and the original text returned when the first campaign was selected. The frontend build, Rust checks, 48 Rust tests, 7 Markdown tests and desktop bundle verification passed again.
+
 ### Rust refactoring · PR #32
 
 - [Resumable checklist and evidence](plano-refatoracao.md#rust-progress--pr-32). The draft/saved decision stays inside the provider reservation. Replay detection precedes generation validation. The transaction still covers the draft, message, attachment links and optional request. Chat progress and cancellation share the same scope and ID check.
