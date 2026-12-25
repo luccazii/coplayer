@@ -1,5 +1,10 @@
 use super::*;
+#[cfg(unix)]
+use serde_json::Value;
+use serde_json::json;
 use std::sync::Mutex as SyncMutex;
+#[cfg(unix)]
+use std::{fs, path::PathBuf};
 
 #[test]
 fn preparation_rejects_busy_and_invalid_model_before_running_callback() {
@@ -161,7 +166,7 @@ fn no_job_does_not_replace_analysis_or_keep_reservation() {
             state.chat_progress("message-1").await.unwrap().status,
             "completed"
         );
-        stop_inner(&state).await;
+        state.shutdown().await;
     });
 }
 
@@ -199,7 +204,7 @@ fn cancellation_matches_scope_and_id_and_waits_for_terminal_confirmation() {
         assert_eq!(analysis.status, "cancelling");
         assert!(outcomes.lock().unwrap().is_empty());
         let old_epoch = state.inner.lock().await.epoch;
-        stop_inner(&state).await;
+        state.shutdown().await;
         assert_eq!(*outcomes.lock().unwrap(), ["cancelled"]);
         assert_eq!(state.inner.lock().await.epoch, old_epoch + 1);
         assert_eq!(
@@ -271,7 +276,7 @@ while IFS= read -r line; do :; done
             "completed"
         );
         assert_eq!(*outcomes.lock().unwrap(), ["completed"]);
-        stop_inner(&state).await;
+        state.shutdown().await;
     });
 }
 
