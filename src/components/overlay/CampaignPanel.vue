@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import type { Campaign, Configuration } from "../../lib/campaigns";
+import { computed } from "vue";
+import type { Campaign, CampaignMemoryView, Configuration } from "../../lib/campaigns";
 import OverlayIcons from "./OverlayIcons.vue";
 
 interface Props {
@@ -8,6 +9,7 @@ interface Props {
   campaigns: Campaign[];
   activeCampaign: Campaign | null;
   configuration?: Configuration | null;
+  memory?: CampaignMemoryView | null;
   captureStatusReady: boolean;
   captureStatusLabel: string;
   cameraTooltip: string;
@@ -22,7 +24,27 @@ const emit = defineEmits<{
   createCampaign: [];
   selectCampaign: [id: string];
   openSettings: [];
+  openMemory: [];
+  editConfiguration: [];
 }>();
+
+const summary = computed(() => props.memory?.summary ?? null);
+const compactIndicators = computed(() => summary.value?.knownSituation.slice(0, 4) ?? []);
+const pendingCount = computed(() => props.memory?.pendingConfirmations.length ?? 0);
+const hasAnyFacts = computed(() => {
+  const s = summary.value;
+  if (!s) return false;
+
+  return (
+    !!s.country ||
+    !!s.inGameDate ||
+    !!s.mainObjective ||
+    s.priorities.length > 0 ||
+    s.knownSituation.length > 0 ||
+    s.decisions.length > 0 ||
+    s.openQuestions.length > 0
+  );
+});
 
 function toggleCampaignMenu() {
   if (!props.activeCampaign) return emit("createCampaign");
@@ -123,6 +145,69 @@ function formatIndex(index: number): string {
       </div>
 
       <p class="origin-note">Origem: informada pelo jogador</p>
+
+      <div class="memory-compact">
+        <div class="memory-compact-head">
+          <p class="section-label">MEMÓRIA DA CAMPANHA</p>
+          <span v-if="pendingCount" class="pending-pill">{{ pendingCount }} pendente(s)</span>
+        </div>
+
+        <template v-if="hasAnyFacts && summary">
+          <p v-if="summary.country || summary.inGameDate" class="memory-line">
+            <strong>{{ summary.country?.displayValue ?? "País não informado" }}</strong>
+            <template v-if="summary.inGameDate"> · {{ summary.inGameDate.displayValue }}</template>
+          </p>
+
+          <div v-if="summary.mainObjective" class="memory-sub">
+            <span class="memory-sub-label">Objetivo principal</span>
+            <p class="memory-line">{{ summary.mainObjective.displayValue }}</p>
+          </div>
+
+          <div v-if="summary.priorities.length" class="memory-sub">
+            <span class="memory-sub-label">Prioridades</span>
+            <ol class="dlc-items">
+              <li v-for="(prio, idx) in summary.priorities" :key="prio">
+                <span class="dlc-idx">{{ formatIndex(idx) }}</span>
+                <span class="dlc-text">{{ prio }}</span>
+              </li>
+            </ol>
+          </div>
+
+          <div v-if="compactIndicators.length" class="memory-sub">
+            <span class="memory-sub-label">Situação conhecida</span>
+            <ul class="indicator-list">
+              <li v-for="ind in compactIndicators" :key="ind.id" class="indicator-row">
+                <span class="ind-label">{{ ind.label }}</span>
+                <span class="ind-val">
+                  {{ ind.displayValue }}
+                  <span v-if="ind.provenance.sourceKind === 'correction'" class="ind-tag">corrigido</span>
+                  <span v-else-if="ind.provenance.needsReevaluation" class="ind-tag warn">reavaliar</span>
+                </span>
+              </li>
+            </ul>
+          </div>
+        </template>
+        <p v-else class="config-muted">Nenhum fato confirmado ainda.</p>
+
+        <div class="memory-actions">
+          <button
+            type="button"
+            class="memory-link-btn"
+            :disabled="busy || !desktop"
+            @click="emit('openMemory')"
+          >
+            Ver memória completa
+          </button>
+          <button
+            type="button"
+            class="memory-link-btn subtle"
+            :disabled="busy || !desktop"
+            @click="emit('editConfiguration')"
+          >
+            Versão / DLCs
+          </button>
+        </div>
+      </div>
     </div>
     <div v-else class="config-body">
       <p class="config-muted">
@@ -368,5 +453,104 @@ function formatIndex(index: number): string {
 
 .full-btn {
   width: 100%;
+}
+.memory-compact {
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.memory-compact-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.memory-compact-head .section-label {
+  margin: 0;
+}
+.pending-pill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  color: #fde68a;
+  font-size: 10px;
+}
+.memory-sub {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.memory-sub-label {
+  font-size: 10px;
+  color: #7c929e;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+}
+.memory-line {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #e2eaee;
+}
+.indicator-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.indicator-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12px;
+}
+.ind-label {
+  color: #9fb0b8;
+}
+.ind-val {
+  color: #f1f5f7;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.ind-tag {
+  margin-left: 4px;
+  padding: 1px 5px;
+  border-radius: 6px;
+  font-size: 9px;
+  background: rgba(45, 168, 255, 0.18);
+  color: #7dd3fc;
+}
+.ind-tag.warn {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fde68a;
+}
+.memory-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+.memory-link-btn {
+  padding: 5px 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  background: rgba(45, 168, 255, 0.12);
+  color: #bae6fd;
+  font-size: 11px;
+}
+.memory-link-btn:hover:not(:disabled) {
+  background: rgba(45, 168, 255, 0.22);
+}
+.memory-link-btn.subtle {
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: #cbd5dc;
 }
 </style>

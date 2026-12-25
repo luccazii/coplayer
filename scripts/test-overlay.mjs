@@ -525,3 +525,224 @@ test("capture settings preserve window identity and refresh the display warning"
   assert.equal(mode, "display");
   assert.match(ui.get(".privacy-warning").textContent, /Monitor inteiro/);
 });
+
+function memoryFixture(campaignId = "a") {
+  const provenance = {
+    sourceKind: "observation",
+    evidenceSource: "current_image",
+    evidenceId: "att-1",
+    observedAtMs: 1_700_000_000_000,
+    observedInGameDate: "1840-05-01",
+    configurationId: "cfg-1",
+    gameVersion: "1.15.0",
+    activeDlcs: [],
+    configurationMatchesCurrent: true,
+    isStale: false,
+    needsReevaluation: false,
+    correctedFromValue: null,
+    replacesId: null,
+  };
+  const objective = {
+    id: "item-obj",
+    targetKind: "item",
+    concept: "objective",
+    key: "industrialize",
+    label: "Industrialização",
+    displayValue: "Industrializar o país",
+    rawValue: "Industrializar o país",
+    valueType: "text",
+    unit: null,
+    targetMetric: null,
+    targetDeadline: null,
+    relatedObjectiveKey: null,
+    status: "active",
+    provenance: { ...provenance, sourceKind: "statement" },
+  };
+  const debt = {
+    id: "obs-debt",
+    targetKind: "observation",
+    concept: "indicator",
+    key: "debt",
+    label: "Dívida",
+    displayValue: "85% do crédito",
+    rawValue: "85% do crédito",
+    valueType: "text",
+    unit: null,
+    targetMetric: null,
+    targetDeadline: null,
+    relatedObjectiveKey: null,
+    status: "current",
+    provenance,
+  };
+
+  return {
+    campaignId,
+    memoryRevision: 2,
+    summary: {
+      country: { ...objective, id: "item-c", concept: "country", key: "country", label: "País", displayValue: "Brasil" },
+      inGameDate: null,
+      mainObjective: objective,
+      objectives: [objective],
+      priorities: ["Industrialização", "Exército"],
+      priorityRecord: null,
+      confirmedTargets: [],
+      knownSituation: [debt],
+      decisions: [],
+      openQuestions: [],
+      updatedAtMs: 1_700_000_000_000,
+    },
+    pendingConfirmations: [
+      {
+        id: "conf-1",
+        chatId: "chat-" + campaignId,
+        messageId: "m",
+        concept: "goal_target",
+        key: "gdp_goal",
+        label: "Meta de PIB",
+        displayValue: "Dobrar PIB",
+        unit: null,
+        targetMetric: "PIB",
+        targetDeadline: "1860",
+        reason: "goal_target_requires_confirmation",
+        rationale: "Sugestão de meta verificável",
+        evidenceSource: "current_message",
+        evidenceId: "m",
+        observedAtMs: 1_700_000_000_000,
+        gameVersion: "1.15.0",
+        createdAtMs: 1_700_000_000_000,
+      },
+    ],
+    historicalRecords: [],
+  };
+}
+
+test("campaign panel shows compact memory, opens full memory dialog, resolves confirmations and records corrections", async (t) => {
+  let resolved;
+  let corrected;
+  const initial = {
+    ...workspace("a", "", { status: "completed", text: "Resumo pronto.", model: "gpt-5", detail: "" }),
+    memory: memoryFixture("a"),
+  };
+  const ui = await overlay(t, {
+    campaign_workspace: () => initial,
+    campaign_resolve_confirmation(args) {
+      resolved = args;
+
+      return { ...initial, memory: { ...initial.memory, pendingConfirmations: [] } };
+    },
+    campaign_correct_memory(args) {
+      corrected = args;
+
+      return initial;
+    },
+  });
+
+  assert.match(ui.get(".memory-compact").textContent, /Industrializar o país/);
+  assert.match(ui.get(".memory-compact").textContent, /85% do crédito/);
+  assert.match(ui.get(".card-confirmations").textContent, /Meta de PIB/);
+
+  await ui.click(".mini-confirm");
+  assert.deepEqual(structuredClone(resolved), { campaignId: "a", confirmationId: "conf-1", confirm: true });
+
+  await ui.click(".memory-link-btn");
+  assert.ok(ui.get("dialog.memory-dialog[open]"));
+  await ui.click("dialog.memory-dialog .card-actions .secondary-btn");
+  await ui.input("dialog.memory-dialog .correct-form input", "20% do crédito");
+  await ui.click('dialog.memory-dialog .correct-form button[type="submit"]');
+  assert.deepEqual(structuredClone(corrected), {
+    input: {
+      campaignId: "a",
+      targetKind: "observation",
+      recordId: "obs-debt",
+      newValue: "20% do crédito",
+      unit: null,
+    },
+  });
+});
+
+test("memory dialog updates version/DLCs and creates a separate campaign for an earlier save", async (t) => {
+  let updatedConfig;
+  let branched;
+  const initial = {
+    ...workspace("a"),
+    configuration: {
+      id: "cfg-1",
+      campaignId: "a",
+      gameVersion: "1.15.0",
+      activeDlcs: [],
+      dlcsConfirmed: true,
+      noDlcsConfirmed: true,
+      source: "player",
+      createdAtMs: 1,
+    },
+    memory: memoryFixture("a"),
+  };
+  const ui = await overlay(t, {
+    campaign_workspace: () => initial,
+    campaign_update_configuration(args) {
+      updatedConfig = args;
+
+      return initial;
+    },
+    campaign_branch_from_save(args) {
+      branched = args;
+
+      return workspace("b");
+    },
+  });
+
+  await ui.click(".memory-link-btn.subtle");
+  assert.ok(ui.get("dialog.memory-dialog[open]"));
+  await ui.input('dialog.memory-dialog input[placeholder="Ex.: 1.16.0"]', "1.16.0");
+  await ui.input('dialog.memory-dialog input[placeholder="Adicionar DLC ativa"]', "Sphere of Influence");
+  await ui.click("dialog.memory-dialog .dlc-add-row button");
+  await ui.click('dialog.memory-dialog .config-form input[type="checkbox"]');
+  await ui.click('dialog.memory-dialog .config-form button[type="submit"]');
+  assert.deepEqual(structuredClone(updatedConfig), {
+    input: {
+      campaignId: "a",
+      gameVersion: "1.16.0",
+      activeDlcs: ["Sphere of Influence"],
+      dlcsConfirmed: true,
+      noDlcsConfirmed: false,
+    },
+  });
+
+  await ui.input('dialog.memory-dialog input[placeholder="Ex.: Brasil — Save 1840"]', "Brasil — Save 1840");
+  await ui.click('dialog.memory-dialog .mem-section:last-of-type button[type="submit"]');
+  assert.equal(branched.input.sourceCampaignId, "a");
+  assert.equal(branched.input.copyObjectives, true);
+  assert.equal(branched.input.campaign.name, "Brasil — Save 1840");
+});
+
+test("campaign-memory-updated refreshes only the originating campaign and preserves draft", async (t) => {
+  const listeners = new Map();
+  let workspaceReads = 0;
+  const ui = await overlay(
+    t,
+    {
+      campaign_workspace() {
+        workspaceReads += 1;
+
+        return workspace("a");
+      },
+    },
+    async (name, handler) => {
+      listeners.set(name, handler);
+
+      return () => listeners.delete(name);
+    },
+  );
+
+  await ui.input(composer, "rascunho em andamento");
+  const before = workspaceReads;
+
+  listeners.get("campaign-memory-updated")({ payload: { campaignId: "b", chatId: "chat-b", messageId: "m1" } });
+  await flush();
+  assert.equal(workspaceReads, before);
+
+  listeners.get("campaign-memory-updated")({ payload: { campaignId: "a", chatId: "chat-a", messageId: "m2" } });
+  await flush();
+  assert.equal(workspaceReads, before + 1);
+  assert.equal(ui.get(composer).value, "rascunho em andamento");
+});

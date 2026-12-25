@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { computed, watch } from "vue";
-import type { LocalMessage } from "../../lib/campaigns";
+import {
+  formatConfirmationReason,
+  type LocalMessage,
+  type PendingConfirmationView,
+} from "../../lib/campaigns";
 import { useStreamingScroll } from "../../composables/useStreamingScroll";
 import MarkdownContent from "../markdown/MarkdownContent.vue";
 import OverlayIcons from "./OverlayIcons.vue";
@@ -15,6 +19,7 @@ interface Props {
   error: string;
   notice: string;
   message: LocalMessage | null;
+  pendingConfirmations?: PendingConfirmationView[];
 }
 
 const props = defineProps<Props>();
@@ -23,7 +28,17 @@ const emit = defineEmits<{
   dismiss: [];
   cancel: [message: LocalMessage];
   createCampaign: [];
+  resolveConfirmation: [confirmationId: string, confirm: boolean];
 }>();
+
+const messageConfirmations = computed(() => {
+  const id = props.message?.id;
+  if (!id) return [];
+
+  const list = props.pendingConfirmations ?? [];
+
+  return list.filter((item) => item.messageId === id);
+});
 
 const responseBodyEl = useStreamingScroll(() => props.message);
 const activeAnalysisMessage = computed(() => {
@@ -148,6 +163,36 @@ const cardCautionNote = computed(() => {
         <span class="caution-dot" aria-hidden="true"></span>
         <span>{{ cardCautionNote }}</span>
       </p>
+      <ul
+        v-if="messageConfirmations.length"
+        class="card-confirmations"
+        aria-label="Confirmações pendentes"
+      >
+        <li v-for="item in messageConfirmations" :key="item.id" class="card-confirm-row">
+          <div class="card-confirm-text">
+            <strong>{{ item.label }}: {{ item.displayValue }}</strong>
+            <span>{{ formatConfirmationReason(item.reason) }}</span>
+          </div>
+          <div class="card-confirm-actions">
+            <button
+              type="button"
+              class="mini-confirm"
+              :disabled="busy"
+              @click="emit('resolveConfirmation', item.id, true)"
+            >
+              Confirmar
+            </button>
+            <button
+              type="button"
+              class="mini-dismiss"
+              :disabled="busy"
+              @click="emit('resolveConfirmation', item.id, false)"
+            >
+              Dispensar
+            </button>
+          </div>
+        </li>
+      </ul>
     </template>
     <div v-else-if="!error && !notice && !desktop" class="response-card-onboarding">
       <p class="response-card-notice">
@@ -265,5 +310,51 @@ const cardCautionNote = computed(() => {
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
+}
+.card-confirmations {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.card-confirm-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  background: rgba(245, 158, 11, 0.1);
+}
+.card-confirm-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+}
+.card-confirm-text span {
+  font-size: 11px;
+  color: #fde68a;
+}
+.card-confirm-actions {
+  display: flex;
+  gap: 6px;
+}
+.mini-confirm,
+.mini-dismiss {
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: #e6eef2;
+}
+.mini-confirm {
+  border-color: rgba(56, 189, 248, 0.55);
+  color: #7dd3fc;
 }
 </style>

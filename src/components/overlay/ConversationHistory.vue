@@ -1,7 +1,11 @@
 <script setup lang="ts">
 import { watch } from "vue";
 import type { Attachment } from "../../lib/attachments";
-import type { LocalMessage } from "../../lib/campaigns";
+import {
+  formatConfirmationReason,
+  type LocalMessage,
+  type PendingConfirmationView,
+} from "../../lib/campaigns";
 import { useStreamingScroll } from "../../composables/useStreamingScroll";
 import MarkdownContent from "../markdown/MarkdownContent.vue";
 import OverlayIcons from "./OverlayIcons.vue";
@@ -12,6 +16,7 @@ interface Props {
   chatId: string;
   chatTitle: string;
   messages: LocalMessage[];
+  pendingConfirmations?: PendingConfirmationView[];
   featuredMessage: LocalMessage | null;
   historyMessageId: string;
   historyImages: Attachment[];
@@ -29,7 +34,14 @@ const emit = defineEmits<{
   sendSaved: [message: LocalMessage];
   preview: [image: Attachment];
   cancel: [message: LocalMessage];
+  resolveConfirmation: [confirmationId: string, confirm: boolean];
 }>();
+
+function confirmationsForMessage(messageId: string): PendingConfirmationView[] {
+  const list = props.pendingConfirmations ?? [];
+
+  return list.filter((item) => item.messageId === messageId);
+}
 
 const threadListEl = useStreamingScroll(() => props.featuredMessage);
 watch(
@@ -161,6 +173,41 @@ watch(
             class="assistant-body"
             :source="message.analysis.text"
           />
+
+          <ul
+            v-if="confirmationsForMessage(message.id).length"
+            class="inline-confirmations"
+            aria-label="Confirmações de memória pendentes"
+          >
+            <li
+              v-for="item in confirmationsForMessage(message.id)"
+              :key="item.id"
+              class="inline-confirm-card"
+            >
+              <div class="confirm-copy">
+                <strong>{{ item.label }}: {{ item.displayValue }}</strong>
+                <span class="confirm-reason">{{ formatConfirmationReason(item.reason) }}</span>
+              </div>
+              <div class="confirm-buttons">
+                <button
+                  type="button"
+                  class="inline-link accent"
+                  :disabled="busy"
+                  @click="emit('resolveConfirmation', item.id, true)"
+                >
+                  Confirmar
+                </button>
+                <button
+                  type="button"
+                  class="inline-link"
+                  :disabled="busy"
+                  @click="emit('resolveConfirmation', item.id, false)"
+                >
+                  Dispensar
+                </button>
+              </div>
+            </li>
+          </ul>
         </div>
       </li>
     </ol>
@@ -354,5 +401,38 @@ watch(
 }
 .assistant-body {
   color: #e6eef2;
+}
+.inline-confirmations {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.inline-confirm-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  background: rgba(245, 158, 11, 0.1);
+}
+.confirm-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+}
+.confirm-reason {
+  font-size: 11px;
+  color: #fde68a;
+}
+.confirm-buttons {
+  display: flex;
+  gap: 6px;
 }
 </style>
