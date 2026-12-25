@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
-import { campaignCreate, type Workspace } from "../lib/campaigns";
-import { bindDialogLightDismiss } from "../lib/dialog";
-import OverlayIcons from "./OverlayIcons.vue";
+import type { NewCampaign } from "../../lib/campaigns";
+import { bindDialogLightDismiss } from "../../lib/dialog";
+import OverlayIcons from "../overlay/OverlayIcons.vue";
 
-const emit = defineEmits<{ created: [workspace: Workspace]; close: [] }>();
+const props = defineProps<{ create: (input: NewCampaign) => Promise<void> }>();
+const emit = defineEmits<{ close: [] }>();
 const dialog = ref<HTMLDialogElement | null>(null);
 const name = ref("");
 const version = ref("");
@@ -42,7 +43,7 @@ async function submit() {
   busy.value = true;
   error.value = "";
   try {
-    const workspace = await campaignCreate({
+    await props.create({
       name: name.value,
       gameVersion: version.value,
       activeDlcs: activeDlcs.value,
@@ -51,7 +52,6 @@ async function submit() {
     });
     reset();
     dialog.value?.close();
-    emit("created", workspace);
   } catch (cause) {
     error.value = String(cause);
   } finally {

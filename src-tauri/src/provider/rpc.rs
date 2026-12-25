@@ -158,11 +158,11 @@ impl Rpc {
 }
 
 #[cfg(all(test, unix))]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
-    fn fixture(script: &str) -> std::path::PathBuf {
+    pub(in crate::provider) fn fixture(script: &str) -> std::path::PathBuf {
         let directory = std::env::temp_dir().join(super::super::identifier("coplayer-rpc-test"));
         std::fs::create_dir_all(&directory).unwrap();
         let binary = directory.join("runtime");

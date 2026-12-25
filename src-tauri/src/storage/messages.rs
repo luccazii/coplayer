@@ -1,7 +1,8 @@
 use super::campaigns::{entity_id, now};
 use super::*;
 use crate::campaign::{
-    ChatAnalysis, Configuration, DraftTarget, LocalMessage, SubmitMessage, Workspace,
+    ChatAnalysis, ChatSubmission, Configuration, DraftTarget, LocalMessage, SubmitMessage,
+    Workspace,
 };
 use serde_json::{Value, json};
 
@@ -122,7 +123,22 @@ impl Store {
         self.record_message(input, None)?;
         self.workspace()
     }
-    pub(crate) fn prepare_chat_analysis(
+    pub(crate) fn prepare_submission(
+        &mut self,
+        source: ChatSubmission,
+        model: &str,
+    ) -> Result<Option<PreparedAnalysis>, String> {
+        match source {
+            ChatSubmission::Draft(input) => self.prepare_chat_analysis(input, model),
+            ChatSubmission::Saved {
+                campaign_id,
+                chat_id,
+                message_id,
+            } => self.prepare_saved_analysis(&campaign_id, &chat_id, message_id, model),
+        }
+    }
+
+    pub(super) fn prepare_chat_analysis(
         &mut self,
         input: SubmitMessage,
         model: &str,
@@ -130,7 +146,7 @@ impl Store {
         self.record_message(input, Some(model))
     }
 
-    pub(crate) fn prepare_saved_analysis(
+    pub(super) fn prepare_saved_analysis(
         &self,
         campaign_id: &str,
         chat_id: &str,
@@ -201,21 +217,31 @@ impl Store {
         input: SubmitMessage,
         model: Option<&str>,
     ) -> Result<Option<PreparedAnalysis>, String> {
+        let text = validate_submission_input(&input)?;
         let target = &input.target;
-        let text = input.text.trim();
-        if input.text.len() > 16_000 || input.text.contains('\0') {
-            return Err(
-                "A mensagem deve ter até 16.000 bytes e não pode conter caracteres nulos.".into(),
-            );
-        }
-        if input.attachment_ids.len() > MAX_ATTACHMENTS
-            || input.attachment_ids.iter().collect::<HashSet<_>>().len()
-                != input.attachment_ids.len()
-        {
-            return Err("Lista de anexos inválida.".into());
-        }
         let configuration = self.analysis_context(&target.campaign_id, &target.chat_id)?;
-        // Retry of the same explicit submission must not duplicate the message.
+        // Recognize a retry before checking whether its draft generation was consumed.
+        if self.is_submission_retry(&input, text, model.is_some())? {
+            return Ok(None);
+        }
+        let images = self.validate_submission_draft(&input, text)?;
+        let id = entity_id("message");
+        let prepared = if model.is_some() {
+            Some(self.prepare_request(id.clone(), &configuration, &target.chat_id, text, images)?)
+        } else {
+            None
+        };
+        self.write_message(&input, &id, &configuration.id, text, model)?;
+        Ok(prepared)
+    }
+
+    fn is_submission_retry(
+        &self,
+        input: &SubmitMessage,
+        text: &str,
+        request_analysis: bool,
+    ) -> Result<bool, String> {
+        let target = &input.target;
         let existing: Option<(String, String, bool)> = self
             .connection
             .query_row(
@@ -226,16 +252,25 @@ impl Store {
             )
             .optional()
             .map_err(failure)?;
-        if let Some((id, stored_text, analyzed)) = existing {
-            let rows = self.scoped_rows(None, Some(&target.chat_id), Some(&id))?;
-            if analyzed == model.is_some()
-                && stored_text == text
-                && same_ids(&rows, &input.attachment_ids)
-            {
-                return Ok(None);
-            }
+        let Some((id, stored_text, analyzed)) = existing else {
+            return Ok(false);
+        };
+        let rows = self.scoped_rows(None, Some(&target.chat_id), Some(&id))?;
+        if analyzed != request_analysis
+            || stored_text != text
+            || !same_ids(&rows, &input.attachment_ids)
+        {
             return Err("Esta versão do rascunho já foi registrada com outro conteúdo.".into());
         }
+        Ok(true)
+    }
+
+    fn validate_submission_draft(
+        &self,
+        input: &SubmitMessage,
+        text: &str,
+    ) -> Result<Vec<PathBuf>, String> {
+        let target = &input.target;
         self.validate_draft(target)?;
         let rows = self.scoped_rows(None, Some(&target.chat_id), None)?;
         if !same_ids(&rows, &input.attachment_ids) {
@@ -246,13 +281,18 @@ impl Store {
         if text.is_empty() && rows.is_empty() {
             return Err("Escreva uma mensagem ou adicione uma captura.".into());
         }
-        let images = self.verified_paths(&rows)?;
-        let id = entity_id("message");
-        let prepared = if model.is_some() {
-            Some(self.prepare_request(id.clone(), &configuration, &target.chat_id, text, images)?)
-        } else {
-            None
-        };
+        self.verified_paths(&rows)
+    }
+
+    fn write_message(
+        &mut self,
+        input: &SubmitMessage,
+        id: &str,
+        configuration_id: &str,
+        text: &str,
+        model: Option<&str>,
+    ) -> Result<(), String> {
+        let target = &input.target;
         let tx = self.connection.transaction().map_err(failure)?;
         let changed = tx.execute("UPDATE chats SET draft='', revision=revision+1, draft_generation=draft_generation+1 WHERE id=?1 AND campaign_id=?2 AND revision=?3 AND draft_generation=?4", params![target.chat_id,target.campaign_id,input.revision,target.generation]).map_err(failure)?;
         if changed != 1 {
@@ -264,7 +304,7 @@ impl Store {
                 id,
                 target.campaign_id,
                 target.chat_id,
-                configuration.id,
+                configuration_id,
                 target.generation,
                 text,
                 now()
@@ -281,8 +321,7 @@ impl Store {
             )
             .map_err(failure)?;
         }
-        tx.commit().map_err(failure)?;
-        Ok(prepared)
+        tx.commit().map_err(failure)
     }
 
     fn previous_exchange(&self, chat_id: &str) -> Result<Option<Value>, String> {
@@ -323,6 +362,21 @@ impl Store {
         Ok(())
     }
 }
+
+fn validate_submission_input(input: &SubmitMessage) -> Result<&str, String> {
+    if input.text.len() > 16_000 || input.text.contains('\0') {
+        return Err(
+            "A mensagem deve ter até 16.000 bytes e não pode conter caracteres nulos.".into(),
+        );
+    }
+    if input.attachment_ids.len() > MAX_ATTACHMENTS
+        || input.attachment_ids.iter().collect::<HashSet<_>>().len() != input.attachment_ids.len()
+    {
+        return Err("Lista de anexos inválida.".into());
+    }
+    Ok(input.text.trim())
+}
+
 fn same_ids(rows: &[(Attachment, String)], ids: &[String]) -> bool {
     rows.len() == ids.len() && rows.iter().all(|(item, _)| ids.contains(&item.id))
 }

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from "vue";
-import { dragIcon, openPanel } from "../lib/platform";
+import { dragIcon, openPanel } from "../../lib/platform";
 
 const error = ref("");
 let origin: { x: number; y: number } | undefined;
