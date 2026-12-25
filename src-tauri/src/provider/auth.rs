@@ -25,10 +25,12 @@ pub async fn provider_login(state: State<'_, ProviderState>) -> Result<(), Strin
         if inner.status.login_pending {
             return Err("Já existe um login em andamento.".into());
         }
+
         if inner.status.analysis.as_ref().is_some_and(Analysis::active) {
             return Err("Aguarde ou cancele a análise antes de conectar novamente.".into());
         }
     }
+
     let login = rpc
         .request("account/login/start", json!({"type":"chatgpt"}))
         .await?;
@@ -45,6 +47,7 @@ pub async fn provider_login(state: State<'_, ProviderState>) -> Result<(), Strin
             .await;
         return Err("O runtime retornou uma página de login inesperada.".into());
     }
+
     {
         let mut inner = state.inner.lock().await;
         if inner.epoch != epoch {
@@ -57,6 +60,7 @@ pub async fn provider_login(state: State<'_, ProviderState>) -> Result<(), Strin
             "Conclua o login no navegador. As credenciais ficam separadas do seu aplicativo Codex."
                 .into();
     }
+
     let opened = crate::platform::browser::open_browser(url).await;
     if !opened {
         let mut inner = state.inner.lock().await;
@@ -66,6 +70,7 @@ pub async fn provider_login(state: State<'_, ProviderState>) -> Result<(), Strin
                     .into();
         }
     }
+
     Ok(())
 }
 
@@ -83,10 +88,12 @@ pub async fn provider_cancel_login(state: State<'_, ProviderState>) -> Result<()
     let _operation = state.operation.lock().await;
     let (rpc, epoch) = session(&state).await?;
     let login_id = state.inner.lock().await.login_id.clone();
+
     if let Some(login_id) = login_id {
         rpc.request("account/login/cancel", json!({"loginId":login_id}))
             .await?;
     }
+
     let mut inner = state.inner.lock().await;
     if inner.epoch == epoch {
         inner.login_id = None;
@@ -94,6 +101,7 @@ pub async fn provider_cancel_login(state: State<'_, ProviderState>) -> Result<()
         inner.status.login_url = None;
         inner.status.message = "Login cancelado.".into();
     }
+
     Ok(())
 }
 

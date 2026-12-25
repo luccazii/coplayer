@@ -66,6 +66,7 @@ let disposed = false;
 const activeCampaign = computed(
   () => workspace.value?.campaigns.find((item) => item.id === workspace.value?.campaignId) ?? null,
 );
+
 const canSubmit = computed(
   () =>
     !!workspace.value &&
@@ -73,6 +74,7 @@ const canSubmit = computed(
     (!!draft.value.trim() || workspace.value.attachments.length > 0) &&
     workspace.value.attachments.every((item) => item.available),
 );
+
 const showResponseCard = computed(
   () =>
     !threadOpen.value &&
@@ -91,9 +93,11 @@ function resetPreview() {
 
 async function run(action: () => Promise<unknown>) {
   if (busy.value) return;
+
   busy.value = true;
   error.value = "";
   notice.value = "";
+
   try {
     await action();
   } catch (cause) {
@@ -111,11 +115,13 @@ async function switchCampaign(id: string) {
 async function switchChat(id: string) {
   const campaignId = workspace.value?.campaignId;
   if (!campaignId) return;
+
   await changeSelection(() => chatSelect(campaignId, id));
 }
 
 function openCampaignForm() {
   if (busy.value) return;
+
   campaignMenuOpen.value = false;
   createCampaignDialog.value?.open();
 }
@@ -125,6 +131,7 @@ function openNewChatForm() {
     openCampaignForm();
     return;
   }
+
   addingChat.value = true;
 }
 
@@ -132,14 +139,17 @@ async function submitNewChat() {
   const campaignId = workspace.value?.campaignId;
   const title = newChatTitle.value;
   if (!campaignId || !title.trim()) return;
+
   await changeSelection(() => chatCreate(campaignId, title));
   cancelNewChat();
 }
 
 async function createCampaign(input: NewCampaign) {
   if (busy.value) throw new Error("Aguarde o término da operação em andamento.");
+
   busy.value = true;
   error.value = "";
+
   try {
     await changeSelection(() => campaignCreate(input));
     notice.value = "Campanha criada neste dispositivo. Nenhuma análise foi iniciada.";
@@ -153,10 +163,12 @@ async function handleCameraClick() {
     notice.value = "Limite de anexos atingido para este rascunho.";
     return;
   }
+
   if (!canCaptureNow.value) {
     settingsDialog.value?.open("settings");
     return;
   }
+
   await run(async () => {
     await saveDraft();
     await captureDraft();
@@ -165,22 +177,26 @@ async function handleCameraClick() {
 
 async function removeAttachment(id: string) {
   if (!target.value) return;
+
   applyWorkspace(await chatRemoveAttachment(target.value, id), true);
   notice.value = "Anexo removido do rascunho e do armazenamento local.";
 }
 
 async function submitMessage(sendToProvider: boolean) {
   if (!target.value || !activeChat.value || !workspace.value) return;
+
   const message: SubmitMessage = {
     target: target.value,
     revision: activeChat.value.revision,
     text: draft.value,
     attachmentIds: workspace.value.attachments.map((item) => item.id),
   };
+
   if (sendToProvider) {
     applyWorkspace(await chatSend({ kind: "draft", message }, model.value));
     return;
   }
+
   applyWorkspace(await chatSubmitMessage(message));
   notice.value = "Mensagem registrada neste dispositivo.";
 }
@@ -204,16 +220,19 @@ function dismissBanner() {
     error.value = "";
     return;
   }
+
   notice.value = "";
 }
 
 async function loadHistoryImages(messageId: string) {
   if (!target.value) return;
+
   if (historyMessageId.value === messageId) {
     historyMessageId.value = "";
     historyImages.value = [];
     return;
   }
+
   historyImages.value = await chatMessageAttachments(
     target.value.campaignId,
     target.value.chatId,
@@ -226,10 +245,12 @@ async function initializeOverlay() {
   try {
     await listenForOverlayEvents();
     if (disposed) return;
+
     const [loadedPolicy, loadedWorkspace] = await Promise.all([
       attachmentPolicy(), campaignWorkspace(), refreshPlatform(),
     ]);
     if (disposed) return;
+
     policy.value = loadedPolicy;
     applyWorkspace(loadedWorkspace);
     void refreshProvider();

@@ -95,10 +95,12 @@ impl Inner {
         if self.epoch != epoch {
             return None;
         }
+
         self.epoch += 1;
         self.status.runtime = "failed".into();
         self.status.authenticated = false;
         self.status.message = error.into();
+
         if let Some(analysis) = self
             .status
             .analysis
@@ -108,6 +110,7 @@ impl Inner {
             analysis.fail(error);
         }
         self.finish_analysis();
+
         self.rpc.take()
     }
 }
@@ -133,6 +136,7 @@ async fn session(state: &ProviderState) -> Result<(Arc<Rpc>, u64), String> {
     if inner.status.runtime != "ready" {
         return Err("Inicie o runtime primeiro.".into());
     }
+
     Ok((
         inner.rpc.clone().ok_or("Runtime indisponível.")?,
         inner.epoch,

@@ -122,6 +122,7 @@ fn hide_panel_surface(
         let snapshot = target_snapshot(app)?;
         let action = resolve_focus_return(&snapshot, intent);
         panel.hide().map_err(|e| e.to_string())?;
+
         match action {
             FocusReturnAction::Activate { pid, strict } => {
                 if let Err(error) = native::request(json!({"action": "activate", "pid": pid})) {
@@ -142,6 +143,7 @@ fn hide_panel_surface(
                 let _ = native::request(json!({"action": "hide"}));
             }
         }
+
         Ok(())
     }
     #[cfg(not(target_os = "macos"))]
@@ -171,6 +173,7 @@ fn update_panel(app: &AppHandle, toggle: bool) -> Result<(), String> {
     let panel = app
         .get_webview_window("main")
         .ok_or("Painel indisponível.")?;
+
     if toggle && panel.is_visible().map_err(|e| e.to_string())? {
         hide_panel_surface(app, &panel, FocusReturnIntent::TogglePanel)?;
     } else {
@@ -185,6 +188,7 @@ fn update_panel(app: &AppHandle, toggle: bool) -> Result<(), String> {
         panel.set_focus().map_err(|e| e.to_string())?;
         emit_platform_updated(app);
     }
+
     Ok(())
 }
 
@@ -239,11 +243,13 @@ pub fn platform_set_icon_visible(app: AppHandle, visible: bool) -> Result<(), St
         .get_webview_window("coplayer-icon")
         .ok_or("Ícone disponível apenas no macOS.")?;
     if visible { icon.show() } else { icon.hide() }.map_err(|e| e.to_string())?;
+
     if let Some(panel) = app.get_webview_window("main") {
         panel
             .set_always_on_top(visible)
             .map_err(|e| e.to_string())?;
     }
+
     Ok(())
 }
 
@@ -256,12 +262,14 @@ pub fn close_to_overlay(app: &AppHandle) -> bool {
     if !visible {
         return false;
     }
+
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         if let Err(error) = toggle_panel(&app) {
             let _ = app.emit_to("main", "platform-error", error);
         }
     });
+
     true
 }
 
@@ -275,6 +283,7 @@ pub(super) fn create_windows(app: &AppHandle) -> Result<(), Box<dyn std::error::
             width: 1280.0,
             height: 800.0,
         });
+
         let panel = tauri::WebviewWindowBuilder::new(
             app,
             "main",
@@ -291,6 +300,7 @@ pub(super) fn create_windows(app: &AppHandle) -> Result<(), Box<dyn std::error::
         .visible(true)
         .focused(true)
         .build()?;
+
         let icon = tauri::WebviewWindowBuilder::new(
             app,
             "coplayer-icon",
@@ -311,7 +321,9 @@ pub(super) fn create_windows(app: &AppHandle) -> Result<(), Box<dyn std::error::
         .focused(false)
         .visible(true)
         .build()?;
+
         native::configure_icon(&icon, &panel)?;
+
         let initial_app = app.clone();
         tauri::async_runtime::spawn_blocking(move || {
             let state = initial_app.state::<PlatformState>();
@@ -323,6 +335,7 @@ pub(super) fn create_windows(app: &AppHandle) -> Result<(), Box<dyn std::error::
             }
         });
     }
+
     #[cfg(not(target_os = "macos"))]
     {
         tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
@@ -332,6 +345,7 @@ pub(super) fn create_windows(app: &AppHandle) -> Result<(), Box<dyn std::error::
             .visible(true)
             .build()?;
     }
+
     Ok(())
 }
 

@@ -33,7 +33,9 @@ const selectedKey = ref("");
 const permissionLabel = computed(() => {
   if (!props.desktop) return "Prévia web";
   if (props.platform && !props.platform.supported) return "Somente macOS";
+
   if (props.platform?.permissionGranted) return "Permissão ativa";
+
   return "Sem permissão";
 });
 
@@ -67,22 +69,26 @@ async function returnToGame() {
 
 async function refreshWindows() {
   emit("refreshPlatform");
+
   if (!props.platform?.permissionGranted) {
     windows.value = [];
     return;
   }
+
   windows.value = await listCaptureWindows();
 }
 
 async function selectWindow() {
   const target = windows.value.find((item) => windowKey(item) === selectedKey.value);
   if (!target) return;
+
   await selectCaptureWindow(target);
   emit("refreshPlatform");
 }
 
 async function chooseCaptureMode(mode: CaptureMode) {
   if (props.platform?.captureMode === mode) return;
+
   await setCaptureMode(mode);
   emit("refreshPlatform");
 }

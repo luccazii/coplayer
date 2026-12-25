@@ -13,8 +13,10 @@ pub(super) async fn consume(
         if inner.epoch != epoch {
             return;
         }
+
         let shutdown = inner.apply_event(&event);
         inner.finish_analysis();
+
         if shutdown {
             let child = inner.rpc.take();
             drop(inner);
@@ -32,6 +34,7 @@ impl Inner {
         let method = event.get("method").and_then(Value::as_str).unwrap_or("");
         let params = &event["params"];
         let mut shutdown = false;
+
         match method {
             "coplayer/disconnected" => {
                 self.status.runtime = "failed".into();
@@ -88,6 +91,7 @@ impl Inner {
                 }
             }
         }
+
         if shutdown {
             self.status.runtime = "failed".into();
             self.status.authenticated = false;
@@ -104,6 +108,7 @@ impl Inner {
                 analysis.fail("A prova foi interrompida por um limite local; não houve conclusão.");
             }
         }
+
         shutdown
     }
 }
@@ -126,12 +131,14 @@ mod tests {
             status: "running".into(),
             ..Analysis::default()
         });
+
         let (result, mut finished) = tokio::sync::oneshot::channel();
         inner.completion = Some(Box::new(move |analysis| {
             result.send(analysis.status.clone()).unwrap();
             Ok(())
         }));
         let shared = Arc::new(Mutex::new(inner));
+
         for epoch in [1, 2] {
             let (tx, events) = mpsc::channel(1);
             tx.send(json!({"method": "coplayer/disconnected"}))
@@ -144,6 +151,7 @@ mod tests {
                 assert!(finished.try_recv().is_err());
             }
         }
+
         let inner = shared.lock().await;
         assert!(!inner.status.authenticated);
         assert_eq!(inner.status.runtime, "failed");
@@ -162,7 +170,9 @@ mod tests {
             .await
             .unwrap();
         drop(tx);
+
         consume(shared.clone(), 0, events).await;
+
         let inner = shared.lock().await;
         assert_eq!(inner.status.runtime, "failed");
         assert!(!inner.status.authenticated);

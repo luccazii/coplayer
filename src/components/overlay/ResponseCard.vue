@@ -38,18 +38,24 @@ watch(() => props.message?.id, () => {
 const cardStatusBadge = computed(() => {
   const analysis = props.message?.analysis;
   if (!analysis) return "";
+
   if (analysis.status === "completed") return analysis.model || "Concluída";
+
   return analysisLabels[analysis.status];
 });
+
 const cardCautionNote = computed(() => {
   const analysis = props.message?.analysis;
   if (!analysis || analysis.status === "completed") return "";
+
   if (analysis.text && (analysis.status === "cancelled" || analysis.status === "failed")) {
     return `Resposta parcial · ${analysis.detail || analysisLabels[analysis.status]}`;
   }
+
   if (analysis.detail && (analysis.status === "cancelled" || analysis.status === "failed")) {
     return analysis.detail;
   }
+
   return "";
 });
 </script>

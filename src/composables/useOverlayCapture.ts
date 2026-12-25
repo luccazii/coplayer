@@ -35,35 +35,46 @@ export function useOverlayCapture(
   const canCaptureNow = computed(
     () => props.desktop && captureStatusReady.value && !!target.value && !atAttachmentLimit.value,
   );
+
   const windowLabel = computed(() => {
     const name = platform.value?.selected?.appName ?? "";
     if (platform.value?.autoDetected) return `${name} · automático`;
     return name;
   });
+
   const captureStatusLabel = computed(() => {
     if (props.info?.platform === "linux") return "Captura Linux pendente";
     if (!platform.value?.supported) return "Selecionar janela";
+
     if (!platform.value.permissionGranted) return "Permitir captura de tela";
+
     if (platform.value.captureMode === "display") return "Monitor inteiro";
     if (platform.value.selected) return windowLabel.value;
+
     return "Selecionar janela";
   });
+
   const cameraTooltip = computed(() => {
     if (!props.desktop || !platform.value?.supported) {
       return "Configurar captura nas configurações (⚙)";
     }
+
     if (!platform.value.permissionGranted) {
       return "Configurar permissão de captura (⚙)";
     }
+
     if (atAttachmentLimit.value) {
       return "Limite de capturas atingido neste rascunho";
     }
+
     if (platform.value.captureMode === "display") {
       return "Capturar monitor inteiro (Coplayer oculto) (⌘⇧9)";
     }
+
     if (platform.value.selected) {
       return `Capturar ${windowLabel.value} (⌘⇧9)`;
     }
+
     return "Configurar janela de captura (⚙)";
   });
 
@@ -76,19 +87,23 @@ export function useOverlayCapture(
       notice.value = "Captura salva no chat de origem. A conversa atual não foi alterada.";
       return;
     }
+
     const attachments = workspace.value.attachments;
     if (!attachments.some((item) => item.id === attachment.id)) attachments.push(attachment);
+
     notice.value = "Captura adicionada ao rascunho. Nenhuma análise foi iniciada.";
   }
 
   async function captureDraft() {
     if (!target.value) return;
+
     const destination = { ...target.value };
     rememberCapture({ target: destination, attachment: await chatCapture(destination) });
   }
 
   async function refreshPlatform() {
     if (!props.desktop || disposed) return;
+
     const revision = ++platformRevision;
     try {
       const status = await platformStatus();
@@ -110,9 +125,11 @@ export function useOverlayCapture(
       () => webview.listen<string>("platform-error", (event) => { error.value = event.payload; }),
       () => webview.listen("platform-updated", () => { void refreshPlatform(); }),
     ];
+
     for (const listen of listeners) {
       const stop = await listen();
       if (disposed) return stop();
+
       subscriptions.push(stop);
     }
   }

@@ -30,14 +30,17 @@ pub async fn provider_import_images(
     let Some(files) = files else {
         return Ok(Vec::new());
     };
+
     let inner = state.inner.lock().await;
     if inner.status.analysis.as_ref().is_some_and(Analysis::active) {
         return Err("Aguarde o fim da análise para alterar os anexos.".into());
     }
+
     tauri::async_runtime::spawn_blocking(move || {
         if files.len() > storage::MAX_ATTACHMENTS {
             return Err("São permitidos até 4 anexos.".into());
         }
+
         let pending = files
             .into_iter()
             .map(|file| {
@@ -47,6 +50,7 @@ pub async fn provider_import_images(
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
+
         app.state::<StorageState>()
             .0
             .lock()
@@ -67,6 +71,7 @@ pub async fn provider_remove_image(
     if inner.status.analysis.as_ref().is_some_and(Analysis::active) {
         return Err("Não é possível remover anexos durante a análise.".into());
     }
+
     tauri::async_runtime::spawn_blocking(move || {
         app.state::<StorageState>()
             .0

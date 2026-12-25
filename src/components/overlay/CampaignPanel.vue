@@ -26,6 +26,7 @@ const emit = defineEmits<{
 
 function toggleCampaignMenu() {
   if (!props.activeCampaign) return emit("createCampaign");
+
   menuOpen.value = !menuOpen.value;
 }
 

@@ -46,12 +46,14 @@ function runProviderAction(action: () => Promise<unknown>) {
 
 function selectModel(event: Event) {
   if (!(event.target instanceof HTMLSelectElement)) return;
+
   emit("update:model", event.target.value);
 }
 
 async function copyLoginLink() {
   const url = props.provider?.loginUrl;
   if (!url) return;
+
   try {
     await navigator.clipboard.writeText(url);
     copyNotice.value = "Link copiado. Cole no navegador deste dispositivo para concluir o login.";

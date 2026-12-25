@@ -9,6 +9,7 @@ pub(super) fn request(request: Value) -> Result<Value, String> {
         fn coplayer_platform_request(input: *const c_char) -> *mut c_char;
         fn coplayer_platform_free(value: *mut c_char);
     }
+
     let input = CString::new(request.to_string()).map_err(|e| e.to_string())?;
     // The bridge returns an owned, NUL-terminated UTF-8 JSON allocation.
     let output = unsafe { coplayer_platform_request(input.as_ptr()) };
@@ -19,10 +20,12 @@ pub(super) fn request(request: Value) -> Result<Value, String> {
         .to_string_lossy()
         .into_owned();
     unsafe { coplayer_platform_free(output) };
+
     let value: Value = serde_json::from_str(&encoded).map_err(|e| e.to_string())?;
     if let Some(error) = value.get("error").and_then(Value::as_str) {
         return Err(error.to_owned());
     }
+
     Ok(value)
 }
 
@@ -43,6 +46,7 @@ pub(super) fn configure_icon(
     unsafe extern "C" {
         fn coplayer_configure_icon(window: *mut std::ffi::c_void, panel: *mut std::ffi::c_void);
     }
+
     // SAFETY: setup runs on the main thread and both windows are live.
     unsafe { coplayer_configure_icon(icon.ns_window()?, panel.ns_window()?) };
     Ok(())

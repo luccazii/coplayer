@@ -13,7 +13,9 @@ onMounted(async () => {
     document.documentElement.classList.add("native-overlay");
     return;
   }
+
   if (!desktop) return;
+
   try {
     info.value = await getAppInfo();
     if (info.value.overlayTransparent) {

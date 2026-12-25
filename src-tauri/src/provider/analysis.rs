@@ -38,16 +38,21 @@ impl ProviderState {
             .try_lock_owned()
             .map_err(|_| "Outra operação de análise ou conexão está em andamento.")?;
         let mut inner = self.inner.lock().await;
+
         if inner.status.analysis.as_ref().is_some_and(Analysis::active) {
             return Err("Já existe uma análise em andamento.".into());
         }
+
         if inner.status.runtime != "ready" || !inner.status.authenticated {
             return Err("Conecte sua assinatura ChatGPT antes de enviar.".into());
         }
+
         if !inner.status.models.iter().any(|option| option.id == model) {
             return Err("Selecione um modelo visual listado pelo runtime.".into());
         }
+
         let rpc = inner.rpc.clone().ok_or("Runtime indisponível.")?;
+
         // Keep both guards through preparation so the storage write and
         // registration of the starting analysis share the same reservation.
         let Some(mut job) = tauri::async_runtime::spawn_blocking(prepare)
@@ -56,6 +61,7 @@ impl ProviderState {
         else {
             return Ok(None);
         };
+
         inner.status.analysis = Some(Analysis {
             request_id: job.request_id.clone(),
             status: "starting".into(),
@@ -92,6 +98,7 @@ impl ProviderState {
                 child.stop().await;
             }
         }
+
         result
     }
 
@@ -119,6 +126,7 @@ pub async fn provider_analyze(
     if prompt.is_empty() || prompt.len() > 16_000 {
         return Err("Escreva uma pergunta de até 16.000 bytes.".into());
     }
+
     let storage_app = app.clone();
     if let Some(prepared) = state
         .prepare_job(model, move || {
@@ -140,6 +148,7 @@ pub async fn provider_analyze(
     {
         state.run_job(&app, prepared).await?;
     }
+
     Ok(())
 }
 
@@ -156,6 +165,7 @@ async fn analyze_inner(
         ..
     } = prepared;
     let epoch = *epoch;
+
     let account = rpc
         .request("account/read", json!({"refreshToken":true}))
         .await?;
@@ -183,6 +193,7 @@ async fn analyze_inner(
             return Ok(());
         }
     }
+
     let thread = rpc.request("thread/start", json!({"model":model,"modelProvider":"openai","cwd":root(app)?.join("workspace"),"approvalPolicy":"never","sandbox":"read-only","ephemeral":true,"baseInstructions":job.instructions})).await?;
     let thread_id = thread
         .pointer("/thread/id")
@@ -207,16 +218,19 @@ async fn analyze_inner(
             return Ok(());
         }
     }
+
     let mut input = vec![json!({"type":"text","text":job.prompt,"text_elements":[]})];
     for path in &job.images {
         input.push(json!({"type":"localImage","path":path}));
     }
+
     let response = rpc.request("turn/start", json!({"threadId":thread_id,"input":input,"approvalPolicy":"never","sandboxPolicy":{"type":"readOnly","networkAccess":false}})).await?;
     let turn_id = response
         .pointer("/turn/id")
         .and_then(Value::as_str)
         .ok_or("Runtime não retornou uma análise válida.")?
         .to_string();
+
     let should_interrupt = {
         let mut inner = state.inner.lock().await;
         if inner.epoch != epoch {
@@ -236,6 +250,7 @@ async fn analyze_inner(
         }
         analysis.active() && analysis.cancel_requested
     };
+
     if should_interrupt {
         rpc.request(
             "turn/interrupt",
@@ -243,6 +258,7 @@ async fn analyze_inner(
         )
         .await?;
     }
+
     Ok(())
 }
 
@@ -268,14 +284,17 @@ impl ProviderState {
                     None => !analysis.scoped_to_chat,
                 })
                 .ok_or("Não há análise para cancelar.")?;
+
             if !analysis.active() || analysis.cancel_requested {
                 return Ok(());
             }
+
             analysis.cancel_requested = true;
             analysis.status = "cancelling".into();
             analysis.message = "Cancelamento solicitado; aguardando confirmação do runtime.".into();
             analysis.thread_id.clone().zip(analysis.turn_id.clone())
         };
+
         if let Some((thread_id, turn_id)) = target {
             let result = rpc
                 .request(
@@ -297,6 +316,7 @@ impl ProviderState {
                 }
             }
         }
+
         Ok(())
     }
 }

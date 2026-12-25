@@ -68,6 +68,7 @@ pub struct PlatformStatus {
 }
 
 struct OperationGuard<'a>(&'a AtomicBool);
+
 impl Drop for OperationGuard<'_> {
     fn drop(&mut self) {
         self.0.store(false, Ordering::Release);
@@ -100,6 +101,7 @@ pub async fn platform_status(app: AppHandle) -> Result<PlatformStatus, String> {
         let status = native::request(json!({"action": "status"}))?;
         let state = app.state::<PlatformState>();
         let snapshot = target_snapshot(&app)?;
+
         Ok(PlatformStatus {
             supported: status["supported"].as_bool().unwrap_or(false),
             permission_granted: status["permissionGranted"].as_bool().unwrap_or(false),

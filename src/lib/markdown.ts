@@ -52,6 +52,7 @@ const INLINE_BR_RE = /^<br\s*\/?>/i;
 export function parseMarkdown(source: string): MarkdownBlock[] {
   const normalized = source.replace(/\r\n?/g, "\n");
   if (!normalized.trim()) return [];
+
   return parseBlocks(normalized.split("\n"), 0);
 }
 
@@ -395,8 +396,10 @@ function countLeadingSpaces(line: string): number {
 
 function isTableStart(headerLine: string, delimiterLine: string): boolean {
   if (!headerLine.includes("|") || !delimiterLine.includes("-")) return false;
+
   const headerCells = splitTableRow(headerLine);
   if (!headerCells.length) return false;
+
   return parseTableDelimiter(delimiterLine, headerCells.length) !== null;
 }
 
@@ -441,6 +444,7 @@ function splitTableRow(line: string): string[] {
     current += ch;
   }
   cells.push(current.trim());
+
   return cells;
 }
 
@@ -452,6 +456,7 @@ function isEscapedAt(text: string, index: number): boolean {
 
 function parseTableDelimiter(line: string, expectedCols: number): TableAlign[] | null {
   if (!line.includes("|") && expectedCols < 2) return null;
+
   const cells = splitTableRow(line);
   if (cells.length !== expectedCols) return null;
 
@@ -459,6 +464,7 @@ function parseTableDelimiter(line: string, expectedCols: number): TableAlign[] |
   for (const rawCell of cells) {
     const cell = rawCell.trim();
     if (!/^:?-{1,}:?$/.test(cell)) return null;
+
     const left = cell.startsWith(":");
     const right = cell.endsWith(":");
     if (left && right) alignments.push("center");
@@ -466,11 +472,13 @@ function parseTableDelimiter(line: string, expectedCols: number): TableAlign[] |
     else if (left) alignments.push("left");
     else alignments.push(null);
   }
+
   return alignments;
 }
 
 export function parseInline(text: string, depth = 0): MarkdownInline[] {
   if (!text) return [];
+
   if (depth >= MAX_INLINE_DEPTH) return [{ type: "text", text }];
 
   const nodes: MarkdownInline[] = [];
@@ -619,6 +627,7 @@ export function parseInline(text: string, depth = 0): MarkdownInline[] {
   }
 
   flush();
+
   return nodes;
 }
 
@@ -634,6 +643,7 @@ function findClosingBackticks(text: string, from: number, count: number): number
       i += 1;
     }
   }
+
   return -1;
 }
 
@@ -670,6 +680,7 @@ function findClosingDelimiter(
     }
     i += 1;
   }
+
   return -1;
 }
 
@@ -728,6 +739,7 @@ function matchLink(
   const label = text.slice(start + 1, closeBracket);
   const rawUrl = text.slice(closeBracket + 2, closeParen).trim();
   if (!label || !rawUrl) return null;
+
   return { label, rawUrl, nextIndex: closeParen + 1 };
 }
 
@@ -738,6 +750,7 @@ export function safeHref(rawUrl: string): string | null {
     if (parsed.protocol === "http:" || parsed.protocol === "https:") {
       return parsed.href;
     }
+
     return null;
   } catch {
     return null;

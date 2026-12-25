@@ -20,6 +20,7 @@ impl Store {
             [], |row| Ok(DraftTarget { campaign_id: row.get(0)?, chat_id: row.get(1)?, generation: row.get(2)? })
         ).optional().map_err(failure)?.ok_or("Selecione uma campanha e um chat antes de capturar.".into())
     }
+
     pub fn validate_draft(&self, target: &DraftTarget) -> Result<(), String> {
         self.analysis_context(&target.campaign_id, &target.chat_id)?;
         let generation: i64 = self
@@ -35,8 +36,10 @@ impl Store {
                 "O rascunho já foi enviado. Capture novamente para a nova mensagem.".into(),
             );
         }
+
         Ok(())
     }
+
     pub fn capture_destination(&self, target: &DraftTarget) -> Result<(), String> {
         self.validate_draft(target)?;
         let rows = self.scoped_rows(None, Some(&target.chat_id), None)?;
@@ -47,8 +50,10 @@ impl Store {
                 "O rascunho atingiu o limite de anexos. Remova um antes de capturar.".into(),
             );
         }
+
         Ok(())
     }
+
     pub fn add_chat_capture(
         &mut self,
         target: &DraftTarget,
@@ -59,6 +64,7 @@ impl Store {
             .pop()
             .ok_or("Nenhuma captura foi armazenada.".into())
     }
+
     pub fn remove_chat_attachment(
         &mut self,
         target: &DraftTarget,
@@ -68,6 +74,7 @@ impl Store {
         self.remove_scoped(None, Some(&target.chat_id), id)?;
         self.workspace()
     }
+
     pub(super) fn messages(&self, chat_id: &str) -> Result<Vec<LocalMessage>, String> {
         let mut statement = self.connection.prepare(
             "SELECT m.id, m.campaign_id, m.chat_id, m.configuration_id, m.text,
@@ -104,8 +111,10 @@ impl Store {
             .map_err(failure)?
             .collect::<Result<Vec<_>, _>>()
             .map_err(failure)?;
+
         Ok(messages)
     }
+
     pub fn message_attachments(
         &self,
         campaign_id: &str,
@@ -117,12 +126,15 @@ impl Store {
         if !belongs {
             return Err("Mensagem indisponível neste chat.".into());
         }
+
         self.previews(self.scoped_rows(None, Some(chat_id), Some(message_id))?)
     }
+
     pub fn submit_message(&mut self, input: SubmitMessage) -> Result<Workspace, String> {
         self.record_message(input, None)?;
         self.workspace()
     }
+
     pub(crate) fn prepare_submission(
         &mut self,
         source: ChatSubmission,
@@ -163,6 +175,7 @@ impl Store {
         if analyzed {
             return Ok(None);
         }
+
         let rows = self.scoped_rows(None, Some(chat_id), Some(&message_id))?;
         let job = self.prepare_request(
             message_id,
@@ -171,12 +184,14 @@ impl Store {
             &text,
             self.verified_paths(&rows)?,
         )?;
+
         self.connection
             .execute(
                 "INSERT INTO chat_analyses (message_id, model, status) VALUES (?1,?2,'pending')",
                 params![job.message_id, model],
             )
             .map_err(failure)?;
+
         Ok(Some(job))
     }
 
@@ -212,6 +227,7 @@ impl Store {
             images,
         })
     }
+
     fn record_message(
         &mut self,
         input: SubmitMessage,
@@ -220,10 +236,12 @@ impl Store {
         let text = validate_submission_input(&input)?;
         let target = &input.target;
         let configuration = self.analysis_context(&target.campaign_id, &target.chat_id)?;
+
         // Recognize a retry before checking whether its draft generation was consumed.
         if self.is_submission_retry(&input, text, model.is_some())? {
             return Ok(None);
         }
+
         let images = self.validate_submission_draft(&input, text)?;
         let id = entity_id("message");
         let prepared = if model.is_some() {
@@ -231,7 +249,9 @@ impl Store {
         } else {
             None
         };
+
         self.write_message(&input, &id, &configuration.id, text, model)?;
+
         Ok(prepared)
     }
 
@@ -252,6 +272,7 @@ impl Store {
             )
             .optional()
             .map_err(failure)?;
+
         let Some((id, stored_text, analyzed)) = existing else {
             return Ok(false);
         };
@@ -262,6 +283,7 @@ impl Store {
         {
             return Err("Esta versão do rascunho já foi registrada com outro conteúdo.".into());
         }
+
         Ok(true)
     }
 
@@ -278,9 +300,11 @@ impl Store {
                 "Os anexos mudaram. Revise as capturas antes de registrar a mensagem.".into(),
             );
         }
+
         if text.is_empty() && rows.is_empty() {
             return Err("Escreva uma mensagem ou adicione uma captura.".into());
         }
+
         self.verified_paths(&rows)
     }
 
@@ -298,6 +322,7 @@ impl Store {
         if changed != 1 {
             return Err("O rascunho foi alterado. Reabra o chat e revise a mensagem.".into());
         }
+
         tx.execute(
             "INSERT INTO messages VALUES (?1,?2,?3,?4,?5,?6,'local_only',?7)",
             params![
@@ -311,9 +336,11 @@ impl Store {
             ],
         )
         .map_err(failure)?;
+
         for attachment in &input.attachment_ids {
             tx.execute("UPDATE attachments SET message_id=?1 WHERE id=?2 AND owner_chat_id=?3 AND message_id IS NULL AND deleted=0", params![id,attachment,target.chat_id]).map_err(failure)?;
         }
+
         if let Some(model) = model {
             tx.execute(
                 "INSERT INTO chat_analyses (message_id, model, status) VALUES (?1,?2,'pending')",
@@ -321,6 +348,7 @@ impl Store {
             )
             .map_err(failure)?;
         }
+
         tx.commit().map_err(failure)
     }
 
@@ -369,11 +397,13 @@ fn validate_submission_input(input: &SubmitMessage) -> Result<&str, String> {
             "A mensagem deve ter até 16.000 bytes e não pode conter caracteres nulos.".into(),
         );
     }
+
     if input.attachment_ids.len() > MAX_ATTACHMENTS
         || input.attachment_ids.iter().collect::<HashSet<_>>().len() != input.attachment_ids.len()
     {
         return Err("Lista de anexos inválida.".into());
     }
+
     Ok(input.text.trim())
 }
 

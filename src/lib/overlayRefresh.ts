@@ -7,12 +7,15 @@ export function createOverlayRefresh(read: (isCurrent: () => boolean) => Promise
 
   async function refresh() {
     if (stopped) return;
+
     if (running) {
       requested = true;
       return;
     }
+
     clearTimeout(timer);
     running = true;
+
     do {
       requested = false;
       try {
@@ -21,6 +24,7 @@ export function createOverlayRefresh(read: (isCurrent: () => boolean) => Promise
         // Polling is best effort. Explicit actions report errors in the dialog.
       }
     } while (requested && !stopped);
+
     running = false;
     if (!stopped) timer = setTimeout(refresh, 650);
   }

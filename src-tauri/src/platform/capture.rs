@@ -50,6 +50,7 @@ fn restore_capture_windows(app: &AppHandle, hidden: &[String]) -> Result<(), Str
             result = Err(error.to_string());
         }
     }
+
     result
 }
 
@@ -59,6 +60,7 @@ pub(super) fn capture(
 ) -> Result<CaptureArtifact, String> {
     let state = app.state::<PlatformState>();
     let _guard = begin(&state)?;
+
     #[cfg(target_os = "macos")]
     if destination.is_some() {
         let snapshot = target_snapshot(app)?;
@@ -67,6 +69,7 @@ pub(super) fn capture(
             emit_platform_updated(app);
         }
     }
+
     let snapshot = target_snapshot(app)?;
     let plan = resolve_capture_request(snapshot.capture_mode, snapshot.selected.as_ref())?;
     if let Some(target) = &destination {
@@ -76,6 +79,7 @@ pub(super) fn capture(
             .map_err(|e| e.to_string())?
             .capture_destination(target)?;
     }
+
     let directory = app
         .path()
         .app_local_data_dir()
@@ -83,6 +87,7 @@ pub(super) fn capture(
         .join("data-v1/staging");
     storage::private_directory(&directory)?;
     let path = directory.join(format!("{}.png", storage::identifier()));
+
     let mut hidden = Vec::new();
     let windows = app.webview_windows();
     let hide_result = windows
@@ -98,6 +103,7 @@ pub(super) fn capture(
         let _ = restore_capture_windows(app, &hidden);
         return Err(error.to_string());
     }
+
     // Allow the compositor to remove Coplayer surfaces before ScreenCaptureKit runs.
     std::thread::sleep(Duration::from_millis(180));
     let capture_request = match &plan {
@@ -121,6 +127,7 @@ pub(super) fn capture(
         }),
     };
     let result = native::request(capture_request);
+
     let mut restoration_error = restore_capture_windows(app, &hidden).err();
     // Both button and shortcut return to the panel so the new attachment is visible.
     if let Some(panel) = app.get_webview_window("main")
@@ -128,6 +135,7 @@ pub(super) fn capture(
     {
         restoration_error = Some(error.to_string());
     }
+
     let persisted = (|| {
         result?;
         if let Some(error) = restoration_error {
@@ -135,6 +143,7 @@ pub(super) fn capture(
                 "Captura realizada, mas não foi possível restaurar o painel: {error}"
             ));
         }
+
         let bytes = storage::read_image(&path)?;
         let pending = PendingAttachment {
             name: capture_attachment_name(&plan),
@@ -153,6 +162,7 @@ pub(super) fn capture(
     })();
     let _ = std::fs::remove_file(&path);
     let artifact = persisted?;
+
     // Persistence is authoritative. A lost notification must not invite duplicate capture.
     if let Some(target) = destination {
         let _ = app.emit_to(
@@ -163,6 +173,7 @@ pub(super) fn capture(
     } else {
         let _ = app.emit_to("main", "platform-capture", &artifact);
     }
+
     Ok(artifact)
 }
 
@@ -196,6 +207,7 @@ mod tests {
     fn resolve_capture_request_requires_target_in_window_mode_and_allows_fallback_in_display_mode()
     {
         let win = sample_window(10, 42, "Victoria 3", "Victoria 3", 1920.0, 1080.0);
+
         assert!(resolve_capture_request(CaptureMode::Window, None).is_err());
         assert_eq!(
             resolve_capture_request(CaptureMode::Window, Some(&win)).unwrap(),
@@ -214,6 +226,7 @@ mod tests {
     #[test]
     fn capture_attachment_name_reflects_mode() {
         let win = sample_window(10, 42, "Victoria 3", "Brasil 1836", 1920.0, 1080.0);
+
         assert_eq!(
             capture_attachment_name(&CapturePlan::Window(win.clone())),
             "Victoria 3 · Brasil 1836"

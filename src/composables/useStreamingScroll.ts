@@ -6,8 +6,10 @@ export function useStreamingScroll(current: () => LocalMessage | null) {
 
   watch([current, () => current()?.analysis?.text], async ([message, text], [previous, oldText]) => {
     if (!message || message !== previous || text === oldText) return;
+
     const element = body.value;
     if (!element || element.scrollHeight - element.scrollTop - element.clientHeight >= 48) return;
+
     await nextTick();
     if (element === body.value && message === current()) element.scrollTop = element.scrollHeight;
   });

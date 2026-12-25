@@ -32,6 +32,7 @@ function reset() {
 function addDlc() {
   const trimmed = dlcName.value.trim();
   if (!trimmed) return;
+
   dlcs.value.push({ name: trimmed, active: false });
   dlcName.value = "";
   confirmed.value = false;
@@ -40,8 +41,10 @@ function addDlc() {
 
 async function submit() {
   if (busy.value) return;
+
   busy.value = true;
   error.value = "";
+
   try {
     await props.create({
       name: name.value,
@@ -50,6 +53,7 @@ async function submit() {
       dlcsConfirmed: confirmed.value,
       noDlcsConfirmed: noDlcs.value,
     });
+
     reset();
     dialog.value?.close();
   } catch (cause) {

@@ -14,7 +14,9 @@ pub fn run() {
             app.manage(storage::StorageState(std::sync::Mutex::new(
                 storage::Store::open(&root)?,
             )));
+
             platform::setup(app.handle())?;
+
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -75,6 +77,7 @@ pub fn run() {
             if let tauri::RunEvent::Exit = event {
                 tauri::async_runtime::block_on(app.state::<provider::ProviderState>().shutdown());
             }
+
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = event {
                 platform::overlay::reopen_overlay(app);

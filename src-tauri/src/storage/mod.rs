@@ -106,21 +106,26 @@ pub fn read_image(path: &Path) -> Result<Vec<u8>, String> {
     if !metadata.file_type().is_file() || metadata.len() == 0 || metadata.len() > MAX_IMAGE_BYTES {
         return Err("Selecione um arquivo PNG ou JPEG de até 8 MiB.".into());
     }
+
     let mut bytes = Vec::new();
     File::open(path)
         .map_err(failure)?
         .take(MAX_IMAGE_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(failure)?;
+
     if bytes.len() as u64 != metadata.len() {
         return Err("A imagem mudou durante a leitura; selecione novamente.".into());
     }
+
     Ok(bytes)
 }
+
 fn validate(data: &[u8]) -> Result<(&'static str, u32, u32), String> {
     if data.is_empty() || data.len() as u64 > MAX_IMAGE_BYTES {
         return Err("Cada imagem deve ter até 8 MiB.".into());
     }
+
     let format =
         image::guess_format(data).map_err(|_| "Imagem PNG ou JPEG inválida.".to_string())?;
     let mime = match format {
@@ -128,6 +133,7 @@ fn validate(data: &[u8]) -> Result<(&'static str, u32, u32), String> {
         ImageFormat::Jpeg => "image/jpeg",
         _ => return Err("Somente PNG e JPEG são aceitos.".into()),
     };
+
     let mut limits = Limits::default();
     limits.max_image_width = Some(MAX_DIMENSION);
     limits.max_image_height = Some(MAX_DIMENSION);
@@ -137,6 +143,7 @@ fn validate(data: &[u8]) -> Result<(&'static str, u32, u32), String> {
     let image = reader
         .decode()
         .map_err(|_| "Imagem inválida ou acima de 4096 pixels por lado.".to_string())?;
+
     Ok((mime, image.width(), image.height()))
 }
 
@@ -145,6 +152,7 @@ impl Store {
         private_directory(root)?;
         let directory = root.join("attachments");
         private_directory(&directory)?;
+
         let database = root.join("coplayer.sqlite3");
         let mut connection = Connection::open(&database).map_err(failure)?;
         private_file(&database)?;
@@ -152,47 +160,55 @@ impl Store {
             .busy_timeout(Duration::from_secs(5))
             .map_err(failure)?;
         connection.execute_batch("PRAGMA foreign_keys = ON; PRAGMA synchronous = FULL; PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT;").map_err(failure)?;
+
         let version: u32 = connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .map_err(failure)?;
         if version > 4 {
             return Err("Este banco foi criado por uma versão mais recente do Coplayer.".into());
         }
+
         if version == 0 {
             let tx = connection.transaction().map_err(failure)?;
             tx.execute_batch(include_str!("schema.sql"))
                 .map_err(failure)?;
             tx.commit().map_err(failure)?;
         }
+
         if version < 2 {
             let tx = connection.transaction().map_err(failure)?;
             tx.execute_batch(include_str!("campaigns.sql"))
                 .map_err(failure)?;
             tx.commit().map_err(failure)?;
         }
+
         if version < 3 {
             let tx = connection.transaction().map_err(failure)?;
             tx.execute_batch(include_str!("messages.sql"))
                 .map_err(failure)?;
             tx.commit().map_err(failure)?;
         }
+
         if version < 4 {
             let tx = connection.transaction().map_err(failure)?;
             tx.execute_batch(include_str!("analyses.sql"))
                 .map_err(failure)?;
             tx.commit().map_err(failure)?;
         }
+
         connection
             .execute(
                 "UPDATE chat_analyses SET status='cancelled', detail=?1 WHERE status='pending'",
                 ["Aplicativo encerrado antes da conclusão. A mensagem não foi reenviada."],
             )
             .map_err(failure)?;
+
         let store = Self {
             connection,
             directory,
         };
         store.recover_files()?;
+
         let staging = root.join("staging");
         private_directory(&staging)?;
         for entry in fs::read_dir(&staging).map_err(failure)? {
@@ -204,19 +220,24 @@ impl Store {
                 fs::remove_file(entry.path()).map_err(failure)?;
             }
         }
+
         Ok(store)
     }
+
     fn path(&self, id: &str, mime: &str) -> Result<PathBuf, String> {
         if !valid_id(id) {
             return Err("Identificador de anexo inválido.".into());
         }
+
         let extension = match mime {
             "image/png" => "png",
             "image/jpeg" => "jpg",
             _ => return Err("Formato de anexo inválido.".into()),
         };
+
         Ok(self.directory.join(format!("{id}.{extension}")))
     }
+
     // Deletion intent is committed before unlink. Crashes never resurrect an attachment.
     // Only this store's generated names are eligible for orphan cleanup.
     fn recover_files(&self) -> Result<(), String> {
@@ -249,9 +270,11 @@ impl Store {
         }
         Ok(())
     }
+
     fn rows(&self, source: Source) -> Result<Vec<(Attachment, String)>, String> {
         self.scoped_rows(Some(source), None, None)
     }
+
     fn scoped_rows(
         &self,
         source: Option<Source>,
@@ -285,6 +308,7 @@ impl Store {
             .collect::<Result<Vec<_>, _>>()
             .map_err(failure)
     }
+
     fn verified_bytes(&self, attachment: &Attachment, expected: &str) -> Result<Vec<u8>, String> {
         let bytes = read_image(&self.path(&attachment.id, &attachment.mime)?)?;
         if bytes.len() as u64 != attachment.bytes || digest(&bytes) != expected {
@@ -292,9 +316,11 @@ impl Store {
         }
         Ok(bytes)
     }
+
     pub fn list(&self, source: Source) -> Result<Vec<Attachment>, String> {
         self.previews(self.rows(source)?)
     }
+
     fn previews(&self, rows: Vec<(Attachment, String)>) -> Result<Vec<Attachment>, String> {
         rows.into_iter()
             .map(|(mut attachment, hash)| {
@@ -307,6 +333,7 @@ impl Store {
             })
             .collect()
     }
+
     pub fn add(
         &mut self,
         source: Source,
@@ -314,6 +341,7 @@ impl Store {
     ) -> Result<Vec<Attachment>, String> {
         self.add_scoped(source, None, pending)
     }
+
     fn add_scoped(
         &mut self,
         source: Source,
@@ -332,6 +360,7 @@ impl Store {
         if existing.len() + pending.len() > MAX_ATTACHMENTS {
             return Err("São permitidos até 4 anexos; remova um antes de continuar.".into());
         }
+
         let mut total: u64 = existing.iter().map(|(item, _)| item.bytes).sum();
         let mut prepared = Vec::new();
         for item in pending {
@@ -358,10 +387,12 @@ impl Store {
             };
             prepared.push((attachment, item.data));
         }
+
         let paths = prepared
             .iter()
             .map(|(item, _)| self.path(&item.id, &item.mime))
             .collect::<Result<Vec<_>, _>>()?;
+
         let mut created = Vec::new();
         let result = (|| {
             let tx = self.connection.transaction().map_err(failure)?;
@@ -381,6 +412,7 @@ impl Store {
                 tx.execute("INSERT INTO attachments (id, source, name, mime, byte_count, width, height, sha256, created_at_ms, owner_chat_id) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
                     params![item.id, source.value(), item.name, item.mime, item.bytes as i64, item.width, item.height, digest(bytes), item.created_at_ms, chat_id]).map_err(failure)?;
             }
+
             // Persist directory entries before committing metadata that references them.
             #[cfg(unix)]
             File::open(&self.directory)
@@ -388,17 +420,21 @@ impl Store {
                 .map_err(failure)?;
             tx.commit().map_err(failure)
         })();
+
         if let Err(error) = result {
             for path in created {
                 let _ = fs::remove_file(path);
             }
             return Err(error);
         }
+
         Ok(prepared.into_iter().map(|(item, _)| item).collect())
     }
+
     pub fn remove(&mut self, source: Source, id: &str) -> Result<(), String> {
         self.remove_scoped(Some(source), None, id)
     }
+
     fn remove_scoped(
         &mut self,
         source: Option<Source>,
@@ -418,10 +454,12 @@ impl Store {
         if source.is_some_and(|source| owner != source.value()) {
             return Err("Anexo não encontrado nesta coleção.".into());
         }
+
         let path = self.path(id, &mime)?;
         self.connection
             .execute("UPDATE attachments SET deleted = 1 WHERE id = ?1", [id])
             .map_err(failure)?;
+
         match fs::remove_file(path) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -430,10 +468,12 @@ impl Store {
             }
         }
     }
+
     pub fn resolve(&self, source: Source, ids: &[String]) -> Result<Vec<PathBuf>, String> {
         if ids.len() > MAX_ATTACHMENTS || ids.iter().collect::<HashSet<_>>().len() != ids.len() {
             return Err("Lista de anexos inválida.".into());
         }
+
         let rows = self.rows(source)?;
         ids.iter()
             .map(|id| {
