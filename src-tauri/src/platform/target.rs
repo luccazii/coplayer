@@ -4,7 +4,7 @@ use super::{
     CaptureMode, PlatformState, TargetState, WindowTarget, begin, emit_platform_updated, native,
     worker,
 };
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 use serde_json::Value;
 use serde_json::json;
 use tauri::{AppHandle, Manager};
@@ -23,13 +23,58 @@ pub(super) fn target_snapshot(app: &AppHandle) -> Result<TargetState, String> {
 }
 
 #[cfg(any(target_os = "macos", test))]
-fn is_victoria3_app(app_name: &str) -> bool {
-    let lower = app_name.trim().to_ascii_lowercase();
-    lower == "victoria 3"
-        || lower == "victoria3"
-        || lower == "victoria 3.app"
-        || lower.starts_with("victoria 3 ")
-        || lower.starts_with("victoria3 ")
+fn matches_game_process(app_name: &str, matchers: &[String]) -> bool {
+    let name = app_name.trim().to_lowercase();
+
+    matchers.iter().any(|matcher| {
+        let prefix = matcher.trim().to_lowercase();
+
+        !prefix.is_empty()
+            && name.strip_prefix(&prefix).is_some_and(|suffix| {
+                matches!(suffix, "" | ".app" | ".exe") || suffix.starts_with(' ')
+            })
+    })
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn process_matchers(game: Option<&crate::game::ResolvedGame>) -> Vec<String> {
+    if let Some(game) = game {
+        if game.view.game_id.is_none() {
+            return game.view.process_hint.iter().cloned().collect();
+        }
+
+        return game
+            .preset
+            .process_matchers
+            .iter()
+            .map(|name| name.to_string())
+            .collect();
+    }
+
+    crate::game::BUILTIN_GAMES
+        .iter()
+        .flat_map(|preset| preset.process_matchers.iter().map(|name| name.to_string()))
+        .collect()
+}
+
+fn invalidate_auto_target(target: &mut TargetState) {
+    target.campaign_generation = target.campaign_generation.wrapping_add(1);
+    if target.auto_detected {
+        target.selected = None;
+        target.auto_detected = false;
+        #[cfg(any(target_os = "macos", test))]
+        {
+            target.previous_pid = None;
+        }
+    }
+}
+
+pub(crate) fn campaign_changed(app: &AppHandle) {
+    let state = app.state::<PlatformState>();
+    if let Ok(mut target) = state.target.lock() {
+        invalidate_auto_target(&mut target);
+    }
+    emit_platform_updated(app);
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -46,20 +91,26 @@ fn pick_largest_window<'a>(
 }
 
 #[cfg(any(target_os = "macos", test))]
-fn pick_auto_target(windows: &[WindowTarget], frontmost_pid: Option<i32>) -> Option<WindowTarget> {
+fn pick_auto_target(
+    matchers: &[String],
+    windows: &[WindowTarget],
+    frontmost_pid: Option<i32>,
+) -> Option<WindowTarget> {
     if let Some(pid) = frontmost_pid
         && let Some(best) = pick_largest_window(
             windows
                 .iter()
-                .filter(|w| w.pid == pid && is_victoria3_app(&w.app_name)),
+                .filter(|w| w.pid == pid && matches_game_process(&w.app_name, matchers)),
         )
     {
         return Some(best);
     }
 
-    if let Some(best) =
-        pick_largest_window(windows.iter().filter(|w| is_victoria3_app(&w.app_name)))
-    {
+    if let Some(best) = pick_largest_window(
+        windows
+            .iter()
+            .filter(|w| matches_game_process(&w.app_name, matchers)),
+    ) {
         return Some(best);
     }
 
@@ -68,21 +119,6 @@ fn pick_auto_target(windows: &[WindowTarget], frontmost_pid: Option<i32>) -> Opt
     }
 
     None
-}
-
-#[cfg(any(target_os = "macos", test))]
-fn parse_resolved_target(value: &Value, frontmost_pid: Option<i32>) -> Option<WindowTarget> {
-    if let Some(target) = value.get("target")
-        && target.is_object()
-        && let Ok(parsed) = serde_json::from_value::<WindowTarget>(target.clone())
-    {
-        return Some(parsed);
-    }
-
-    let windows = value
-        .get("windows")
-        .and_then(|raw| serde_json::from_value::<Vec<WindowTarget>>(raw.clone()).ok())?;
-    pick_auto_target(&windows, frontmost_pid)
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -101,18 +137,30 @@ pub(super) fn refresh_auto_target_locked(
         .and_then(|pid| i32::try_from(pid).ok())
         .filter(|&pid| pid > 0);
 
-    let (should_detect, existing) = {
+    let (should_detect, existing, generation) = {
         let state = app.state::<PlatformState>();
         let mut target = state.target.lock().map_err(|e| e.to_string())?;
         if let Some(pid) = frontmost_pid {
             target.previous_pid = Some(pid);
         }
-        (should_auto_detect(&target, force), target.selected.clone())
+        (
+            should_auto_detect(&target, force),
+            target.selected.clone(),
+            target.campaign_generation,
+        )
     };
 
     if !should_detect {
         return Ok(existing);
     }
+
+    let game = app
+        .state::<crate::storage::StorageState>()
+        .0
+        .lock()
+        .map_err(|e| e.to_string())?
+        .active_game()?;
+    let matchers = process_matchers(game.as_ref());
 
     let resolved_response =
         native::request(json!({"action": "resolveTarget", "pid": frontmost_pid}));
@@ -122,11 +170,14 @@ pub(super) fn refresh_auto_target_locked(
             if force {
                 return Err(error);
             }
-            return Ok(existing);
+            return Ok(target_snapshot(app)?.selected);
         }
     };
 
-    let resolved = parse_resolved_target(&value, frontmost_pid);
+    let frontmost_pid = value["frontmostPid"]
+        .as_i64()
+        .and_then(|pid| i32::try_from(pid).ok())
+        .or(frontmost_pid);
     let live_windows = value
         .get("windows")
         .and_then(|raw| serde_json::from_value::<Vec<WindowTarget>>(raw.clone()).ok())
@@ -134,7 +185,11 @@ pub(super) fn refresh_auto_target_locked(
 
     let state = app.state::<PlatformState>();
     let mut target = state.target.lock().map_err(|e| e.to_string())?;
-    if let Some(found) = resolved {
+    if generation != target.campaign_generation {
+        return Ok(target.selected.clone());
+    }
+
+    if let Some(found) = pick_auto_target(&matchers, &live_windows, frontmost_pid) {
         target.selected = Some(found.clone());
         target.auto_detected = true;
     } else if force
@@ -251,6 +306,7 @@ mod tests {
         // Browser titled "Victoria 3 - Wiki" must NOT be mistaken for the game.
         assert_eq!(
             pick_auto_target(
+                &process_matchers(None),
                 &[browser.clone(), fixture_small.clone(), fixture_main.clone()],
                 Some(200)
             ),
@@ -260,6 +316,7 @@ mod tests {
         // When Victoria 3 is running, it takes priority even if another app was frontmost.
         assert_eq!(
             pick_auto_target(
+                &process_matchers(None),
                 &[browser.clone(), fixture_main.clone(), vic3_main.clone()],
                 Some(100)
             ),
@@ -267,26 +324,33 @@ mod tests {
         );
 
         // Without Victoria 3 or matching frontmost PID, do not pick an unrelated background window.
-        assert_eq!(pick_auto_target(&[browser, fixture_main], None), None);
+        assert_eq!(
+            pick_auto_target(&process_matchers(None), &[browser, fixture_main], None),
+            None
+        );
     }
 
     #[test]
-    fn parse_resolved_target_uses_direct_target_or_falls_back_to_window_selection() {
-        let vic3 = sample_window(4, 300, "victoria3", "Victoria 3", 1920.0, 1080.0);
-        let preview = sample_window(3, 200, "Preview", "Fixture 1.2", 1600.0, 1100.0);
+    fn campaign_matchers_never_fall_back_to_another_game() {
+        use crate::game::GameSelection;
+        let vic = sample_window(1, 1, "Victoria3.app", "", 900., 900.);
+        let front = sample_window(2, 2, "Browser", "Game", 500., 500.);
+        let other = sample_window(3, 3, "Game.exe", "", 400., 400.);
+        let windows = [vic.clone(), front.clone(), other.clone()];
+        let custom = |process_hint| {
+            GameSelection::Custom {
+                custom_name: "Example".into(),
+                process_hint,
+            }
+            .resolve()
+            .unwrap()
+        };
+        let pick = |game| pick_auto_target(&process_matchers(Some(&game)), &windows, Some(2));
 
-        assert_eq!(
-            parse_resolved_target(&json!({"target": vic3, "windows": [preview]}), Some(200)),
-            Some(vic3.clone())
-        );
-        assert_eq!(
-            parse_resolved_target(
-                &json!({"target": null, "windows": [preview.clone()]}),
-                Some(200)
-            ),
-            Some(preview)
-        );
-        assert_eq!(parse_resolved_target(&json!({}), Some(200)), None);
+        assert_eq!(pick(GameSelection::default().resolve().unwrap()), Some(vic));
+        assert_eq!(pick(custom(Some("game".into()))), Some(other));
+        assert_eq!(pick(custom(None)), Some(front));
+        assert!(!matches_game_process("GameHelper", &["Game".into()]));
     }
 
     #[test]
@@ -302,11 +366,17 @@ mod tests {
         };
         assert!(should_auto_detect(&auto, false));
 
-        let manual = TargetState {
+        let mut auto = auto;
+        invalidate_auto_target(&mut auto);
+        assert!(auto.selected.is_none());
+
+        let mut manual = TargetState {
             selected: Some(win),
             auto_detected: false,
             ..TargetState::default()
         };
+        invalidate_auto_target(&mut manual);
+        assert!(manual.selected.is_some());
         assert!(!should_auto_detect(&manual, false));
         assert!(should_auto_detect(&manual, true));
     }

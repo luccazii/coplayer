@@ -1,6 +1,5 @@
 <script setup lang="ts">
 export type IconName =
-  | "brand"
   | "chat"
   | "plus"
   | "history"
@@ -30,12 +29,7 @@ withDefaults(defineProps<{ name: IconName; size?: number }>(), { size: 16 });
     stroke-linejoin="round"
     aria-hidden="true"
   >
-    <template v-if="name === 'brand'">
-      <circle cx="12" cy="12" r="6.5" />
-      <circle cx="12" cy="12" r="2" />
-      <path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1" />
-    </template>
-    <template v-else-if="name === 'chat'">
+    <template v-if="name === 'chat'">
       <path d="M5 19l1.3-3.6A7.5 7.5 0 1 1 12 19.5c-1.3 0-2.6-.3-3.7-.9L5 19z" />
     </template>
     <template v-else-if="name === 'plus'">

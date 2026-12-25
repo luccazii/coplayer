@@ -2,6 +2,10 @@
 
 Planejamento aprovado em 2026-11-07. Subfases **0.1–0.3 concluídas**; 0.3 aceita pelo jogador no escopo de janela comum, com limitações registradas. **0.5 concluída no macOS**; **0.4 retomada, em andamento**, para preparar e avaliar o pacote no Legion Go S com SteamOS. **1.1 concluída**, com campanhas, configuração de origem e rascunhos por chat persistentes; **1.2 concluída no escopo sintético acordado**, com captura/composição e persistência verificadas no aplicativo nativo; regressão no Victoria 3 pendente. **1.3 em andamento no macOS**, para integrar o envio pela assinatura ao chat da campanha. Este documento organiza entregas; as regras de produto continuam em [Produto e MVP](product-decisions.md) e seus testes em [Aceitação](acceptance-criteria.md).
 
+## Campaign memory implementation phases
+
+The [six-phase campaign memory plan](campaign-memory/README.md) covers recent exchanges, historical screenshots, structured analysis, local persistence, selective retrieval and the campaign panel. The orchestrator decides when validation is needed and may group checks across phases. No per-phase validation run is required. Existing subphase status and acceptance evidence remain unchanged.
+
 ## Estratégia e decisões
 
 - Entregas graduais: primeiro um fluxo estreito utilizável; depois completar o MVP macOS pessoal.
@@ -70,7 +74,7 @@ Planejamento aprovado em 2026-11-07. Subfases **0.1–0.3 concluídas**; 0.3 ace
 
 For an active campaign, open a focused empty chat in one click, preserving the previous draft. Use the existing chat creation and submission contracts. Persist a short first-message excerpt once in the message transaction. Verify with the overlay and Rust tests, frontend build and Rust checks.
 
-Frontend build, 28 overlay tests, Rust formatting, Clippy and 51 Rust tests passed, including title persistence after a follow-up and restart. Native visual verification remains pending.
+Frontend build, lint, 34 overlay tests, Rust formatting, Clippy and 78 Rust tests passed, including title persistence after a follow-up and restart. Native visual verification remains pending.
 
 ## Como executar cada subfase
 
@@ -81,6 +85,33 @@ Os contratos definitivos de UI/núcleo, provedor, plataforma e persistência per
 Testes automatizados focam regras e contratos; simuladores servem a cenários determinísticos, nunca à prova de assinatura. Verificação nativa no jogo é obrigatória para captura/foco/atalhos. Builds e previews não comprovam esses comportamentos.
 
 ## Registro de execução
+
+### Multi-game campaigns (G1–G5)
+
+- Based on `feat/campaign-memory` at `2d6ec84`. G1–G4 add the Rust catalog and game-specific memory, SQLite v6, structured analysis context, campaign-aware macOS targeting and Portuguese campaign forms. Victoria 3 is the only built-in preset. Custom games have optional version, expansion tags and application hint. See [core contracts](core-contracts.md#game-identity-and-configuration-g1g5).
+- Automated verification passed for `npm run check` (including Rust formatting and Clippy), `npm run build`, `npm run test:rust` (75), `npm run test:overlay` (33) and `node --test scripts/test-markdown.mjs` (7). The baseline has no aggregate `npm test` script. Coverage includes populated v4/v5 migration, rollback and foreign keys, game binding across branches, nullable version and DLC states, quoted titles, indicator isolation, application matching, manual target retention and both overlay forms.
+- G5 final packaging passed via `npm run build:desktop` and `verify:bundle` (236.06 MiB, macOS 14+, ARM64, intact ad hoc signature and runtime 0.159.3). The standard bundle was built without notarization. Opening it upgrades the regular database to v6, which older builds reject.
+- Native inspection used a separate application identifier and synthetic data. The release app opened a populated v5 database at `tauri://localhost` with the original Victoria 3 version, chat and draft. All seven preset DLCs started unchecked. Creating a new Victoria 3 campaign with Sphere of Influence and a custom Horizonte campaign with no optional fields succeeded through IPC. The switcher showed all three campaigns with game names. The database reported v6, no foreign key violations and confirmation flags 1/1, 1/0 and 0/0 respectively.
+- Inspection caught a misleading empty-DLC caption. A mounted regression test now checks both states. Reopening the same database in the corrected isolated native debug bundle showed “DLCs não informadas” and optional custom configuration fields. This exercise did not involve real game capture, focus, hotkeys or subscription analysis.
+
+### Background runtime connection on launch (PR #31)
+
+- **Runtime:** Tauri setup schedules a single background startup from the initial stopped state. The process generation guards startup and failure handling against manual shutdown. The runtime reads any saved account without opening a login page or resending analysis requests.
+- **Overlay:** The campaign panel, subscription settings and message composer report connection progress. The panel and settings report connection failures. The overlay handles `provider-updated` through its existing refresh scheduler and continues to handle campaign memory updates.
+- **Original PR verification:** The macOS ARM64 bundle was verified with runtime `0.159.3`. An earlier native launch started the bundled app-server automatically and both processes exited on Quit. That run passed 43 Rust tests and 7 Markdown tests.
+- **Merge verification:** The integration with `main` passed the frontend build, ESLint, 32 overlay tests, 7 Markdown tests, Rust formatting and Clippy, and 72 Rust tests. The overlay test covers startup and failure events, refresh timer reuse, and listener cleanup.
+- **macOS verification after the merge:** The 236.06 MiB ARM64 release bundle passed signature, macOS 14+ and pinned runtime `0.159.3` checks. A native development run with a separate Tauri identifier started the app-server automatically. The native campaign panel moved from `Conectando…` to `Conectar assinatura` with a fresh profile. Quit stopped both the app and its app-server child. Subscription and gameplay acceptance remain tracked under their existing subphases.
+
+### Campaign memory and visual follow-ups — M1–M6 (PR #37, branch `feat/campaign-memory`)
+
+- **Git base (2026-12-25):** implemented on branch `feat/campaign-memory`, created from `codex/campaign-memory-phases` (`5126b79`), keeping local macOS signing overrides outside versioned commits.
+- **Rust domain core (`src-tauri/src/memory/`):** added `budget.rs` (M1/M2 dynamic token budget, removal of the 4,000-character and 16,000-byte cuts, consecutive complete-exchange window, and automatic reuse of up to 4 historical images / 24 MiB preserving per-turn order), `proposals.rs` (M3/M4 versioned `schemaVersion: 1` contract, canonical indicator key normalization, strict `evidenceId` binding to submitted request sources, hypothetical utterance guard, and auto-apply vs pending confirmation rules), and `retrieval.rs` (M5 summary builder and deterministic selective cross-chat context packing without raw transcripts or cross-chat screenshots).
+- **SQLite persistence (`src-tauri/src/storage/memory.sql`, `memory.rs`, `messages.rs`, `campaigns.rs`):** transactional migration v5 (`PRAGMA user_version = 5`) preserving all v1–v4 data; bounded history lookup keyed by `(campaign_id, chat_id)` stopping strictly before `(created_at_ms, rowid)` for saved messages; idempotent `message_id` memory commits guarded by `memory_revision`; commands `campaign_resolve_confirmation`, `campaign_correct_memory`, `campaign_update_configuration` (inserting a new immutable configuration and flagging prior records with `needs_reevaluation`), and `campaign_branch_from_save` (separate campaign with empty history and optional copy of active objectives, priorities, and confirmed targets).
+- **Provider adapter (`src-tauri/src/provider/structured.rs`, `protocol.rs`, `analysis.rs`, `commands.rs`):** chronological interleaving of historical turns and `localImage` items ahead of the current turn; strict `outputSchema` on `turn/start` (leaving proof 0.2 unchanged); incremental `extract_streaming_reply` exposing only decoded `"reply"` text during streaming without leaking raw JSON; atomic discard of malformed proposals preserving the readable reply; `campaign-memory-updated` event scoped to the originating campaign.
+- **Vue overlay UI (`src/lib/campaigns.ts`, `CampaignPanel.vue`, `CampaignMemoryDialog.vue`, `ConversationHistory.vue`, `ResponseCard.vue`, `useOverlayProvider.ts`, `CompactOverlay.vue`):** compact memory summary in the right panel (`F2`), full `"Ver memória completa"` dialog with provenance, player corrections without screenshots, inline and modal pending confirmations, historical/corrected records, version/DLC update form, and earlier-save new-campaign flow (UI kept in Brazilian Portuguese).
+- **Automated gates:** `npm run check` (`eslint . --max-warnings=0`, `vue-tsc`, `tsc`, `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`), `npm run build`, `node --test scripts/test-markdown.mjs` (**7 tests**), `npm run test:overlay` (**31 tests**), `npm run test:rust` (**70 tests**), `git diff --check`, and `npm run build:desktop` all passed. Verified macOS ARM64 bundle (**236.06 MiB**), intact bundle signature, macOS 14+ minimum, and runtime `0.159.3` via `verify:bundle`.
+- **Live structured output verification (M3) and native inspection:** a live request against the bundled `codex app-server` (`0.159.3`) using the isolated ChatGPT subscription (`gpt-6.1-terra`), strict `outputSchema` (`schemaVersion: 1`), and two interleaved synthetic PNGs (historical + current) completed with `turn/completed` (`status: completed`), **154 streaming deltas**, non-empty pt-BR `reply`, and a proposal bound to `current_message` / `msg-2`. `Coplayer.app` launched natively (PID 83200) and exited cleanly via Quit with no orphan processes.
+- **Remaining acceptance:** interactive player validation in the native app with Victoria 3 running (multi-turn visual follow-ups, interactive confirmations/corrections, and full regression) remains pending before marking subphases 1.3, 1.4, and 2.1–2.4 complete.
 
 ### JavaScript, TypeScript and Vue linting
 
@@ -148,6 +179,8 @@ Testes automatizados focam regras e contratos; simuladores servem a cenários de
 - **Limites e pendências:** esta rodada não substitui a validação interativa do jogador no macOS com Victoria 3 em execução (O01–O03 completos, captura limpa com overlay transparente, foco e atalhos físicos) nem conclui o checklist pendente da 1.3 (#22), 1.4 (#21) ou Legion/Gaming Mode (#16).
 
 ### 1.3 — Análise pela assinatura no chat da campanha
+
+- **App icon (2026-12-25).** The blue detective artwork now identifies the desktop bundles, floating button, conversations header, favicon and README. The frontend and macOS builds, lint, Rust checks, 32 overlay tests and 72 Rust tests passed. macOS returned the detective icon for the signed local bundle through NSWorkspace. Windows and Linux icons were generated without native inspection.
 
 - **Escopo autorizado em 2026-12-12:** integrar pergunta e capturas no chat, com teste real pela assinatura no aplicativo macOS. Usar capturas sintéticas para a validação.
 - **Implementação:** envio explícito valida em Rust a configuração de origem, o destino, a revisão e os anexos do rascunho. Mensagem e pedido são gravados na mesma transação. Um novo thread efêmero é aberto para cada envio, com a configuração informada pelo jogador e, quando houver, a última troca concluída no mesmo chat, identificada como histórica. Somente os anexos do pedido atual vão ao modelo. O nome local da campanha fica no aplicativo.

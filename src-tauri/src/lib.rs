@@ -1,5 +1,7 @@
 mod campaign;
 mod commands;
+mod game;
+mod memory;
 mod platform;
 mod provider;
 mod storage;
@@ -16,6 +18,7 @@ pub fn run() {
             )));
 
             platform::setup(app.handle())?;
+            provider::runtime::spawn_auto_start(app.handle().clone());
 
             Ok(())
         })
@@ -33,6 +36,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::get_app_info,
             commands::app_quit,
+            commands::game_catalog,
             commands::campaign_workspace,
             commands::campaign_create,
             commands::campaign_select,
@@ -45,6 +49,10 @@ pub fn run() {
             commands::chat_analysis_status,
             commands::chat_cancel_analysis,
             commands::chat_message_attachments,
+            commands::campaign_resolve_confirmation,
+            commands::campaign_correct_memory,
+            commands::campaign_update_configuration,
+            commands::campaign_branch_from_save,
             platform::capture::chat_capture,
             commands::get_attachment_policy,
             platform::platform_status,

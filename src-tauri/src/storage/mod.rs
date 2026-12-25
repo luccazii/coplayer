@@ -1,5 +1,6 @@
 //! Local attachment ownership. No platform or provider API belongs in this module.
 mod campaigns;
+mod memory;
 mod messages;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use image::{ImageFormat, ImageReader, Limits};
@@ -164,7 +165,7 @@ impl Store {
         let version: u32 = connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .map_err(failure)?;
-        if version > 4 {
+        if version > 6 {
             return Err("Este banco foi criado por uma versão mais recente do Coplayer.".into());
         }
 
@@ -194,6 +195,38 @@ impl Store {
             tx.execute_batch(include_str!("analyses.sql"))
                 .map_err(failure)?;
             tx.commit().map_err(failure)?;
+        }
+
+        if version < 5 {
+            let tx = connection.transaction().map_err(failure)?;
+            tx.execute_batch(include_str!("memory.sql"))
+                .map_err(failure)?;
+            tx.commit().map_err(failure)?;
+        }
+
+        if version < 6 {
+            // SQLite only changes foreign key enforcement outside a transaction.
+            // Any failure drops the transaction and this unopened store's connection.
+            connection
+                .execute_batch("PRAGMA foreign_keys = OFF")
+                .map_err(failure)?;
+            let tx = connection.transaction().map_err(failure)?;
+            tx.execute_batch(include_str!("games.sql"))
+                .map_err(failure)?;
+
+            if tx
+                .prepare("PRAGMA foreign_key_check")
+                .map_err(failure)?
+                .exists([])
+                .map_err(failure)?
+            {
+                return Err("Vínculos inválidos na migração das campanhas.".into());
+            }
+
+            tx.commit().map_err(failure)?;
+            connection
+                .execute_batch("PRAGMA foreign_keys = ON")
+                .map_err(failure)?;
         }
 
         connection

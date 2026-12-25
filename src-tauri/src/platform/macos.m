@@ -85,16 +85,6 @@ static NSDictionary *window_dict(SCWindow *window) API_AVAILABLE(macos(14.0)) {
     };
 }
 
-static BOOL is_victoria3_app_name(NSString *name) {
-    if (!name.length) return NO;
-    NSString *lower = [[name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] lowercaseString];
-    return [lower isEqualToString:@"victoria 3"] ||
-           [lower isEqualToString:@"victoria3"] ||
-           [lower isEqualToString:@"victoria 3.app"] ||
-           [lower hasPrefix:@"victoria 3 "] ||
-           [lower hasPrefix:@"victoria3 "];
-}
-
 static NSDictionary *failure(NSString *message) {
     return @{ @"error": message };
 }
@@ -236,37 +226,10 @@ static NSDictionary *perform(NSDictionary *request) {
                 }
             }
             NSMutableArray *windows = [NSMutableArray array];
-            SCWindow *bestVictoriaFrontmost = nil;
-            double bestVictoriaFrontmostArea = -1.0;
-            SCWindow *bestVictoriaAny = nil;
-            double bestVictoriaAnyArea = -1.0;
-            SCWindow *bestFrontmost = nil;
-            double bestFrontmostArea = -1.0;
-
             for (SCWindow *window in available.windows) {
-                if (!is_candidate_window(window)) continue;
-                [windows addObject:window_dict(window)];
-                SCRunningApplication *owner = window.owningApplication;
-                double area = window.frame.size.width * window.frame.size.height;
-                BOOL isVic3 = is_victoria3_app_name(owner.applicationName);
-                BOOL isFront = requestedPid > 0 && owner.processID == requestedPid;
-                if (isVic3 && isFront && area > bestVictoriaFrontmostArea) {
-                    bestVictoriaFrontmost = window;
-                    bestVictoriaFrontmostArea = area;
-                }
-                if (isVic3 && area > bestVictoriaAnyArea) {
-                    bestVictoriaAny = window;
-                    bestVictoriaAnyArea = area;
-                }
-                if (isFront && area > bestFrontmostArea) {
-                    bestFrontmost = window;
-                    bestFrontmostArea = area;
-                }
+                if (is_candidate_window(window)) [windows addObject:window_dict(window)];
             }
-
-            SCWindow *resolved = bestVictoriaFrontmost ?: (bestVictoriaAny ?: bestFrontmost);
             return @{
-                @"target": resolved ? window_dict(resolved) : NSNull.null,
                 @"windows": windows,
                 @"frontmostPid": requestedPid > 0 ? @(requestedPid) : NSNull.null
             };

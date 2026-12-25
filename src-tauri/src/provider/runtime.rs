@@ -1,4 +1,4 @@
-use super::{ModelOption, ProviderState, ProviderStatus, Rpc, auth::update_account};
+use super::{Inner, ModelOption, ProviderState, ProviderStatus, Rpc, auth::update_account};
 use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -6,8 +6,9 @@ use std::{
     fs,
     io::Read,
     path::{Path, PathBuf},
+    sync::Arc,
 };
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 pub(super) fn version() -> &'static str {
     &runtime_manifest().version
@@ -111,37 +112,100 @@ fn runtime_path(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(binary)
 }
 
+enum StartMode {
+    Automatic,
+    Manual,
+}
+
+fn emit_updated(app: &AppHandle) {
+    let _ = app.emit_to("main", "provider-updated", ());
+}
+
+pub(crate) fn spawn_auto_start(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let _ = app
+            .state::<ProviderState>()
+            .start(&app, StartMode::Automatic)
+            .await;
+    });
+}
+
 #[tauri::command]
 pub async fn provider_start(
     app: AppHandle,
     state: State<'_, ProviderState>,
 ) -> Result<ProviderStatus, String> {
-    let _operation = state.operation.lock().await;
-    {
-        let inner = state.inner.lock().await;
-        if inner.status.runtime == "ready" {
-            return Ok(inner.status_snapshot());
+    state.start(&app, StartMode::Manual).await
+}
+
+impl ProviderState {
+    async fn start(&self, app: &AppHandle, mode: StartMode) -> Result<ProviderStatus, String> {
+        let _operation = self.operation.lock().await;
+        let (epoch, previous_rpc) = {
+            let mut inner = self.inner.lock().await;
+            let Some(start) = inner.begin_runtime_start(mode) else {
+                return Ok(inner.status_snapshot());
+            };
+
+            start
+        };
+        emit_updated(app);
+
+        if let Some(rpc) = previous_rpc {
+            rpc.stop().await;
+        }
+
+        let result = start_inner(app, self, epoch).await;
+        if let Err(error) = &result {
+            let rpc = self.inner.lock().await.fail_runtime_start(epoch, error);
+            if let Some(rpc) = rpc {
+                rpc.stop().await;
+            }
+        }
+        emit_updated(app);
+        result?;
+
+        Ok(self.inner.lock().await.status_snapshot())
+    }
+
+    pub async fn shutdown(&self) {
+        let rpc = self.inner.lock().await.stop_runtime();
+        if let Some(rpc) = rpc {
+            rpc.stop().await;
         }
     }
+}
 
-    stop_inner(&state).await;
-    let epoch = {
-        let mut inner = state.inner.lock().await;
-        inner.status.runtime = "starting".into();
-        inner.status.message = "Verificando o runtime e iniciando conexão isolada…".into();
-        inner.epoch
-    };
+impl Inner {
+    fn begin_runtime_start(&mut self, mode: StartMode) -> Option<(u64, Option<Arc<Rpc>>)> {
+        if self.status.runtime == "ready" {
+            return None;
+        }
 
-    let result = start_inner(&app, &state, epoch).await;
-    if let Err(error) = result {
-        stop_inner(&state).await;
-        let mut inner = state.inner.lock().await;
-        inner.status.runtime = "failed".into();
-        inner.status.message = error.clone();
-        return Err(error);
+        if matches!(mode, StartMode::Automatic)
+            && (self.epoch != 0 || self.status.runtime != "stopped")
+        {
+            return None;
+        }
+
+        let previous_rpc = self.stop_runtime();
+        self.status.runtime = "starting".into();
+        self.status.message = "Verificando o runtime e iniciando conexão isolada…".into();
+
+        Some((self.epoch, previous_rpc))
     }
 
-    Ok(state.inner.lock().await.status_snapshot())
+    fn fail_runtime_start(&mut self, epoch: u64, error: &str) -> Option<Arc<Rpc>> {
+        if self.epoch != epoch {
+            return None;
+        }
+
+        let rpc = self.stop_runtime();
+        self.status.runtime = "failed".into();
+        self.status.message = error.into();
+
+        rpc
+    }
 }
 
 async fn start_inner(app: &AppHandle, state: &ProviderState, epoch: u64) -> Result<(), String> {
@@ -159,15 +223,17 @@ async fn start_inner(app: &AppHandle, state: &ProviderState, epoch: u64) -> Resu
     fs::write(home.join("config.toml"), include_str!("runtime.toml"))
         .map_err(|_| "Falha ao preparar configuração isolada.".to_string())?;
 
-    let (rpc, events) = Rpc::spawn(&binary, &home, &workspace)?;
-    {
+    let (rpc, events) = {
         let mut inner = state.inner.lock().await;
         if inner.epoch != epoch {
-            rpc.stop().await;
             return Err("Inicialização interrompida.".into());
         }
+
+        let (rpc, events) = Rpc::spawn(&binary, &home, &workspace)?;
         inner.rpc = Some(rpc.clone());
-    }
+
+        (rpc, events)
+    };
     tokio::spawn(super::events::consume(state.inner.clone(), epoch, events));
 
     rpc.request("initialize", json!({"clientInfo":{"name":"coplayer","title":"Coplayer","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":false}})).await?;
@@ -208,17 +274,16 @@ async fn start_inner(app: &AppHandle, state: &ProviderState, epoch: u64) -> Resu
     Ok(())
 }
 
-async fn stop_inner(state: &ProviderState) {
-    let rpc = {
-        let mut inner = state.inner.lock().await;
-        inner.epoch += 1;
-        inner.status.runtime = "stopped".into();
-        inner.status.authenticated = false;
-        inner.status.login_pending = false;
-        inner.status.login_url = None;
-        inner.login_id = None;
+impl Inner {
+    fn stop_runtime(&mut self) -> Option<Arc<Rpc>> {
+        self.epoch += 1;
+        self.status.runtime = "stopped".into();
+        self.status.authenticated = false;
+        self.status.login_pending = false;
+        self.status.login_url = None;
+        self.login_id = None;
 
-        if let Some(analysis) = inner
+        if let Some(analysis) = self
             .status
             .analysis
             .as_mut()
@@ -227,33 +292,56 @@ async fn stop_inner(state: &ProviderState) {
             analysis.status = "cancelled".into();
             analysis.message = "Runtime encerrado; análise interrompida localmente.".into();
         }
-        inner.finish_analysis();
-        inner.status.message =
+        self.finish_analysis();
+        self.status.message =
             "Runtime encerrado. A conexão salva permanece no diretório privado do Coplayer.".into();
-        inner.rpc.take()
-    };
 
-    if let Some(rpc) = rpc {
-        rpc.stop().await;
+        self.rpc.take()
     }
 }
 
 #[tauri::command]
-pub async fn provider_stop(state: State<'_, ProviderState>) -> Result<(), String> {
+pub async fn provider_stop(app: AppHandle, state: State<'_, ProviderState>) -> Result<(), String> {
     // Do not wait for the operation mutex: stop must interrupt an RPC timeout.
-    stop_inner(&state).await;
-    Ok(())
-}
+    state.shutdown().await;
+    emit_updated(&app);
 
-impl ProviderState {
-    pub async fn shutdown(&self) {
-        stop_inner(self).await;
-    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auto_start_only_runs_for_initial_stopped_state() {
+        let mut inner = Inner::default();
+
+        assert!(inner.begin_runtime_start(StartMode::Automatic).is_some());
+        assert_eq!(inner.status.runtime, "starting");
+
+        inner.stop_runtime();
+        assert!(inner.begin_runtime_start(StartMode::Automatic).is_none());
+        assert_eq!(inner.status.runtime, "stopped");
+        assert!(inner.begin_runtime_start(StartMode::Manual).is_some());
+    }
+
+    #[test]
+    fn start_failure_does_not_override_manual_stop() {
+        let mut inner = Inner::default();
+        let (epoch, _) = inner.begin_runtime_start(StartMode::Automatic).unwrap();
+
+        inner.stop_runtime();
+        let stopped_message = inner.status.message.clone();
+        inner.fail_runtime_start(epoch, "Falha atrasada");
+        assert_eq!(inner.status.runtime, "stopped");
+        assert_eq!(inner.status.message, stopped_message);
+
+        let (epoch, _) = inner.begin_runtime_start(StartMode::Manual).unwrap();
+        inner.fail_runtime_start(epoch, "Falha atual");
+        assert_eq!(inner.status.runtime, "failed");
+        assert_eq!(inner.status.message, "Falha atual");
+    }
 
     #[test]
     fn linux_runtime_location_matches_bundle_config_and_rejects_unknown_layouts() {

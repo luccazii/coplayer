@@ -5,14 +5,18 @@ pub(crate) mod images;
 mod protocol;
 mod rpc;
 pub(crate) mod runtime;
+pub(crate) mod structured;
 
-pub(crate) use analysis::AnalysisJob;
+pub(crate) use analysis::{AnalysisInput, AnalysisJob};
 use protocol::Analysis;
 use rpc::Rpc;
 use serde::Serialize;
 use std::{
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
+};
+pub(crate) use structured::{
+    StructuredParseOutcome, encode_analysis_input, structured_analysis_schema,
 };
 use tauri::State;
 use tokio::sync::Mutex;

@@ -1,5 +1,6 @@
 use super::*;
 use crate::campaign::{Campaign, Chat, Configuration, NewCampaign, Workspace, bounded_text};
+use crate::game::GameSelection;
 
 pub(super) fn entity_id(kind: &str) -> String {
     identifier().replacen("attachment", kind, 1)
@@ -11,23 +12,115 @@ pub(super) fn now() -> i64 {
         .unwrap_or_default()
         .as_millis() as i64
 }
+
+fn read_game(row: &rusqlite::Row<'_>) -> rusqlite::Result<GameSelection> {
+    match row.get::<_, String>("game_kind")?.as_str() {
+        "builtin" => Ok(GameSelection::Builtin {
+            game_id: row.get("game_id")?,
+        }),
+        "custom" => Ok(GameSelection::Custom {
+            custom_name: row.get("custom_game_name")?,
+            process_hint: row.get("process_hint")?,
+        }),
+        _ => Err(rusqlite::Error::InvalidQuery),
+    }
+}
+
+pub(super) fn insert_campaign(
+    tx: &Connection,
+    id: &str,
+    input: &NewCampaign,
+    timestamp: i64,
+) -> Result<(), String> {
+    let game = input.game.resolve()?.view;
+    let custom_name = game.game_id.is_none().then_some(&game.display_name);
+
+    tx.execute(
+        "INSERT INTO campaigns (id, name, created_at_ms, game_kind, game_id, custom_game_name, process_hint)
+         VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        params![id,input.name,timestamp,game.kind,game.game_id,custom_name,game.process_hint],
+    ).map_err(failure)?;
+
+    Ok(())
+}
+
+pub(super) fn insert_configuration(
+    tx: &Connection,
+    campaign_id: &str,
+    config_id: &str,
+    input: &NewCampaign,
+    timestamp: i64,
+) -> Result<(), String> {
+    tx.execute(
+        "INSERT INTO campaign_configurations VALUES (?1,?2,?3,?4,?5,?6,'player',?7)",
+        params![
+            config_id,
+            campaign_id,
+            input.game_version,
+            serde_json::to_string(&input.active_dlcs).map_err(failure)?,
+            input.dlcs_confirmed,
+            input.no_dlcs_confirmed,
+            timestamp
+        ],
+    )
+    .map_err(failure)?;
+
+    Ok(())
+}
+
 impl Store {
+    pub(super) fn campaign_game(&self, id: &str) -> Result<GameSelection, String> {
+        self.connection
+            .query_row(
+                "SELECT game_kind,game_id,custom_game_name,process_hint FROM campaigns WHERE id=?1",
+                [id],
+                read_game,
+            )
+            .map_err(failure)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn active_game(&self) -> Result<Option<crate::game::ResolvedGame>, String> {
+        self.connection
+            .query_row(
+                "SELECT game_kind, game_id, custom_game_name, process_hint
+                 FROM campaigns JOIN local_selection ON campaigns.id=local_selection.campaign_id
+                 WHERE singleton=1",
+                [],
+                read_game,
+            )
+            .optional()
+            .map_err(failure)?
+            .map(|game| game.resolve())
+            .transpose()
+    }
+
     pub fn workspace(&self) -> Result<Workspace, String> {
         let mut statement = self
             .connection
-            .prepare("SELECT id, name, created_at_ms FROM campaigns ORDER BY created_at_ms, id")
+            .prepare("SELECT id, name, created_at_ms, game_kind,game_id,custom_game_name,process_hint FROM campaigns ORDER BY created_at_ms, id")
             .map_err(failure)?;
         let campaigns = statement
             .query_map([], |row| {
-                Ok(Campaign {
-                    id: row.get(0)?,
-                    name: row.get(1)?,
-                    created_at_ms: row.get(2)?,
-                })
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                    read_game(row)?,
+                ))
             })
             .map_err(failure)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(failure)?;
+            .map(|row| {
+                let (id, name, created_at_ms, game) = row.map_err(failure)?;
+
+                Ok(Campaign {
+                    game: game.resolve()?.view,
+                    id,
+                    name,
+                    created_at_ms,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
         let selection: Option<(String, String)> = self
             .connection
             .query_row(
@@ -42,6 +135,7 @@ impl Store {
             .unwrap_or_default();
         let mut chats = Vec::new();
         let mut configuration = None;
+        let mut memory = None;
         if let (Some(campaign), Some(chat)) = (&campaign_id, &chat_id) {
             let mut statement = self.connection.prepare("SELECT id, campaign_id, configuration_id, title, draft, revision, created_at_ms, draft_generation FROM chats WHERE campaign_id=?1 ORDER BY created_at_ms, id").map_err(failure)?;
             chats = statement
@@ -60,7 +154,9 @@ impl Store {
                 .map_err(failure)?
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(failure)?;
-            configuration = Some(self.analysis_context(campaign, chat)?);
+            self.analysis_context(campaign, chat)?;
+            configuration = Some(self.current_campaign_configuration(campaign)?);
+            memory = Some(self.campaign_memory(campaign)?);
         }
         let attachments = match chat_id.as_deref() {
             Some(id) => self.previews(self.scoped_rows(None, Some(id), None)?)?,
@@ -76,6 +172,7 @@ impl Store {
             chat_id,
             chats,
             configuration,
+            memory,
             attachments,
             messages,
         })
@@ -86,52 +183,18 @@ impl Store {
         campaign_id: &str,
         chat_id: &str,
     ) -> Result<Configuration, String> {
-        let (mut config, dlcs) = self
+        let id: String = self
             .connection
             .query_row(
-                "SELECT c.id, c.campaign_id, c.game_version, c.active_dlcs,
-                        c.dlcs_confirmed, c.no_dlcs_confirmed, c.source, c.created_at_ms
-                 FROM campaign_configurations c
-                 JOIN chats h ON h.configuration_id = c.id AND h.campaign_id = c.campaign_id
-                 WHERE h.campaign_id = ?1 AND h.id = ?2",
+                "SELECT configuration_id FROM chats WHERE campaign_id=?1 AND id=?2",
                 params![campaign_id, chat_id],
-                |row| {
-                    let config = Configuration {
-                        id: row.get("id")?,
-                        campaign_id: row.get("campaign_id")?,
-                        game_version: row.get("game_version")?,
-                        active_dlcs: Vec::new(),
-                        dlcs_confirmed: row.get("dlcs_confirmed")?,
-                        no_dlcs_confirmed: row.get("no_dlcs_confirmed")?,
-                        source: row.get("source")?,
-                        created_at_ms: row.get("created_at_ms")?,
-                    };
-                    Ok((config, row.get::<_, String>("active_dlcs")?))
-                },
+                |row| row.get(0),
             )
             .optional()
             .map_err(failure)?
             .ok_or("Selecione um chat pertencente à campanha.")?;
-        config.active_dlcs = serde_json::from_str(&dlcs).map_err(failure)?;
-        let name = self
-            .connection
-            .query_row(
-                "SELECT name FROM campaigns WHERE id=?1",
-                [campaign_id],
-                |row| row.get(0),
-            )
-            .map_err(failure)?;
 
-        NewCampaign {
-            name,
-            game_version: config.game_version.clone(),
-            active_dlcs: config.active_dlcs.clone(),
-            dlcs_confirmed: config.dlcs_confirmed,
-            no_dlcs_confirmed: config.no_dlcs_confirmed,
-        }
-        .validate()?;
-
-        Ok(config)
+        self.configuration_by_id(campaign_id, &id)
     }
 
     pub fn create_campaign(&mut self, input: NewCampaign) -> Result<Workspace, String> {
@@ -142,23 +205,8 @@ impl Store {
         let timestamp = now();
 
         let tx = self.connection.transaction().map_err(failure)?;
-        tx.execute(
-            "INSERT INTO campaigns VALUES (?1,?2,?3)",
-            params![campaign, input.name, timestamp],
-        )
-        .map_err(failure)?;
-        tx.execute(
-            "INSERT INTO campaign_configurations VALUES (?1,?2,?3,?4,1,?5,'player',?6)",
-            params![
-                config,
-                campaign,
-                input.game_version,
-                serde_json::to_string(&input.active_dlcs).map_err(failure)?,
-                input.no_dlcs_confirmed,
-                timestamp
-            ],
-        )
-        .map_err(failure)?;
+        insert_campaign(&tx, &campaign, &input, timestamp)?;
+        insert_configuration(&tx, &campaign, &config, &input, timestamp)?;
         tx.execute("INSERT INTO chats (id,campaign_id,configuration_id,title,created_at_ms) VALUES (?1,?2,?3,'Primeira conversa',?4)", params![chat, campaign, config, timestamp]).map_err(failure)?;
         tx.execute(
             "INSERT OR REPLACE INTO local_selection VALUES (1,?1,?2)",
@@ -197,9 +245,78 @@ impl Store {
         self.select_chat(campaign_id, &chat)
     }
 
+    /// Resolve the latest player-confirmed configuration for a campaign.
+    pub fn current_campaign_configuration(
+        &self,
+        campaign_id: &str,
+    ) -> Result<Configuration, String> {
+        let id: String = self
+            .connection
+            .query_row(
+                "SELECT id FROM campaign_configurations WHERE campaign_id=?1 ORDER BY created_at_ms DESC, rowid DESC LIMIT 1",
+                [campaign_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(failure)?
+            .ok_or("Campanha indisponível.")?;
+
+        self.configuration_by_id(campaign_id, &id)
+    }
+
+    pub(super) fn configuration_by_id(
+        &self,
+        campaign_id: &str,
+        configuration_id: &str,
+    ) -> Result<Configuration, String> {
+        let (mut config, dlcs, name, game) = self
+            .connection
+            .query_row(
+                "SELECT c.id, c.campaign_id, c.game_version, c.active_dlcs,
+                        c.dlcs_confirmed, c.no_dlcs_confirmed, c.source, c.created_at_ms,
+                        g.name, g.game_kind, g.game_id, g.custom_game_name, g.process_hint
+                 FROM campaign_configurations c JOIN campaigns g ON g.id=c.campaign_id
+                 WHERE c.campaign_id=?1 AND c.id=?2",
+                params![campaign_id, configuration_id],
+                |row| {
+                    Ok((
+                        Configuration {
+                            id: row.get(0)?,
+                            campaign_id: row.get(1)?,
+                            game_version: row.get(2)?,
+                            active_dlcs: vec![],
+                            dlcs_confirmed: row.get(4)?,
+                            no_dlcs_confirmed: row.get(5)?,
+                            source: row.get(6)?,
+                            created_at_ms: row.get(7)?,
+                        },
+                        row.get::<_, String>(3)?,
+                        row.get("name")?,
+                        read_game(row)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(failure)?
+            .ok_or("Configuração de origem indisponível nesta campanha.")?;
+        config.active_dlcs = serde_json::from_str(&dlcs).map_err(failure)?;
+
+        NewCampaign {
+            game,
+            name,
+            game_version: config.game_version.clone(),
+            active_dlcs: config.active_dlcs.clone(),
+            dlcs_confirmed: config.dlcs_confirmed,
+            no_dlcs_confirmed: config.no_dlcs_confirmed,
+        }
+        .validate()?;
+
+        Ok(config)
+    }
+
     pub fn create_chat(&mut self, campaign_id: &str, title: &str) -> Result<Workspace, String> {
         let title = bounded_text(title, 120, "Informe o título do chat (até 120 bytes).")?;
-        let config: String = self.connection.query_row("SELECT id FROM campaign_configurations WHERE campaign_id=?1 ORDER BY created_at_ms DESC, id DESC LIMIT 1", [campaign_id], |row| row.get(0)).optional().map_err(failure)?.ok_or("Campanha indisponível.")?;
+        let config: String = self.connection.query_row("SELECT id FROM campaign_configurations WHERE campaign_id=?1 ORDER BY created_at_ms DESC, rowid DESC LIMIT 1", [campaign_id], |row| row.get(0)).optional().map_err(failure)?.ok_or("Campanha indisponível.")?;
         let chat = entity_id("chat");
 
         let tx = self.connection.transaction().map_err(failure)?;
@@ -221,9 +338,9 @@ impl Store {
         revision: i64,
         draft: &str,
     ) -> Result<Workspace, String> {
-        if draft.len() > 16_000 || draft.contains('\0') {
+        if draft.len() > crate::memory::MAX_TEXT_SAFETY_BYTES || draft.contains('\0') {
             return Err(
-                "O rascunho deve ter até 16.000 bytes e não pode conter caracteres nulos.".into(),
+                "O rascunho excedeu o limite local de texto ou contém caracteres nulos.".into(),
             );
         }
 

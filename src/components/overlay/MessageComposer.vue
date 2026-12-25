@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import type { Attachment } from "../../lib/attachments";
 import OverlayIcons from "./OverlayIcons.vue";
 
@@ -13,6 +13,7 @@ interface Props {
   dirty: boolean;
   canSubmit: boolean;
   canSend: boolean;
+  providerStarting?: boolean;
 }
 
 const props = defineProps<Props>();
@@ -28,6 +29,14 @@ const emit = defineEmits<{
 
 const input = ref<HTMLTextAreaElement | null>(null);
 defineExpose({ focus: () => input.value?.focus() });
+
+const sendTooltip = computed(() => {
+  if (props.canSend) return "Enviar ao ChatGPT pela assinatura";
+
+  if (props.providerStarting) return "Conectando assinatura ChatGPT em segundo plano…";
+
+  return "Conecte sua assinatura ChatGPT nas configurações (⚙)";
+});
 
 function onComposerKeydown(event: KeyboardEvent) {
   if (event.key !== "Enter" || event.shiftKey) return;
@@ -128,11 +137,7 @@ function onComposerKeydown(event: KeyboardEvent) {
       class="bar-send-btn"
       :class="{ ready: canSubmit && canSend }"
       :disabled="busy || !canSubmit || !canSend"
-      :title="
-        canSend
-          ? 'Enviar ao ChatGPT pela assinatura'
-          : 'Conecte sua assinatura ChatGPT nas configurações (⚙)'
-      "
+      :title="sendTooltip"
       aria-label="Enviar ao ChatGPT"
       @click="emit('send')"
     >
