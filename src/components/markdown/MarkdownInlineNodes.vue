@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { MarkdownInline } from "../lib/markdown";
+import type { MarkdownInline } from "../../lib/markdown";
 
 defineOptions({ name: "MarkdownInlineNodes" });
 

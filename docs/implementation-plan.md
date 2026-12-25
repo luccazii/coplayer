@@ -76,12 +76,37 @@ Testes automatizados focam regras e contratos; simuladores servem a cenários de
 
 ## Registro de execução
 
+### Combined overlay and Rust reorganization in #33
+
+- #34 was merged into the #33 branch. The [Vue checklist](vue-module-checklist.md) and [Rust checklist](rust-module-checklist.md) track the remaining native scenarios for this build.
+- CompactOverlay coordinates one workspace and delegates the panels, history, response card, composer and attachment preview. Composables own keyboard navigation, provider polling, capture subscriptions and streaming scroll. The settings dialog shares one busy state and error handler across subscription and capture controls.
+- The mounted tests exercise Vue against simulated IPC. Subphase 1.3 remains open until native acceptance.
+
+### Rust module reorganization on top of #33
+
+- [Checklist and verification record](rust-module-checklist.md). The provider keeps shared state and terminal callbacks in `mod.rs`. Runtime events check the session epoch before applying updates. Completion runs under the same lock, which is released before awaiting child shutdown on event rejection.
+- Platform operations retain a shared exclusion guard. Target selection, capture, overlay windows, shortcuts and the native bridge now have dedicated modules. The button and shortcut still share capture and restoration logic.
+- Automated checks passed with 50 Rust tests and 30 frontend tests. Native inspection is deferred by request. The prior native results belong to earlier builds and subphase 1.3 remains open.
+
+### Vue overlay refactoring · PR #33
+
+- [Vue checklist](plano-refatoracao.md#vue-progress--pr-33). Campaign creation now waits for the same draft save as chat and campaign selection. A failed save leaves the form open with an error. The IPC adapter keeps the original draft and saved payloads.
+- Manual refreshes invalidate a pending read and coalesce into a single follow-up. Analysis results belong to the workspace snapshot that started the read. The card and history follow streaming only when already near the bottom. Each listener is released on setup failure or unmount, including late registrations.
+- `npm run test:overlay` passed 23 tests using the mounted Vue components, simulated Tauri IPC and controlled timers. The suite checks both capture modes, permissions and limits at the dispatch boundary. Native capture remains pending.
+- In the isolated macOS app, an unsaved draft survived creation of a second synthetic campaign. The new chat started empty and the original text returned when the first campaign was selected. The frontend build, Rust checks, 48 Rust tests, 7 Markdown tests and desktop bundle verification passed again.
+
+### Rust refactoring · PR #32
+
+- [Resumable checklist and evidence](plano-refatoracao.md#rust-progress--pr-32). The draft/saved decision stays inside the provider reservation. Replay detection precedes generation validation. The transaction still covers the draft, message, attachment links and optional request. Chat progress and cancellation share the same scope and ID check.
+- The capture flow restores every window it successfully hid, including on partial failure. The native test used a separate bundle identifier (`dev.coplayer.refactor32`). The icon opened the overlay and the synthetic campaign showed its first chat, game version and explicit empty DLC list. Screen Recording permission was unavailable. Button and shortcut capture, restored focus and staging cleanup still require native validation.
+- All 48 Rust tests and 7 Markdown tests passed, as did the frontend build, Rust formatting and Clippy checks, and desktop bundle verification. Provider tests used synthetic events and local RPC. Subphase 1.3 remains in progress.
+
 ### Estilização Markdown das respostas e exibição completa na conversa ativa
 
 - **Base Git (2026-12-24):** implementado na branch `feat/markdown-responses`, criada a partir de `origin/main` (`488ac50`), preservando alterações locais não relacionadas de assinatura macOS fora deste PR.
 - **Parser Markdown seguro (`src/lib/markdown.ts`):** parser GFM em TypeScript sem dependências externas e sem `v-html`/`innerHTML`, convertendo a saída do modelo em AST tipada: tabelas (alinhamento `:---`/`:---:`/`---:`, escapes `\|`, código inline e tabelas parciais em streaming), títulos, parágrafos, listas ordenadas/não ordenadas/aninhadas/checklist, citações, blocos de código, separadores, blocos recolhíveis `<details>`/`<summary>` (incluindo `<details open>` e Markdown interno), `<br>` inline, ênfases (`**`, `*`, `***`, `~~`, `` ` ``) e links validados (`http:`/`https:` apenas). HTML bruto não suportado permanece como texto literal.
-- **Renderização estilizada (`src/components/MarkdownContent.vue`, `src/components/MarkdownInlineNodes.vue`):** tabelas semânticas com cabeçalho fixo (`sticky`), `tabular-nums` em colunas alinhadas à direita, região rolável acessível por teclado (`tabindex="0"`, `role="region"`) e adaptação por container query; blocos `<details>`/`<summary>` com seta animada e progressão suave; tipografia, listas, citações e blocos de código coerentes com o overlay escuro translúcido.
-- **Mensagem completa na conversa ativa (`src/components/CompactOverlay.vue`):** removidos o truncamento de 4 linhas (`-webkit-line-clamp: 4`) e o `<button>` sobre o corpo do card de resposta; a conversa ativa passa a exibir a resposta completa formatada com seleção de texto e rolagem até `min(50vh, 460px)` (mantendo o card compacto para respostas curtas). Avisos/erros transitórios aparecem como faixa discreta sem ocultar a resposta ativa. O histórico expandido (`⤢` / `Histórico`) também renderiza com `MarkdownContent`, sobe para `min(64vh, 580px)` e rola automaticamente para a mensagem mais recente respeitando rolagem manual durante streaming.
+- **Renderização estilizada (`src/components/markdown/MarkdownContent.vue`, `src/components/markdown/MarkdownInlineNodes.vue`):** tabelas semânticas com cabeçalho fixo (`sticky`), `tabular-nums` em colunas alinhadas à direita, região rolável acessível por teclado (`tabindex="0"`, `role="region"`) e adaptação por container query; blocos `<details>`/`<summary>` com seta animada e progressão suave; tipografia, listas, citações e blocos de código coerentes com o overlay escuro translúcido.
+- **Mensagem completa na conversa ativa (`src/components/overlay/CompactOverlay.vue`):** removidos o truncamento de 4 linhas (`-webkit-line-clamp: 4`) e o `<button>` sobre o corpo do card de resposta; a conversa ativa passa a exibir a resposta completa formatada com seleção de texto e rolagem até `min(50vh, 460px)` (mantendo o card compacto para respostas curtas). Avisos/erros transitórios aparecem como faixa discreta sem ocultar a resposta ativa. O histórico expandido (`⤢` / `Histórico`) também renderiza com `MarkdownContent`, sobe para `min(64vh, 580px)` e rola automaticamente para a mensagem mais recente respeitando rolagem manual durante streaming.
 - **Gates automatizados e inspeção nativa:** `node --test scripts/test-markdown.mjs` (**7 testes**), `npm run build` (`vue-tsc`, `tsc`, `vite build`), `npm run check:rust` (`cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`), `npm run test:rust` (**41 testes**) e `npm run build:desktop` passaram. Bundle macOS ARM64 de **235,75 MiB**, mínimo macOS 14+ e runtime `0.159.3` verificados por `verify:bundle`. Inspeção nativa confirmada pelo jogador em `Coplayer.app` com listas, código inline/bloco, ênfases e adição de suporte nativo a `<details>`/`<summary>`.
 - **Limites:** este ajuste cobre apresentação de respostas no overlay e não conclui sozinho o checklist pendente da subfase 1.3 (#22), 1.4 (#21) ou Legion/Gaming Mode (#16).
 

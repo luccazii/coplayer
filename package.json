@@ -13,6 +13,7 @@
     "check:frontend": "vue-tsc --noEmit && tsc --noEmit -p tsconfig.node.json",
     "check:rust": "cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check && cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings",
     "check": "npm run check:frontend && npm run check:rust",
+    "test:overlay": "node --test scripts/test-overlay.mjs",
     "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml --locked",
     "build": "npm run check:frontend && vite build",
     "build:desktop": "tauri build --bundles app && npm run verify:bundle",
@@ -29,6 +30,7 @@
   "devDependencies": {
     "@types/node": "^22",
     "@vitejs/plugin-vue": "^6.0.7",
+    "jsdom": "26.1.0",
     "typescript": "~6.0.3",
     "vite": "^8.0.16",
     "vue-tsc": "^3.3.5",

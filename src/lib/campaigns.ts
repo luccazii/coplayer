@@ -40,12 +40,25 @@ export interface ChatAnalysis {
 export interface ChatCaptureEvent { target: DraftTarget; attachment: Attachment }
 export const chatCapture = (target: DraftTarget) => invoke<Attachment>("chat_capture", { target });
 export const chatRemoveAttachment = (target: DraftTarget, id: string) => invoke<Workspace>("chat_remove_attachment", { target, id });
-export const chatSubmitMessage = (target: DraftTarget, revision: number, text: string, attachmentIds: string[]) =>
-  invoke<Workspace>("chat_submit_message", { input: { target, revision, text, attachmentIds } });
-export const chatSend = (target: DraftTarget, revision: number, text: string, attachmentIds: string[], model: string) =>
-  invoke<Workspace>("chat_send", { source: { kind: "draft", message: { target, revision, text, attachmentIds } }, model });
-export const chatSendSaved = (campaignId: string, chatId: string, messageId: string, model: string) =>
-  invoke<Workspace>("chat_send", { source: { kind: "saved", message: { campaignId, chatId, messageId } }, model });
+export interface SubmitMessage {
+  target: DraftTarget;
+  revision: number;
+  text: string;
+  attachmentIds: string[];
+}
+export interface MessageTarget {
+  campaignId: string;
+  chatId: string;
+  messageId: string;
+}
+export type ChatSubmission =
+  | { kind: "draft"; message: SubmitMessage }
+  | { kind: "saved"; message: MessageTarget };
+
+export const chatSubmitMessage = (input: SubmitMessage) =>
+  invoke<Workspace>("chat_submit_message", { input });
+export const chatSend = (source: ChatSubmission, model: string) =>
+  invoke<Workspace>("chat_send", { source, model });
 export const chatAnalysisStatus = (campaignId: string, chatId: string, messageId: string) =>
   invoke<ChatAnalysis>("chat_analysis_status", { campaignId, chatId, messageId });
 export const chatCancelAnalysis = (campaignId: string, chatId: string, messageId: string) =>

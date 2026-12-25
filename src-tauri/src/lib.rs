@@ -21,7 +21,7 @@ pub fn run() {
             if window.label() == "main"
                 && let tauri::WindowEvent::CloseRequested { api, .. } = event
             {
-                if platform::close_to_overlay(window.app_handle()) {
+                if platform::overlay::close_to_overlay(window.app_handle()) {
                     api.prevent_close();
                 } else {
                     window.app_handle().exit(0);
@@ -43,31 +43,31 @@ pub fn run() {
             commands::chat_analysis_status,
             commands::chat_cancel_analysis,
             commands::chat_message_attachments,
-            platform::chat_capture,
+            platform::capture::chat_capture,
             commands::get_attachment_policy,
             platform::platform_status,
             platform::platform_request_permission,
-            platform::platform_list_windows,
-            platform::platform_select_window,
-            platform::platform_set_capture_mode,
-            platform::platform_auto_detect_target,
-            platform::platform_capture,
-            platform::platform_toggle_panel,
-            platform::platform_open_panel,
-            platform::platform_hide_overlay,
-            platform::platform_drag_icon,
-            platform::platform_set_icon_visible,
-            platform::platform_remove_capture,
+            platform::target::platform_list_windows,
+            platform::target::platform_select_window,
+            platform::target::platform_set_capture_mode,
+            platform::target::platform_auto_detect_target,
+            platform::capture::platform_capture,
+            platform::overlay::platform_toggle_panel,
+            platform::overlay::platform_open_panel,
+            platform::overlay::platform_hide_overlay,
+            platform::overlay::platform_drag_icon,
+            platform::overlay::platform_set_icon_visible,
+            platform::capture::platform_remove_capture,
             provider::provider_status,
-            provider::provider_images,
-            provider::provider_start,
-            provider::provider_login,
-            provider::provider_cancel_login,
-            provider::provider_import_images,
-            provider::provider_remove_image,
-            provider::provider_analyze,
-            provider::provider_cancel,
-            provider::provider_stop,
+            provider::images::provider_images,
+            provider::runtime::provider_start,
+            provider::auth::provider_login,
+            provider::auth::provider_cancel_login,
+            provider::images::provider_import_images,
+            provider::images::provider_remove_image,
+            provider::analysis::provider_analyze,
+            provider::analysis::provider_cancel,
+            provider::runtime::provider_stop,
         ])
         .build(tauri::generate_context!())
         .expect("failed to build Coplayer")
@@ -77,7 +77,7 @@ pub fn run() {
             }
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = event {
-                platform::reopen_overlay(app);
+                platform::overlay::reopen_overlay(app);
             }
         });
 }

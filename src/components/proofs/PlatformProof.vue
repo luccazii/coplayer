@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { attachmentPolicy, mebibytes, type AttachmentPolicy } from "../lib/attachments";
-import { isDesktop } from "../lib/desktop";
-import { captureWindow, listCaptureWindows, platformStatus, removeCapture, requestScreenPermission, selectCaptureWindow, setIconVisible, togglePanel, type CaptureArtifact, type PlatformStatus, type WindowTarget } from "../lib/platform";
+import { attachmentPolicy, mebibytes, type AttachmentPolicy } from "../../lib/attachments";
+import { isDesktop } from "../../lib/desktop";
+import { captureWindow, listCaptureWindows, platformStatus, removeCapture, requestScreenPermission, selectCaptureWindow, setIconVisible, togglePanel, type CaptureArtifact, type PlatformStatus, type WindowTarget } from "../../lib/platform";
 
 const status = ref<PlatformStatus | null>(null);
 const policy = ref<AttachmentPolicy | null>(null);
