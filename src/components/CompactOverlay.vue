@@ -4,6 +4,7 @@ import type { UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { attachmentPolicy, type Attachment, type AttachmentPolicy } from "../lib/attachments";
 import {
+  campaignCreate,
   campaignSelect,
   campaignWorkspace,
   chatAnalysisStatus,
@@ -12,16 +13,16 @@ import {
   chatCreate,
   chatMessageAttachments,
   chatRemoveAttachment,
-  chatSaveDraft,
   chatSelect,
   chatSend,
-  chatSendSaved,
   chatSubmitMessage,
   type ChatAnalysis,
   type ChatCaptureEvent,
-  type DraftTarget,
-  type Workspace,
+  type NewCampaign,
+  type LocalMessage,
+  type SubmitMessage,
 } from "../lib/campaigns";
+import { useCampaignWorkspace } from "../lib/useCampaignWorkspace";
 import type { AppInfo } from "../lib/desktop";
 import { bindDialogLightDismiss } from "../lib/dialog";
 import { hideOverlay, platformStatus, type PlatformStatus } from "../lib/platform";
@@ -33,12 +34,12 @@ import OverlaySettingsDialog from "./OverlaySettingsDialog.vue";
 
 const props = defineProps<{ info: AppInfo | null; desktop: boolean }>();
 
-const workspace = ref<Workspace | null>(null);
+const { workspace, draft, activeChat, target, dirty, applyWorkspace, saveDraft, changeSelection } =
+  useCampaignWorkspace(resetPreview);
 const platform = ref<PlatformStatus | null>(null);
 const provider = ref<ProviderStatus | null>(null);
 const policy = ref<AttachmentPolicy | null>(null);
 const model = ref("");
-const draft = ref("");
 const busy = ref(false);
 const error = ref("");
 const notice = ref("");
@@ -79,22 +80,9 @@ function analysisActive(analysis: ChatAnalysis | null): boolean {
   return !!analysis && ["pending", "starting", "running", "cancelling"].includes(analysis.status);
 }
 
-const activeChat = computed(
-  () => workspace.value?.chats.find((chat) => chat.id === workspace.value?.chatId) ?? null,
-);
 const activeCampaign = computed(
   () => workspace.value?.campaigns.find((item) => item.id === workspace.value?.campaignId) ?? null,
 );
-const target = computed<DraftTarget | null>(() =>
-  activeChat.value
-    ? {
-        campaignId: activeChat.value.campaignId,
-        chatId: activeChat.value.id,
-        generation: activeChat.value.draftGeneration,
-      }
-    : null,
-);
-const dirty = computed(() => !!activeChat.value && activeChat.value.draft !== draft.value);
 const ready = computed(() => provider.value?.runtime === "ready");
 const canSend = computed(
   () => !!model.value && ready.value && !!provider.value?.authenticated && !provider.value.busy,
@@ -249,20 +237,10 @@ watch(
   },
 );
 
-function applyWorkspace(value: Workspace, preserveDraft = false) {
-  const previousDraft = draft.value;
-  const sameDraft =
-    value.chatId === workspace.value?.chatId &&
-    value.chats.find((chat) => chat.id === value.chatId)?.draftGeneration ===
-      activeChat.value?.draftGeneration;
+function resetPreview() {
   historyImages.value = [];
   historyMessageId.value = "";
   closePreview();
-  workspace.value = value;
-  draft.value =
-    preserveDraft && sameDraft
-      ? previousDraft
-      : value.chats.find((chat) => chat.id === value.chatId)?.draft ?? "";
 }
 
 async function run(action: () => Promise<unknown>) {
@@ -279,33 +257,31 @@ async function run(action: () => Promise<unknown>) {
   }
 }
 
-async function saveDraft() {
-  if (!activeChat.value || !workspace.value?.campaignId || !dirty.value) return;
-  applyWorkspace(
-    await chatSaveDraft(
-      workspace.value.campaignId,
-      activeChat.value.id,
-      activeChat.value.revision,
-      draft.value,
-    ),
-  );
-}
-
 async function switchCampaign(id: string) {
   campaignMenuOpen.value = false;
-  await saveDraft();
-  applyWorkspace(await campaignSelect(id));
+  await changeSelection(() => campaignSelect(id));
 }
 
 async function switchChat(id: string) {
-  if (!workspace.value?.campaignId) return;
-  await saveDraft();
-  applyWorkspace(await chatSelect(workspace.value.campaignId, id));
+  const campaignId = workspace.value?.campaignId;
+  if (!campaignId) return;
+  await changeSelection(() => chatSelect(campaignId, id));
+}
+
+function openCampaignForm() {
+  if (busy.value) return;
+  campaignMenuOpen.value = false;
+  createCampaignDialog.value?.open();
+}
+
+function toggleCampaignMenu() {
+  if (!activeCampaign.value) return openCampaignForm();
+  campaignMenuOpen.value = !campaignMenuOpen.value;
 }
 
 async function openNewChatForm() {
   if (!activeCampaign.value) {
-    createCampaignDialog.value?.open();
+    openCampaignForm();
     return;
   }
   addingChat.value = true;
@@ -314,17 +290,24 @@ async function openNewChatForm() {
 }
 
 async function submitNewChat() {
-  if (!workspace.value?.campaignId || !newChatTitle.value.trim()) return;
-  await saveDraft();
-  applyWorkspace(await chatCreate(workspace.value.campaignId, newChatTitle.value));
+  const campaignId = workspace.value?.campaignId;
+  const title = newChatTitle.value;
+  if (!campaignId || !title.trim()) return;
+  await changeSelection(() => chatCreate(campaignId, title));
   newChatTitle.value = "";
   addingChat.value = false;
 }
 
-function onCampaignCreated(created: Workspace) {
-  applyWorkspace(created);
-  campaignMenuOpen.value = false;
-  notice.value = "Campanha criada neste dispositivo. Nenhuma análise foi iniciada.";
+async function createCampaign(input: NewCampaign) {
+  if (busy.value) throw new Error("Aguarde o término da operação em andamento.");
+  busy.value = true;
+  error.value = "";
+  try {
+    await changeSelection(() => campaignCreate(input));
+    notice.value = "Campanha criada neste dispositivo. Nenhuma análise foi iniciada.";
+  } finally {
+    busy.value = false;
+  }
 }
 
 function rememberCapture(event: ChatCaptureEvent) {
@@ -368,21 +351,23 @@ async function removeAttachment(id: string) {
 
 async function submitMessage(sendToProvider: boolean) {
   if (!target.value || !activeChat.value || !workspace.value) return;
-  const ids = workspace.value.attachments.map((item) => item.id);
-  const value = sendToProvider
-    ? await chatSend(target.value, activeChat.value.revision, draft.value, ids, model.value)
-    : await chatSubmitMessage(target.value, activeChat.value.revision, draft.value, ids);
-  applyWorkspace(value);
-  if (!sendToProvider) {
-    notice.value = "Mensagem registrada neste dispositivo.";
+  const message: SubmitMessage = {
+    target: target.value,
+    revision: activeChat.value.revision,
+    text: draft.value,
+    attachmentIds: workspace.value.attachments.map((item) => item.id),
+  };
+  if (sendToProvider) {
+    applyWorkspace(await chatSend({ kind: "draft", message }, model.value));
+    return;
   }
+  applyWorkspace(await chatSubmitMessage(message));
+  notice.value = "Mensagem registrada neste dispositivo.";
 }
 
-async function sendSavedMessage(message: Workspace["messages"][number]) {
-  applyWorkspace(
-    await chatSendSaved(message.campaignId, message.chatId, message.id, model.value),
-    true,
-  );
+async function sendSavedMessage({ campaignId, chatId, id }: LocalMessage) {
+  const message = { campaignId, chatId, messageId: id };
+  applyWorkspace(await chatSend({ kind: "saved", message }, model.value), true);
 }
 
 async function loadHistoryImages(messageId: string) {
@@ -712,11 +697,7 @@ onUnmounted(() => {
             class="campaign-trigger"
             :disabled="busy || !desktop"
             :aria-expanded="campaignMenuOpen"
-            @click="
-              activeCampaign
-                ? (campaignMenuOpen = !campaignMenuOpen)
-                : createCampaignDialog?.open()
-            "
+            @click="toggleCampaignMenu"
           >
             <span class="campaign-dot" aria-hidden="true"></span>
             <span class="campaign-name">{{ activeCampaign?.name ?? "Criar campanha" }}</span>
@@ -760,7 +741,7 @@ onUnmounted(() => {
         <button
           type="button"
           class="new-campaign-option"
-          @click="campaignMenuOpen = false; createCampaignDialog?.open()"
+          @click="openCampaignForm"
         >
           <OverlayIcons name="plus" :size="14" />
           <span>Nova campanha</span>
@@ -793,7 +774,7 @@ onUnmounted(() => {
           v-if="desktop"
           type="button"
           class="mini-primary full-btn"
-          @click="createCampaignDialog?.open()"
+          @click="openCampaignForm"
         >
           Nova campanha
         </button>
@@ -1070,7 +1051,7 @@ onUnmounted(() => {
           <p class="response-card-notice">
             Crie sua primeira campanha para iniciar conversas com contexto isolado.
           </p>
-          <button type="button" class="mini-primary" @click="createCampaignDialog?.open()">
+          <button type="button" class="mini-primary" @click="openCampaignForm">
             Criar campanha
           </button>
         </div>
@@ -1185,7 +1166,7 @@ onUnmounted(() => {
     </section>
 
     <!-- Modals -->
-    <CreateCampaignDialog ref="createCampaignDialog" @created="onCampaignCreated" />
+    <CreateCampaignDialog ref="createCampaignDialog" :create="createCampaign" />
     <OverlaySettingsDialog
       ref="settingsDialog"
       :info="info"

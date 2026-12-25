@@ -1,12 +1,12 @@
 # Plano de refatoração do Coplayer
 
-The original proposal below reflects a static review of `34298c2`. The checklist records implementation and evidence for Rust only. [Product acceptance](implementation-plan.md) remains separate.
+The original proposal below reflects a static review of `34298c2`. The checklists record Rust and Vue implementation and evidence. [Product acceptance](implementation-plan.md) remains separate.
 
 Aplicar as orientações de [Vue/TypeScript](../.agents/skills/coplayer-vue-style/SKILL.md) e [Rust](../.agents/skills/coplayer-rust-style/SKILL.md). Começar pelos riscos de perda de dados e concorrência. Para cada risco, caracterizar o comportamento atual, confrontá-lo com os [contratos locais](core-contracts.md) e, se houver divergência, entregar a correção com teste de regressão em mudança própria. Fazer as extrações depois, em diffs pequenos que preservem o comportamento.
 
 ## Rust progress · PR #32
 
-Base `f570719`. Check off a step after verifying it. Resume at the first unchecked item in the relevant section. Steps 1, 2 and Markdown are outside this Rust pass.
+Base `f570719`. Check off a step after verifying it. Resume at the first unchecked item in the relevant section. See the Vue checklist below for steps 1 and 2.
 
 - [x] 3A · Exercise draft and saved submissions against temporary SQLite, then separate source selection from job creation.
 - [x] 3A · Check reservation, session, model and idempotent no-op before dispatch.
@@ -28,6 +28,17 @@ Base `f570719`. Check off a step after verifying it. Resume at the first uncheck
 **Storage evidence.** The 21 storage tests passed before extraction. All 22 passed after integrating the draft/saved test and again after the separate query change (`09af165`). A temporary SQLite trigger aborts the analysis insert after attachment linking. Reopening preserves the draft and allows a clean retry. Reopening a pending request marks it interrupted and an identical submission creates no new request.
 
 **Lock review.** `prepare_job` reserves the operation, locks provider state and awaits blocking preparation under both guards. The worker locks SQLite only for preparation. The operation guard moves into the prepared job. Terminal handling holds provider state while taking the callback and synchronously locking SQLite. Status and cancellation release SQLite before awaiting the provider. Keep this ordering and never await the provider from inside a storage guard.
+
+## Vue progress · PR #33
+
+- [x] Reproduce the overlay risks with mounted components, controlled IPC promises and a manual clock.
+- [x] 1A / 2.1 · Save before every selection change and verify draft and saved IPC payloads.
+- [ ] 1B / 2.2 · Serialize refreshes, discard stale results and respect manual scrolling.
+- [ ] 1C · Release partial and late subscriptions, then verify remount.
+- [ ] 2.3 · Name settings actions, share cancellation and verify capture readiness.
+- [ ] Run integrated checks and inspect the isolated native app.
+
+**Baseline.** Six of seven initial tests failed on `2c79273`. Creation skipped the dirty draft, two refreshes during a slow poll triggered three simultaneous reads, and partial registration leaked listeners. First campaign creation passed. Draft, saved and local payload assertions passed before and after the adapter change. The separate branch at `03a8f42` clears timers but leaves in-flight requests valid.
 
 ## 1. Caracterizar os riscos do overlay
 
