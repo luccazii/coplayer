@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import "./overlay.css";
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
@@ -33,6 +34,9 @@ import MarkdownContent from "../markdown/MarkdownContent.vue";
 import OverlayIcons from "./OverlayIcons.vue";
 import OverlaySettingsDialog from "../settings/OverlaySettingsDialog.vue";
 
+import ConversationsPanel from "./ConversationsPanel.vue";
+import CampaignPanel from "./CampaignPanel.vue";
+
 const props = defineProps<{ info: AppInfo | null; desktop: boolean }>();
 
 const { workspace, draft, activeChat, target, dirty, applyWorkspace, saveDraft, changeSelection } =
@@ -51,7 +55,6 @@ const threadOpen = ref(false);
 const campaignMenuOpen = ref(false);
 const addingChat = ref(false);
 const newChatTitle = ref("");
-const newChatInput = ref<HTMLInputElement | null>(null);
 
 const historyImages = ref<Attachment[]>([]);
 const historyMessageId = ref("");
@@ -183,10 +186,6 @@ const cardCautionNote = computed(() => {
   return "";
 });
 
-function formatIndex(index: number): string {
-  return String(index + 1).padStart(2, "0");
-}
-
 function isNearBottom(element: HTMLElement | null): boolean {
   if (!element) return true;
   return element.scrollHeight - element.scrollTop - element.clientHeight < 48;
@@ -281,19 +280,12 @@ function openCampaignForm() {
   createCampaignDialog.value?.open();
 }
 
-function toggleCampaignMenu() {
-  if (!activeCampaign.value) return openCampaignForm();
-  campaignMenuOpen.value = !campaignMenuOpen.value;
-}
-
-async function openNewChatForm() {
+function openNewChatForm() {
   if (!activeCampaign.value) {
     openCampaignForm();
     return;
   }
   addingChat.value = true;
-  await nextTick();
-  newChatInput.value?.focus();
 }
 
 function cancelNewChat() {
@@ -573,8 +565,6 @@ onUnmounted(() => {
   stopPreviewDismiss();
   releaseSubscriptions();
 });
-
-import "./overlay.css";
 </script>
 
 <template>
@@ -583,256 +573,40 @@ import "./overlay.css";
     :class="{ 'opaque-stage': !info?.overlayTransparent }"
     @click="onBackdropClick"
   >
-    <!-- Left Floating Panel: Conversas (F1) — PR #23 -->
-    <aside
-      v-if="leftOpen"
-      class="glass-panel left-panel"
-      aria-label="Conversas da campanha"
-    >
-      <div class="panel-header">
-        <div class="panel-title">
-          <OverlayIcons name="brand" :size="17" class="brand-glyph" />
-          <h2>Conversas</h2>
-        </div>
-        <button
-          type="button"
-          class="icon-action"
-          :disabled="busy || !desktop"
-          aria-label="Nova conversa"
-          title="Nova conversa"
-          @click="openNewChatForm"
-        >
-          <OverlayIcons name="plus" :size="16" />
-        </button>
-      </div>
-
-      <form v-if="addingChat" class="inline-chat-form" @submit.prevent="run(submitNewChat)">
-        <input
-          ref="newChatInput"
-          v-model="newChatTitle"
-          maxlength="120"
-          required
-          placeholder="Título da conversa…"
-          aria-label="Título da nova conversa"
-        />
-        <div class="inline-chat-actions">
-          <button type="submit" class="mini-primary" :disabled="busy || !newChatTitle.trim()">
-            Criar
-          </button>
-          <button
-            type="button"
-            class="mini-ghost"
-            @click="cancelNewChat"
-          >
-            Cancelar
-          </button>
-        </div>
-      </form>
-
-      <ul v-if="workspace?.chats.length" class="chat-list" role="list">
-        <li v-for="chat in workspace.chats" :key="chat.id">
-          <button
-            type="button"
-            class="chat-row"
-            :class="{ active: workspace.chatId === chat.id }"
-            :aria-current="workspace.chatId === chat.id ? 'true' : undefined"
-            :disabled="busy"
-            @click="run(() => switchChat(chat.id))"
-          >
-            <span
-              v-if="workspace.chatId === chat.id"
-              class="active-dot"
-              :class="{ pulsing: !!activeAnalysisMessage }"
-              aria-hidden="true"
-            ></span>
-            <OverlayIcons v-else name="chat" :size="15" class="row-icon" />
-            <span class="row-label">{{ chat.title }}</span>
-          </button>
-        </li>
-      </ul>
-      <p v-else class="panel-empty">
-        {{ desktop ? "Nenhuma conversa ainda." : "Abra no app desktop." }}
-      </p>
-
-      <div class="panel-divider"></div>
-
-      <button
-        type="button"
-        class="history-btn"
-        :aria-expanded="threadOpen"
-        :disabled="!activeChat"
-        @click="threadOpen = !threadOpen"
-      >
-        <OverlayIcons name="history" :size="15" />
-        <span>Histórico</span>
-        <span v-if="workspace?.messages.length" class="count-badge">
-          {{ workspace.messages.length }}
-        </span>
-      </button>
-
-      <button
-        type="button"
-        class="edge-key edge-right"
-        aria-label="Recolher Conversas (F1)"
-        title="Alternar Conversas (F1)"
-        @click="leftOpen = false"
-      >
-        <span class="led-bar" aria-hidden="true"></span>
-        <span>F1</span>
-      </button>
-    </aside>
-
-    <button
-      v-else
-      type="button"
-      class="collapsed-tab tab-left"
-      aria-label="Abrir Conversas (F1)"
-      title="Abrir Conversas (F1)"
-      @click="leftOpen = true"
-    >
-      <span class="led-bar" aria-hidden="true"></span>
-      <span>F1</span>
-    </button>
-
-    <!-- Right Floating Panel: Campanha (F2) — PR #23 with real 1.1–1.3 data only -->
-    <aside
-      v-if="rightOpen"
-      class="glass-panel right-panel"
-      aria-label="Campanha ativa"
-    >
-      <button
-        type="button"
-        class="edge-key edge-left"
-        aria-label="Recolher Campanha (F2)"
-        title="Alternar Campanha (F2)"
-        @click="rightOpen = false"
-      >
-        <span>F2</span>
-        <span class="led-bar" aria-hidden="true"></span>
-      </button>
-
-      <div class="campaign-header">
-        <div class="campaign-title-wrap">
-          <button
-            type="button"
-            class="campaign-trigger"
-            :disabled="busy || !desktop"
-            :aria-expanded="campaignMenuOpen"
-            @click="toggleCampaignMenu"
-          >
-            <span class="campaign-dot" aria-hidden="true"></span>
-            <span class="campaign-name">{{ activeCampaign?.name ?? "Criar campanha" }}</span>
-            <OverlayIcons name="chevron" :size="14" class="chevron-icon" />
-          </button>
-          <span class="game-subtitle">
-            Victoria 3<template v-if="workspace?.configuration"> · {{ workspace.configuration.gameVersion }}</template>
-          </span>
-        </div>
-
-        <button
-          type="button"
-          class="icon-action"
-          aria-label="Configurações do overlay"
-          title="Configurações (assinatura, captura e provas)"
-          @click="settingsDialog?.open('settings')"
-        >
-          <OverlayIcons name="gear" :size="16" />
-        </button>
-      </div>
-
-      <div
-        v-if="campaignMenuOpen && workspace"
-        class="campaign-dropdown"
-        role="region"
-        aria-label="Selecionar campanha"
-      >
-        <ul class="campaign-options" role="list">
-          <li v-for="item in workspace.campaigns" :key="item.id">
-            <button
-              type="button"
-              class="campaign-option"
-              :class="{ selected: item.id === workspace.campaignId }"
-              @click="run(() => switchCampaign(item.id))"
-            >
-              <span>{{ item.name }}</span>
-              <OverlayIcons v-if="item.id === workspace.campaignId" name="check" :size="13" />
-            </button>
-          </li>
-        </ul>
-        <button
-          type="button"
-          class="new-campaign-option"
-          @click="openCampaignForm"
-        >
-          <OverlayIcons name="plus" :size="14" />
-          <span>Nova campanha</span>
-        </button>
-      </div>
-
-      <div v-if="workspace?.configuration" class="config-body">
-        <div class="config-block">
-          <p class="section-label">DLCS ATIVAS</p>
-          <ol v-if="workspace.configuration.activeDlcs.length" class="dlc-items">
-            <li v-for="(dlc, index) in workspace.configuration.activeDlcs" :key="dlc">
-              <span class="dlc-idx">{{ formatIndex(index) }}</span>
-              <span class="dlc-text">{{ dlc }}</span>
-            </li>
-          </ol>
-          <p v-else class="config-muted">Sem DLCs · confirmação explícita</p>
-        </div>
-
-        <p class="origin-note">Origem: informada pelo jogador</p>
-      </div>
-      <div v-else class="config-body">
-        <p class="config-muted">
-          {{
-            desktop
-              ? "Nenhuma campanha selecionada. Crie uma campanha informando versão e DLCs ativas."
-              : "Conecte no aplicativo desktop para carregar campanhas locais."
-          }}
-        </p>
-        <button
-          v-if="desktop"
-          type="button"
-          class="mini-primary full-btn"
-          @click="openCampaignForm"
-        >
-          Nova campanha
-        </button>
-      </div>
-
-      <div class="panel-divider"></div>
-
-      <div class="status-links">
-        <button
-          type="button"
-          class="status-link"
-          :title="cameraTooltip"
-          @click="settingsDialog?.open('settings')"
-        >
-          <span class="status-dot" :class="{ ok: captureStatusReady }"></span>
-          <span class="status-text">{{ captureStatusLabel }}</span>
-        </button>
-        <button type="button" class="status-link" @click="settingsDialog?.open('settings')">
-          <span class="status-dot" :class="{ ok: !!provider?.authenticated }"></span>
-          <span class="status-text">
-            {{ provider?.authenticated ? activeModelName : "Conectar assinatura" }}
-          </span>
-        </button>
-      </div>
-    </aside>
-
-    <button
-      v-else
-      type="button"
-      class="collapsed-tab tab-right"
-      aria-label="Abrir Campanha (F2)"
-      title="Abrir Campanha (F2)"
-      @click="rightOpen = true"
-    >
-      <span>F2</span>
-      <span class="led-bar" aria-hidden="true"></span>
-    </button>
+    <ConversationsPanel
+      v-model:open="leftOpen"
+      v-model:title="newChatTitle"
+      :chats="workspace?.chats ?? []"
+      :active-chat-id="activeChat?.id"
+      :desktop="desktop"
+      :busy="busy"
+      :analyzing="!!activeAnalysisMessage"
+      :adding-chat="addingChat"
+      :thread-open="threadOpen"
+      :message-count="workspace?.messages.length ?? 0"
+      @start-chat="openNewChatForm"
+      @create-chat="run(submitNewChat)"
+      @cancel-chat="cancelNewChat"
+      @select-chat="(id) => run(() => switchChat(id))"
+      @toggle-history="threadOpen = !threadOpen"
+    />
+    <CampaignPanel
+      v-model:open="rightOpen"
+      v-model:menu-open="campaignMenuOpen"
+      :campaigns="workspace?.campaigns ?? []"
+      :active-campaign="activeCampaign"
+      :configuration="workspace?.configuration"
+      :desktop="desktop"
+      :busy="busy"
+      :capture-status-ready="captureStatusReady"
+      :capture-status-label="captureStatusLabel"
+      :camera-tooltip="cameraTooltip"
+      :authenticated="!!provider?.authenticated"
+      :active-model-name="activeModelName"
+      @open-settings="settingsDialog?.open('settings')"
+      @create-campaign="openCampaignForm"
+      @select-campaign="(id) => run(() => switchCampaign(id))"
+    />
 
     <!-- Bottom Floating Chat Dock (PR #23) -->
     <section class="bottom-dock" aria-label="Chat compacto do Coplayer">
@@ -1227,324 +1001,6 @@ import "./overlay.css";
   flex-direction: column;
   gap: 8px;
   z-index: 5;
-}
-
-.panel-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 12px;
-  padding: 0 2px;
-}
-.panel-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.brand-glyph {
-  color: #cbd5dc;
-}
-.panel-header h2 {
-  margin: 0;
-  font-size: 16px;
-  font-weight: 500;
-  letter-spacing: -0.2px;
-  color: #f1f5f7;
-}
-/* Chat list */
-.inline-chat-form {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-bottom: 10px;
-  padding: 10px;
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-}
-.inline-chat-form input {
-  width: 100%;
-  padding: 7px 10px;
-  border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(8, 12, 14, 0.72);
-  color: #f1f5f7;
-  font-size: 12px;
-}
-.inline-chat-actions {
-  display: flex;
-  gap: 6px;
-  justify-content: flex-end;
-}
-
-.chat-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  overflow-y: auto;
-  min-height: 0;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(159, 176, 184, 0.45) transparent;
-}
-@supports not (scrollbar-color: auto) {
-  .chat-list { scrollbar-width: auto; }
-  .chat-list::-webkit-scrollbar { width: 5px; }
-  .chat-list::-webkit-scrollbar-thumb { background: rgba(159, 176, 184, 0.45); border-radius: 5px; }
-}
-.chat-row {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 9px 11px;
-  border-radius: 12px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: #cfdbe0;
-  font-size: 13px;
-  text-align: left;
-  transition: background 140ms ease, color 140ms ease;
-}
-.chat-row:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.07);
-  color: #f1f5f7;
-}
-.chat-row.active {
-  background: rgba(255, 255, 255, 0.1);
-  border-color: rgba(255, 255, 255, 0.09);
-  color: #ffffff;
-  font-weight: 500;
-}
-.row-icon {
-  color: #8fa3ad;
-  flex-shrink: 0;
-}
-.row-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.history-btn {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 8px 10px;
-  border: 0;
-  border-radius: 10px;
-  background: transparent;
-  color: #b7c6ce;
-  font-size: 13px;
-  text-align: left;
-}
-.history-btn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.08);
-  color: #f1f5f7;
-}
-.count-badge {
-  margin-left: auto;
-  padding: 2px 7px;
-  border-radius: 999px;
-  background: rgba(45, 168, 255, 0.18);
-  color: #7dd3fc;
-  font-size: 11px;
-}
-/* Right Panel: Campanha (PR #23) */
-.campaign-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px;
-}
-.campaign-title-wrap {
-  min-width: 0;
-  flex: 1;
-}
-.campaign-trigger {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  max-width: 100%;
-  padding: 2px 6px 2px 0;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: #f1f5f7;
-  font-size: 15px;
-  font-weight: 600;
-  text-align: left;
-}
-.campaign-trigger:hover:not(:disabled) {
-  color: #7dd3fc;
-}
-.campaign-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: #2da8ff;
-  box-shadow: 0 0 8px rgba(45, 168, 255, 0.7);
-  flex-shrink: 0;
-}
-.campaign-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.chevron-icon {
-  color: #9fb0b8;
-  flex-shrink: 0;
-}
-.game-subtitle {
-  display: block;
-  margin-top: 3px;
-  font-size: 12px;
-  color: #96aab4;
-}
-.campaign-dropdown {
-  margin-top: 10px;
-  padding: 8px;
-  border-radius: 14px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(8, 12, 15, 0.9);
-}
-.campaign-options {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  max-height: 150px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-.campaign-option,
-.new-campaign-option {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 7px 9px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: #d5e0e5;
-  font-size: 12px;
-  text-align: left;
-}
-.campaign-option:hover,
-.new-campaign-option:hover {
-  background: rgba(255, 255, 255, 0.08);
-}
-.campaign-option.selected {
-  color: #7dd3fc;
-  background: rgba(45, 168, 255, 0.12);
-}
-.new-campaign-option {
-  justify-content: flex-start;
-  margin-top: 6px;
-  padding-top: 8px;
-  border-top: 1px solid rgba(255, 255, 255, 0.1);
-  color: #7dd3fc;
-}
-
-.config-body {
-  margin-top: 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  overflow-y: auto;
-  min-height: 0;
-}
-.section-label {
-  margin: 0 0 6px;
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 1.2px;
-  color: #80949f;
-}
-.dlc-items {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-}
-.dlc-items li {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  font-size: 13px;
-  color: #e2eaee;
-}
-.dlc-idx {
-  font-size: 11px;
-  font-weight: 600;
-  color: #2da8ff;
-  font-variant-numeric: tabular-nums;
-}
-.dlc-text {
-  overflow-wrap: anywhere;
-}
-.config-muted,
-.origin-note {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.5;
-  color: #8fa3ad;
-}
-.origin-note {
-  font-size: 11px;
-  color: #738893;
-}
-
-.status-links {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.status-link {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  padding: 6px 8px;
-  border: 0;
-  border-radius: 9px;
-  background: transparent;
-  color: #b7c6ce;
-  font-size: 12px;
-  text-align: left;
-}
-.status-link:hover {
-  background: rgba(255, 255, 255, 0.08);
-  color: #f1f5f7;
-}
-.status-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #64748b;
-  flex-shrink: 0;
-}
-.status-dot.ok {
-  background: #2da8ff;
-  box-shadow: 0 0 8px rgba(45, 168, 255, 0.75);
-}
-.status-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.full-btn {
-  width: 100%;
 }
 
 /* Compact Response Card (PR #23) */
