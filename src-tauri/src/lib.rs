@@ -65,8 +65,8 @@ pub fn run() {
             provider::auth::provider_cancel_login,
             provider::images::provider_import_images,
             provider::images::provider_remove_image,
-            provider::provider_analyze,
-            provider::provider_cancel,
+            provider::analysis::provider_analyze,
+            provider::analysis::provider_cancel,
             provider::runtime::provider_stop,
         ])
         .build(tauri::generate_context!())

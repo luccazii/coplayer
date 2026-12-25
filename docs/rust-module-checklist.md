@@ -7,7 +7,7 @@ Based on #33 at `2c79273`. Resume at the first unchecked item. Each extraction c
 - [x] 1. Move proof image commands and account login into images.rs and auth.rs.
 - [x] 2. Move runtime verification, session startup and shutdown into runtime.rs.
 - [x] 3. Separate event consumption and test stale events, disconnects and shutdown in events.rs.
-- [ ] 4. Move job preparation, analysis and cancellation into analysis.rs. Keep shared completion in Inner.
+- [x] 4. Move job preparation, analysis and cancellation into analysis.rs. Keep shared completion in Inner.
 
 ## Platform
 
