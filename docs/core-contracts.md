@@ -17,7 +17,7 @@ As coleções `capture` e `import` são independentes nesta etapa. A 1.2 fará a
 
 `provider_images` recupera anexos importados; `platform_status` recupera capturas. `provider_import_images` abre o seletor nativo e adiciona um lote completo ou nenhum. Remoção requer ID e verifica a coleção. `provider_analyze` resolve IDs antes de iniciar a análise; duplicatas, IDs de outra coleção e arquivos adulterados são recusados. `platform-capture` só é emitido depois de persistir o anexo; a UI elimina duplicatas por ID.
 
-`get_attachment_policy` fornece os limites vigentes para as duas telas. Comandos mutáveis retornam sucesso ou erro em português; as telas recarregam o estado autoritativo quando necessário. Os eventos do provedor continuam isolados por geração de processo, thread e turn, com estados terminais distintos. Reinício não reenvia análises nem inicia o runtime automaticamente.
+`get_attachment_policy` provides the current limits to both screens. Mutating commands return success or an error in Portuguese. The UI reloads authoritative state as needed. Provider events remain scoped by process generation, thread and turn, with distinct terminal states. On launch, the app starts the bundled runtime in the background to recover a saved session. Pending analyses are never resent on launch, and opening the login browser requires a player action. The main window refreshes `provider_status` on `provider-updated` during runtime startup and manual shutdown.
 
 Os próximos contratos de domínio deverão incluir `campaignId`, `chatId` e `requestId`, validados pelo Rust; IDs de contexto virão do núcleo. Esses campos não são adicionados ficticiamente às provas sem campanhas.
 

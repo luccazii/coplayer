@@ -31,6 +31,16 @@
   background: rgba(45, 168, 255, 0.16);
   color: #7dd3fc;
 }
+.settings-grid .pill.connecting {
+  border-color: rgba(56, 189, 248, 0.42);
+  background: rgba(45, 168, 255, 0.1);
+  color: #bae6fd;
+}
+.settings-grid .pill.failed {
+  border-color: rgba(251, 113, 133, 0.45);
+  background: rgba(127, 29, 29, 0.3);
+  color: #fecdd3;
+}
 .settings-grid .action-row {
   display: flex;
   flex-wrap: wrap;

@@ -54,7 +54,7 @@ const {
 
 const {
   provider, model, canSend, activeModelName, activeAnalysisMessage,
-  featuredAnalysisMessage, refreshProvider, listenForMemoryUpdates,
+  featuredAnalysisMessage, refreshProvider, listenForProviderEvents, releaseProviderSubscriptions,
 } = useOverlayProvider(props, workspace, applyWorkspace);
 
 const {
@@ -291,7 +291,7 @@ async function initializeOverlay() {
     await listenForOverlayEvents();
     if (disposed) return;
 
-    await listenForMemoryUpdates();
+    await listenForProviderEvents();
     if (disposed) return;
 
     const [loadedPolicy, loadedWorkspace] = await Promise.all([
@@ -304,6 +304,7 @@ async function initializeOverlay() {
     void refreshProvider();
   } catch (cause) {
     releaseSubscriptions();
+    releaseProviderSubscriptions();
     throw cause;
   }
 }
@@ -352,7 +353,7 @@ onUnmounted(() => {
       :capture-status-ready="captureStatusReady"
       :capture-status-label="captureStatusLabel"
       :camera-tooltip="cameraTooltip"
-      :authenticated="!!provider?.authenticated"
+      :provider="provider"
       :active-model-name="activeModelName"
       @open-settings="settingsDialog?.open('settings')"
       @open-memory="memoryDialog?.open('summary')"
@@ -414,6 +415,7 @@ onUnmounted(() => {
         :dirty="dirty"
         :can-submit="canSubmit"
         :can-send="canSend"
+        :provider-starting="provider?.runtime === 'starting'"
         @capture="handleCameraClick"
         @preview="previewDialog?.openPreview($event)"
         @remove="(id) => run(() => removeAttachment(id))"

@@ -18,7 +18,7 @@ export function useOverlayProvider(
 ) {
   const provider = ref<ProviderStatus | null>(null);
   const model = ref("");
-  let unlistenMemory: UnlistenFn | null = null;
+  const subscriptions: UnlistenFn[] = [];
   let disposed = false;
 
   const ready = computed(() => provider.value?.runtime === "ready");
@@ -61,21 +61,27 @@ export function useOverlayProvider(
     applyWorkspace(loaded, true);
   }
 
-  async function listenForMemoryUpdates() {
-    if (!props.desktop || unlistenMemory || disposed) return;
+  async function listenForProviderEvents() {
+    if (!props.desktop || disposed || subscriptions.length) return;
 
-    const unlisten = await getCurrentWebviewWindow().listen<CampaignMemoryUpdatedEvent>(
-      "campaign-memory-updated",
-      ({ payload }) => {
+    const webview = getCurrentWebviewWindow();
+    const listeners = [
+      () => webview.listen<CampaignMemoryUpdatedEvent>("campaign-memory-updated", ({ payload }) => {
         void refreshOriginatingCampaign(payload.campaignId);
-      },
-    );
-    if (disposed) {
-      unlisten();
-      return;
-    }
+      }),
+      () => webview.listen("provider-updated", () => { void refresh(); }),
+    ];
 
-    unlistenMemory = unlisten;
+    for (const listen of listeners) {
+      const unlisten = await listen();
+      if (disposed) return unlisten();
+
+      subscriptions.push(unlisten);
+    }
+  }
+
+  function releaseProviderSubscriptions() {
+    for (const unlisten of subscriptions.splice(0)) unlisten();
   }
 
   async function readProviderAndAnalysis(isCurrent: () => boolean) {
@@ -106,8 +112,7 @@ export function useOverlayProvider(
   onUnmounted(() => {
     disposed = true;
     stop();
-    unlistenMemory?.();
-    unlistenMemory = null;
+    releaseProviderSubscriptions();
   });
 
   return {
@@ -118,6 +123,7 @@ export function useOverlayProvider(
     activeAnalysisMessage,
     featuredAnalysisMessage,
     refreshProvider: refresh,
-    listenForMemoryUpdates,
+    listenForProviderEvents,
+    releaseProviderSubscriptions,
   };
 }

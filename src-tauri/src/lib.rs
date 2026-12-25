@@ -17,6 +17,7 @@ pub fn run() {
             )));
 
             platform::setup(app.handle())?;
+            provider::runtime::spawn_auto_start(app.handle().clone());
 
             Ok(())
         })

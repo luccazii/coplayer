@@ -138,7 +138,8 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   .overlay-stage .active-dot.pulsing,
-  .overlay-stage .card-dot.pulsing {
+  .overlay-stage .card-dot.pulsing,
+  .overlay-stage .status-dot.connecting {
     animation: overlay-pulse-dot 1.15s ease-in-out infinite alternate;
   }
 }
