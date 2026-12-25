@@ -4,6 +4,8 @@ The original proposal below reflects a static review of `34298c2`. The checklist
 
 Aplicar as orientações de [Vue/TypeScript](../.agents/skills/coplayer-vue-style/SKILL.md) e [Rust](../.agents/skills/coplayer-rust-style/SKILL.md). Começar pelos riscos de perda de dados e concorrência. Para cada risco, caracterizar o comportamento atual, confrontá-lo com os [contratos locais](core-contracts.md) e, se houver divergência, entregar a correção com teste de regressão em mudança própria. Fazer as extrações depois, em diffs pequenos que preservem o comportamento.
 
+The [Rust module checklist](rust-module-checklist.md) tracks the follow-up to #33 and its pending native checks.
+
 ## Rust progress · PR #32
 
 Base `f570719`. Check off a step after verifying it. Resume at the first unchecked item in the relevant section. See the Vue checklist below for steps 1 and 2.
@@ -80,7 +82,7 @@ Pode avançar independentemente da etapa 2 após caracterizar os caminhos afetad
 
 ### 3A. Envio, conclusão e cancelamento — risco alto
 
-- Em `chat_send`, isolar a escolha entre `Draft` e `Saved` da montagem de `AnalysisJob`. Manter ambas dentro da reserva de [ProviderState::prepare_job](../src-tauri/src/provider/mod.rs), depois das verificações de sessão e modelo. Testar operação ocupada, modelo inválido e repetição idempotente. `Ok(None)` não deve iniciar tarefa.
+- Em `chat_send`, isolar a escolha entre `Draft` e `Saved` da montagem de `AnalysisJob`. Manter ambas dentro da reserva de [ProviderState::prepare_job](../src-tauri/src/provider/analysis.rs), depois das verificações de sessão e modelo. Testar operação ocupada, modelo inválido e repetição idempotente. `Ok(None)` não deve iniciar tarefa.
 - Em [Analysis](../src-tauri/src/provider/protocol.rs), considerar um método que reúna escopo de chat e ID, hoje repetidos em `chat_progress` e `cancel`. Preservar a distinção entre prova e chat, a sessão e o `epoch`. Testar ID divergente, pedido duplicado, reinício e evento tardio. `cancelling` permanece ativo até a confirmação terminal.
 - Antes de alterar locks, mapear a ordem de aquisição, as esperas e o acesso ao banco em `prepare_job` e `Inner::finish_analysis`. A leitura não comprova deadlock. Evitar liberar locks mecanicamente. Simular falha de início, erro de gravação e corrida entre conclusão e cancelamento. O callback deve ser consumido uma só vez, a falha deve ficar observável e um resultado tardio deve respeitar o estado terminal.
 
@@ -92,7 +94,7 @@ Em [record_message](../src-tauri/src/storage/messages.rs), separar validação, 
 
 ## 4. Trabalhos posteriores e independentes
 
-- **Captura nativa.** Em [platform::capture](../src-tauri/src/platform/mod.rs), avaliar a consolidação da restauração de janelas repetida nos caminhos de erro. Preservar visibilidade anterior, limpeza e retorno de foco. Exigir inspeção nativa com botão e atalho, janela e monitor, sucesso e falha, verificando captura limpa e ausência de arquivos órfãos.
+- **Captura nativa.** Em [platform::capture](../src-tauri/src/platform/capture.rs), avaliar a consolidação da restauração de janelas repetida nos caminhos de erro. Preservar visibilidade anterior, limpeza e retorno de foco. Exigir inspeção nativa com botão e atalho, janela e monitor, sucesso e falha, verificando captura limpa e ausência de arquivos órfãos.
 - **Markdown.** Alterar [renderização](../src/components/MarkdownContent.vue) ou [parser](../src/lib/markdown.ts) somente diante de necessidade concreta. Preservar streaming, rolagem e tratamento seguro de links. Verificar conteúdo parcial e URLs inseguras.
 
 ## Verificações propostas para cada entrega

@@ -1,8 +1,8 @@
 #[cfg(target_os = "macos")]
 use super::overlay::fit_overlay_to_screen;
 use super::{
-    CaptureMode, PlatformState, TargetState, WindowTarget, begin, emit_platform_updated,
-    native::request as native, worker,
+    CaptureMode, PlatformState, TargetState, WindowTarget, begin, emit_platform_updated, native,
+    worker,
 };
 #[cfg(any(target_os = "macos", test))]
 use serde_json::Value;
@@ -10,7 +10,7 @@ use serde_json::json;
 use tauri::{AppHandle, Manager};
 
 fn targets() -> Result<Vec<WindowTarget>, String> {
-    serde_json::from_value(native(json!({"action": "windows"}))?["windows"].clone())
+    serde_json::from_value(native::request(json!({"action": "windows"}))?["windows"].clone())
         .map_err(|e| e.to_string())
 }
 
@@ -91,7 +91,7 @@ pub(super) fn refresh_auto_target_locked(
     app: &AppHandle,
     force: bool,
 ) -> Result<Option<WindowTarget>, String> {
-    let frontmost_pid = native(json!({"action": "frontmost"}))
+    let frontmost_pid = native::request(json!({"action": "frontmost"}))
         .ok()
         .and_then(|value| value.get("pid").and_then(Value::as_i64))
         .and_then(|pid| i32::try_from(pid).ok())
@@ -110,7 +110,8 @@ pub(super) fn refresh_auto_target_locked(
         return Ok(existing);
     }
 
-    let resolved_response = native(json!({"action": "resolveTarget", "pid": frontmost_pid}));
+    let resolved_response =
+        native::request(json!({"action": "resolveTarget", "pid": frontmost_pid}));
     let value = match resolved_response {
         Ok(value) => value,
         Err(error) => {
@@ -203,7 +204,7 @@ pub async fn platform_auto_detect_target(app: AppHandle) -> Result<Option<Window
         #[cfg(not(target_os = "macos"))]
         {
             let _ = app;
-            native(json!({"action": "resolveTarget"})).map(|_| None)
+            native::request(json!({"action": "resolveTarget"})).map(|_| None)
         }
     })
     .await
@@ -211,8 +212,9 @@ pub async fn platform_auto_detect_target(app: AppHandle) -> Result<Option<Window
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::sample_window;
     use super::*;
+    use crate::platform::tests::sample_window;
+
     #[test]
     fn capture_mode_defaults_to_window_and_serializes_camel_case() {
         assert_eq!(CaptureMode::default(), CaptureMode::Window);

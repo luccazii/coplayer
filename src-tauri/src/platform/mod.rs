@@ -1,8 +1,12 @@
-pub mod browser;
+pub(crate) mod browser;
+pub(crate) mod capture;
 mod native;
+pub(crate) mod overlay;
+#[cfg(target_os = "macos")]
+mod shortcuts;
 pub(crate) mod target;
+
 use crate::storage::{Attachment, Source, StorageState};
-use native::request as native_request;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::{
@@ -11,10 +15,6 @@ use std::sync::{
 };
 use target::target_snapshot;
 use tauri::{AppHandle, Emitter, Manager};
-pub(crate) mod capture;
-pub(crate) mod overlay;
-#[cfg(target_os = "macos")]
-mod shortcuts;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -97,7 +97,7 @@ fn emit_platform_updated(app: &AppHandle) {
 #[tauri::command]
 pub async fn platform_status(app: AppHandle) -> Result<PlatformStatus, String> {
     worker(move || {
-        let status = native_request(json!({"action": "status"}))?;
+        let status = native::request(json!({"action": "status"}))?;
         let state = app.state::<PlatformState>();
         let snapshot = target_snapshot(&app)?;
         Ok(PlatformStatus {
@@ -128,20 +128,19 @@ pub async fn platform_status(app: AppHandle) -> Result<PlatformStatus, String> {
 
 #[tauri::command]
 pub async fn platform_request_permission() -> Result<(), String> {
-    worker(|| native_request(json!({"action": "permission"})).map(|_| ())).await
+    worker(|| native::request(json!({"action": "permission"})).map(|_| ())).await
 }
 
 pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "macos")]
-    {
-        shortcuts::register(app)?;
-    }
+    shortcuts::register(app)?;
     overlay::create_windows(app)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn capture_and_focus_operations_are_exclusive_and_release_on_error() {
         let state = PlatformState::default();

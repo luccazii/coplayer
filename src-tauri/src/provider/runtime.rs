@@ -19,6 +19,7 @@ struct RuntimeManifest {
     version: String,
     executable_sha256: String,
 }
+
 fn runtime_manifest() -> &'static RuntimeManifest {
     static MANIFEST: std::sync::OnceLock<RuntimeManifest> = std::sync::OnceLock::new();
     MANIFEST.get_or_init(|| {
@@ -236,6 +237,7 @@ impl ProviderState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn linux_runtime_location_matches_bundle_config_and_rejects_unknown_layouts() {
         let (config, _) = tauri::utils::config::parse::read_from(

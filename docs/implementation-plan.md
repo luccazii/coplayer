@@ -76,6 +76,12 @@ Testes automatizados focam regras e contratos; simuladores servem a cenários de
 
 ## Registro de execução
 
+### Rust module reorganization on top of #33
+
+- [Checklist and verification record](rust-module-checklist.md). The provider keeps shared state and terminal callbacks in `mod.rs`. Runtime events check the session epoch before applying updates. Completion runs under the same lock, which is released before awaiting child shutdown on event rejection.
+- Platform operations retain a shared exclusion guard. Target selection, capture, overlay windows, shortcuts and the native bridge now have dedicated modules. The button and shortcut still share capture and restoration logic.
+- Automated checks passed with 50 Rust tests and 30 frontend tests. Native inspection is deferred by request. The prior native results belong to earlier builds and subphase 1.3 remains open.
+
 ### Vue overlay refactoring · PR #33
 
 - [Vue checklist](plano-refatoracao.md#vue-progress--pr-33). Campaign creation now waits for the same draft save as chat and campaign selection. A failed save leaves the form open with an error. The IPC adapter keeps the original draft and saved payloads.

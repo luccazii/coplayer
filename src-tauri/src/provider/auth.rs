@@ -100,6 +100,7 @@ pub async fn provider_cancel_login(state: State<'_, ProviderState>) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn login_url_rejects_untrusted_origins_and_schemes() {
         assert!(valid_login_url(

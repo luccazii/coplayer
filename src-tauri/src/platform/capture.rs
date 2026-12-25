@@ -1,14 +1,14 @@
-#[cfg(target_os = "macos")]
-use super::target::should_auto_detect;
 use super::{
-    CaptureArtifact, CaptureMode, PlatformState, WindowTarget, begin, native::request as native,
+    CaptureArtifact, CaptureMode, PlatformState, WindowTarget, begin, native,
     target::target_snapshot, worker,
 };
 #[cfg(target_os = "macos")]
-use super::{emit_platform_updated, target::refresh_auto_target_locked};
+use super::{
+    emit_platform_updated,
+    target::{refresh_auto_target_locked, should_auto_detect},
+};
 use crate::campaign::DraftTarget;
-use crate::storage::{self, PendingAttachment};
-use crate::storage::{Source, StorageState};
+use crate::storage::{self, PendingAttachment, Source, StorageState};
 use serde_json::json;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
@@ -120,7 +120,7 @@ pub(super) fn capture(
             "maxBytes": storage::MAX_IMAGE_BYTES
         }),
     };
-    let result = native(capture_request);
+    let result = native::request(capture_request);
     let mut restoration_error = restore_capture_windows(app, &hidden).err();
     // Both button and shortcut return to the panel so the new attachment is visible.
     if let Some(panel) = app.get_webview_window("main")
@@ -189,8 +189,9 @@ pub fn platform_remove_capture(app: AppHandle, id: String) -> Result<(), String>
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::sample_window;
     use super::*;
+    use crate::platform::tests::sample_window;
+
     #[test]
     fn resolve_capture_request_requires_target_in_window_mode_and_allows_fallback_in_display_mode()
     {

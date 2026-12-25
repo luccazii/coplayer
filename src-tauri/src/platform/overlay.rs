@@ -337,8 +337,9 @@ pub(super) fn create_windows(app: &AppHandle) -> Result<(), Box<dyn std::error::
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::sample_window;
     use super::*;
+    use crate::platform::tests::sample_window;
+
     #[test]
     fn parse_screen_bounds_accepts_valid_and_multi_monitor_coordinates() {
         let primary = parse_screen_bounds(&json!({
