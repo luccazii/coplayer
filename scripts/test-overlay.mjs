@@ -150,6 +150,55 @@ test("the first campaign needs no prior draft", async (t) => {
   assert.ok(!ui.calls.includes("chat_save_draft"));
 });
 
+test("manual refreshes during a slow poll coalesce into one fresh read and timer", async (t) => {
+  const first = Promise.withResolvers();
+  let reads = 0;
+  const ui = await overlay(t, {
+    provider_status() {
+      if (++reads === 1) return first.promise;
+      return { ...provider, message: "new" };
+    },
+  });
+  await ui.click('[aria-label="Configurações do overlay"]');
+  await ui.click("dialog[open] .action-row .primary-btn");
+  await ui.click("dialog[open] .action-row .primary-btn");
+  assert.equal(reads, 1);
+  first.resolve({ ...provider, message: "old" });
+  await flush();
+  assert.equal(reads, 2);
+  assert.equal(ui.get('dialog[open] [role="status"]').textContent, "new");
+  await ui.tick();
+  assert.equal(reads, 3);
+  assert.equal(ui.timers.size, 1);
+});
+
+test("partial registration rolls back immediately and unmount does not repeat cleanup", async (t) => {
+  let stops = 0;
+  const ui = await overlay(t, {}, async (name) => {
+    if (name === "chat-capture-error") throw Error("listen failed");
+    return () => stops++;
+  });
+  assert.equal(stops, 1);
+  ui.unmount();
+  assert.equal(stops, 1);
+});
+
+test("unmount releases a pending subscription once and stops registering", async (t) => {
+  const second = Promise.withResolvers();
+  let registrations = 0;
+  let stops = 0;
+  const ui = await overlay(t, {}, async () => {
+    if (++registrations === 2) return second.promise;
+    return () => stops++;
+  });
+  ui.unmount();
+  assert.equal(stops, 1);
+  second.resolve(() => stops++);
+  await flush();
+  assert.equal(stops, 2);
+  assert.equal(registrations, 2);
+});
+
 const connected = {
   ...provider, runtime: "ready", authenticated: true, models: [{ id: "test", isDefault: true }],
 };
@@ -190,3 +239,110 @@ for (const kind of ["draft", "saved", "local"]) {
     assert.deepEqual(requests, [{ source: { kind, message: input }, model: "test" }]);
   });
 }
+
+test("a late analysis cannot replace a fresh workspace after leaving and returning", async (t) => {
+  const slow = Promise.withResolvers();
+  const ui = await overlay(t, {
+    campaign_workspace: () => workspace("a", "", running),
+    campaign_select: ({ campaignId }) => {
+      if (campaignId === "b") return workspace("b");
+      return workspace("a", "", { ...running, status: "completed", text: "final answer" });
+    },
+    chat_analysis_status: () => slow.promise,
+  });
+  await ui.click(".campaign-trigger");
+  await ui.click(".campaign-options li:last-child button");
+  await ui.click(".campaign-trigger");
+  await ui.click(".campaign-option");
+  slow.resolve({ ...running, text: "stale" });
+  await flush();
+  assert.ok(ui.get(".response-card-body").textContent.includes("final answer"));
+});
+
+test("unmount during a read prevents any further status request or timer", async (t) => {
+  const slow = Promise.withResolvers();
+  const ui = await overlay(t, {
+    campaign_workspace: () => workspace("a", "", running),
+    provider_status: () => slow.promise,
+  });
+  ui.unmount();
+  slow.resolve(provider);
+  await flush();
+  assert.ok(!ui.calls.includes("chat_analysis_status"));
+  assert.equal(ui.timers.size, 0);
+});
+
+test("after remount each platform event refreshes exactly once", async (t) => {
+  const listeners = new Set();
+  const ui = await overlay(t, {}, async (name, handler) => {
+    if (name === "platform-updated") listeners.add(handler);
+    return () => listeners.delete(handler);
+  });
+  await ui.remount();
+  assert.equal(listeners.size, 1);
+  for (const handler of listeners) handler();
+  await flush();
+  assert.equal(ui.calls.filter((name) => name === "platform_status").length, 3);
+  ui.unmount();
+  assert.equal(listeners.size, 0);
+});
+
+for (const view of [".response-card-body", ".thread-list"]) {
+  test(view + " follows streaming only near the end and cancels the displayed message", async (t) => {
+    let count = 0;
+    const cancellations = [];
+    const ui = await overlay(t, {
+      campaign_workspace: () => workspace("a", "", running),
+      chat_analysis_status: () => ({ ...running, text: "chunk " + ++count }),
+      chat_cancel_analysis: (args) => cancellations.push({ ...args }),
+    });
+    if (view === ".thread-list") await ui.click(".history-btn");
+    const body = ui.get(view);
+    Object.defineProperties(body, { scrollHeight: { value: 600 }, clientHeight: { value: 200 } });
+    body.scrollTop = 90;
+    await ui.tick();
+    assert.ok(body.textContent.includes("chunk 2"));
+    assert.equal(body.scrollTop, 90);
+    body.scrollTop = 380;
+    await ui.tick();
+    assert.equal(body.scrollTop, 600);
+    await ui.click(".cancel-chip");
+    assert.deepEqual(cancellations, [origin]);
+  });
+}
+
+test("a provider read started in another chat never polls the new chat", async (t) => {
+  const slow = Promise.withResolvers();
+  const ui = await overlay(t, {
+    provider_status: () => slow.promise,
+    campaign_select: () => workspace("b", "", running),
+    chat_analysis_status: () => ({ ...running, text: "wrong" }),
+  });
+  await ui.click(".campaign-trigger");
+  await ui.click(".campaign-options li:last-child button");
+  slow.resolve(provider);
+  await flush();
+  assert.ok(!ui.calls.includes("chat_analysis_status"));
+  assert.ok(ui.get(".response-card-body").textContent.includes("initial"));
+});
+
+test("an older platform response cannot undo a newer capture mode", async (t) => {
+  const slow = Promise.withResolvers();
+  let refresh;
+  let reads = 0;
+  const ui = await overlay(t, {
+    platform_status() {
+      if (++reads === 2) return slow.promise;
+      return { supported: true, permissionGranted: true, captureMode: "display" };
+    },
+  }, async (name, handler) => {
+    if (name === "platform-updated") refresh = handler;
+    return () => {};
+  });
+  refresh();
+  refresh();
+  await flush();
+  slow.resolve({ supported: true, permissionGranted: false, captureMode: "window" });
+  await flush();
+  assert.match(ui.get(".bar-icon-btn").title, /monitor inteiro/);
+});

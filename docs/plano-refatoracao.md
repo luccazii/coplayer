@@ -33,8 +33,8 @@ Base `f570719`. Check off a step after verifying it. Resume at the first uncheck
 
 - [x] Reproduce the overlay risks with mounted components, controlled IPC promises and a manual clock.
 - [x] 1A / 2.1 · Save before every selection change and verify draft and saved IPC payloads.
-- [ ] 1B / 2.2 · Serialize refreshes, discard stale results and respect manual scrolling.
-- [ ] 1C · Release partial and late subscriptions, then verify remount.
+- [x] 1B / 2.2 · Serialize refreshes, discard stale results and respect manual scrolling.
+- [x] 1C · Release partial and late subscriptions, then verify remount.
 - [ ] 2.3 · Name settings actions, share cancellation and verify capture readiness.
 - [ ] Run integrated checks and inspect the isolated native app.
 

@@ -22,6 +22,7 @@ import {
   type LocalMessage,
   type SubmitMessage,
 } from "../lib/campaigns";
+import { createOverlayRefresh } from "../lib/overlayRefresh";
 import { useCampaignWorkspace } from "../lib/useCampaignWorkspace";
 import type { AppInfo } from "../lib/desktop";
 import { bindDialogLightDismiss } from "../lib/dialog";
@@ -61,7 +62,8 @@ const responseBodyEl = ref<HTMLDivElement | null>(null);
 const settingsDialog = ref<InstanceType<typeof OverlaySettingsDialog> | null>(null);
 const createCampaignDialog = ref<InstanceType<typeof CreateCampaignDialog> | null>(null);
 
-let pollTimer: ReturnType<typeof setTimeout> | undefined;
+const providerRefresh = createOverlayRefresh(readProviderAndAnalysis);
+let platformRevision = 0;
 let disposed = false;
 const subscriptions: UnlistenFn[] = [];
 let stopPreviewDismiss = () => {};
@@ -237,6 +239,17 @@ watch(
   },
 );
 
+watch(
+  [() => featuredAnalysisMessage.value, () => featuredAnalysisMessage.value?.analysis?.text],
+  async ([message, text], [previous, oldText]) => {
+    if (!message || message !== previous || text === oldText) return;
+    const body = threadListEl.value ?? responseBodyEl.value;
+    if (!body || !isNearBottom(body)) return;
+    await nextTick();
+    if (body === threadListEl.value || body === responseBodyEl.value) scrollToBottom(body);
+  },
+);
+
 function resetPreview() {
   historyImages.value = [];
   historyMessageId.value = "";
@@ -397,49 +410,34 @@ function closePreview() {
 }
 
 async function refreshPlatform() {
-  if (!props.desktop) return;
+  if (!props.desktop || disposed) return;
+  const revision = ++platformRevision;
   try {
-    platform.value = await platformStatus();
+    const status = await platformStatus();
+    if (!disposed && revision === platformRevision) platform.value = status;
   } catch (cause) {
-    error.value = String(cause);
+    if (!disposed && revision === platformRevision) error.value = String(cause);
   }
 }
 
-async function refreshProviderAndAnalysis() {
-  if (!props.desktop || disposed) return;
-  try {
-    const status = await providerStatus();
-    if (disposed) return;
-    provider.value = status;
-    if (!status.models.some((option) => option.id === model.value)) {
-      model.value =
-        status.models.find((option) => option.isDefault)?.id ?? status.models[0]?.id ?? "";
-    }
-    const activeMsg = workspace.value?.messages.find((item) => analysisActive(item.analysis));
-    if (activeMsg) {
-      const analysis = await chatAnalysisStatus(
-        activeMsg.campaignId,
-        activeMsg.chatId,
-        activeMsg.id,
-      );
-      const current = workspace.value?.messages.find((item) => item.id === activeMsg.id);
-      if (!disposed && current) {
-        const shouldFollowThread = threadOpen.value && isNearBottom(threadListEl.value);
-        const shouldFollowCard = !threadOpen.value && isNearBottom(responseBodyEl.value);
-        const textChanged = current.analysis?.text !== analysis.text;
-        current.analysis = analysis;
-        if (textChanged && (shouldFollowThread || shouldFollowCard)) {
-          await nextTick();
-          if (shouldFollowThread) scrollToBottom(threadListEl.value);
-          if (shouldFollowCard) scrollToBottom(responseBodyEl.value);
-        }
-      }
-    }
-  } catch {
-    // Polling errors stay non-blocking; explicit user actions surface errors immediately.
-  } finally {
-    if (!disposed) pollTimer = setTimeout(refreshProviderAndAnalysis, 650);
-  }
+function applyProvider(status: ProviderStatus) {
+  provider.value = status;
+  if (status.models.some((option) => option.id === model.value)) return;
+  model.value = status.models.find((option) => option.isDefault)?.id ?? status.models[0]?.id ?? "";
+}
+
+async function readProviderAndAnalysis(isCurrent: () => boolean) {
+  if (!props.desktop) return;
+  const origin = workspace.value;
+  const status = await providerStatus();
+  if (!isCurrent() || origin !== workspace.value) return;
+  applyProvider(status);
+  const message = activeAnalysisMessage.value;
+  if (!message) return;
+  const analysis = await chatAnalysisStatus(message.campaignId, message.chatId, message.id);
+  // Switching away and back can load a newer snapshot with the same message ID.
+  if (!isCurrent() || origin !== workspace.value || message !== activeAnalysisMessage.value) return;
+  message.analysis = analysis;
 }
 
 function onComposerKeydown(event: KeyboardEvent) {
@@ -511,48 +509,54 @@ function onWindowKeydown(event: KeyboardEvent) {
   }
 }
 
-onMounted(async () => {
+function releaseSubscriptions() {
+  for (const stop of subscriptions.splice(0)) stop();
+}
+
+async function listenForOverlayEvents() {
+  const webview = getCurrentWebviewWindow();
+  const listeners = [
+    () => webview.listen<ChatCaptureEvent>("chat-capture", (event) => rememberCapture(event.payload)),
+    () => webview.listen<string>("chat-capture-error", (event) => { error.value = event.payload; }),
+    () => webview.listen<string>("platform-error", (event) => { error.value = event.payload; }),
+    () => webview.listen("platform-updated", () => { void refreshPlatform(); }),
+  ];
+  for (const listen of listeners) {
+    const stop = await listen();
+    if (disposed) return stop();
+    subscriptions.push(stop);
+  }
+}
+
+async function initializeOverlay() {
+  try {
+    await listenForOverlayEvents();
+    if (disposed) return;
+    const [loadedPolicy, loadedWorkspace] = await Promise.all([
+      attachmentPolicy(), campaignWorkspace(), refreshPlatform(),
+    ]);
+    if (disposed) return;
+    policy.value = loadedPolicy;
+    applyWorkspace(loadedWorkspace);
+    void providerRefresh.refresh();
+  } catch (cause) {
+    releaseSubscriptions();
+    throw cause;
+  }
+}
+
+onMounted(() => {
   window.addEventListener("keydown", onWindowKeydown);
   if (previewDialog.value) stopPreviewDismiss = bindDialogLightDismiss(previewDialog.value);
-  if (!props.desktop) return;
-  await run(async () => {
-    const webview = getCurrentWebviewWindow();
-    for (const stop of [
-      await webview.listen<ChatCaptureEvent>("chat-capture", (event) =>
-        rememberCapture(event.payload),
-      ),
-      await webview.listen<string>("chat-capture-error", (event) => {
-        error.value = event.payload;
-      }),
-      await webview.listen<string>("platform-error", (event) => {
-        error.value = event.payload;
-      }),
-      await webview.listen("platform-updated", () => {
-        void refreshPlatform();
-      }),
-    ]) {
-      if (disposed) stop();
-      else subscriptions.push(stop);
-    }
-    if (disposed) return;
-    const [loadedPolicy, loadedWorkspace, loadedPlatform] = await Promise.all([
-      attachmentPolicy(),
-      campaignWorkspace(),
-      platformStatus(),
-    ]);
-    policy.value = loadedPolicy;
-    platform.value = loadedPlatform;
-    applyWorkspace(loadedWorkspace);
-    void refreshProviderAndAnalysis();
-  });
+  if (props.desktop) void run(initializeOverlay);
 });
 
 onUnmounted(() => {
   disposed = true;
-  clearTimeout(pollTimer);
+  providerRefresh.stop();
   window.removeEventListener("keydown", onWindowKeydown);
   stopPreviewDismiss();
-  subscriptions.forEach((stop) => stop());
+  releaseSubscriptions();
 });
 </script>
 
@@ -1176,7 +1180,7 @@ onUnmounted(() => {
       :model="model"
       @update:model="model = $event"
       @refresh-platform="refreshPlatform"
-      @refresh-provider="refreshProviderAndAnalysis"
+      @refresh-provider="providerRefresh.refresh"
     />
 
     <dialog
