@@ -21,7 +21,7 @@ pub fn run() {
             if window.label() == "main"
                 && let tauri::WindowEvent::CloseRequested { api, .. } = event
             {
-                if platform::close_to_overlay(window.app_handle()) {
+                if platform::overlay::close_to_overlay(window.app_handle()) {
                     api.prevent_close();
                 } else {
                     window.app_handle().exit(0);
@@ -52,11 +52,11 @@ pub fn run() {
             platform::target::platform_set_capture_mode,
             platform::target::platform_auto_detect_target,
             platform::capture::platform_capture,
-            platform::platform_toggle_panel,
-            platform::platform_open_panel,
-            platform::platform_hide_overlay,
-            platform::platform_drag_icon,
-            platform::platform_set_icon_visible,
+            platform::overlay::platform_toggle_panel,
+            platform::overlay::platform_open_panel,
+            platform::overlay::platform_hide_overlay,
+            platform::overlay::platform_drag_icon,
+            platform::overlay::platform_set_icon_visible,
             platform::capture::platform_remove_capture,
             provider::provider_status,
             provider::images::provider_images,
@@ -77,7 +77,7 @@ pub fn run() {
             }
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = event {
-                platform::reopen_overlay(app);
+                platform::overlay::reopen_overlay(app);
             }
         });
 }

@@ -1,5 +1,5 @@
 #[cfg(target_os = "macos")]
-use super::fit_overlay_to_screen;
+use super::overlay::fit_overlay_to_screen;
 use super::{
     CaptureMode, PlatformState, TargetState, WindowTarget, begin, emit_platform_updated,
     native::request as native, worker,
