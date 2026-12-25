@@ -85,8 +85,32 @@ impl Store {
         campaign_id: &str,
         chat_id: &str,
     ) -> Result<Configuration, String> {
-        let raw = self.connection.query_row("SELECT c.id, c.campaign_id, c.game_version, c.active_dlcs, c.dlcs_confirmed, c.no_dlcs_confirmed, c.source, c.created_at_ms FROM campaign_configurations c JOIN chats h ON h.configuration_id=c.id AND h.campaign_id=c.campaign_id WHERE h.campaign_id=?1 AND h.id=?2", params![campaign_id, chat_id], |row| Ok((Configuration { id: row.get(0)?, campaign_id: row.get(1)?, game_version: row.get(2)?, active_dlcs: vec![], dlcs_confirmed: row.get(4)?, no_dlcs_confirmed: row.get(5)?, source: row.get(6)?, created_at_ms: row.get(7)? }, row.get::<_, String>(3)?))).optional().map_err(failure)?.ok_or("Selecione um chat pertencente à campanha.")?;
-        let (mut config, dlcs) = raw;
+        let (mut config, dlcs) = self
+            .connection
+            .query_row(
+                "SELECT c.id, c.campaign_id, c.game_version, c.active_dlcs,
+                        c.dlcs_confirmed, c.no_dlcs_confirmed, c.source, c.created_at_ms
+                 FROM campaign_configurations c
+                 JOIN chats h ON h.configuration_id = c.id AND h.campaign_id = c.campaign_id
+                 WHERE h.campaign_id = ?1 AND h.id = ?2",
+                params![campaign_id, chat_id],
+                |row| {
+                    let config = Configuration {
+                        id: row.get("id")?,
+                        campaign_id: row.get("campaign_id")?,
+                        game_version: row.get("game_version")?,
+                        active_dlcs: Vec::new(),
+                        dlcs_confirmed: row.get("dlcs_confirmed")?,
+                        no_dlcs_confirmed: row.get("no_dlcs_confirmed")?,
+                        source: row.get("source")?,
+                        created_at_ms: row.get("created_at_ms")?,
+                    };
+                    Ok((config, row.get::<_, String>("active_dlcs")?))
+                },
+            )
+            .optional()
+            .map_err(failure)?
+            .ok_or("Selecione um chat pertencente à campanha.")?;
         config.active_dlcs = serde_json::from_str(&dlcs).map_err(failure)?;
         let name = self
             .connection
