@@ -157,21 +157,7 @@ pub async fn chat_send(
             let prepared = {
                 let state = storage_app.state::<StorageState>();
                 let mut store = state.0.lock().map_err(|e| e.to_string())?;
-                match source {
-                    ChatSubmission::Draft(input) => {
-                        store.prepare_chat_analysis(input, &selected_model)
-                    }
-                    ChatSubmission::Saved {
-                        campaign_id,
-                        chat_id,
-                        message_id,
-                    } => store.prepare_saved_analysis(
-                        &campaign_id,
-                        &chat_id,
-                        message_id,
-                        &selected_model,
-                    ),
-                }?
+                store.prepare_submission(source, &selected_model)?
             };
             let Some(storage::PreparedAnalysis {
                 message_id,

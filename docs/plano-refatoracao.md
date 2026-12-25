@@ -4,6 +4,22 @@
 
 Aplicar as orientações de [Vue/TypeScript](../.agents/skills/coplayer-vue-style/SKILL.md) e [Rust](../.agents/skills/coplayer-rust-style/SKILL.md). Começar pelos riscos de perda de dados e concorrência. Para cada risco, caracterizar o comportamento atual, confrontá-lo com os [contratos locais](core-contracts.md) e, se houver divergência, entregar a correção com teste de regressão em mudança própria. Fazer as extrações depois, em diffs pequenos que preservem o comportamento.
 
+## Rust progress · PR #32
+
+Base `f570719`. Check off a step after verifying it. Resume at the first unchecked item in the relevant section. Steps 1, 2 and Markdown are outside this Rust pass.
+
+- [x] 3A · Exercise draft and saved submissions against temporary SQLite, then separate source selection from job creation.
+- [ ] 3A · Check reservation, session, model and idempotent no-op before dispatch.
+- [ ] 3A · Verify scope, cancellation, startup failure, callback persistence, restart and late events.
+- [x] 3B · Characterize replay, stale input, ownership, rollback and recovery before extracting writes.
+- [x] 3B · Review the configuration query separately and verify campaign/chat isolation.
+- [ ] Repeat 3A and run the full verification suite after integration.
+- [ ] 4 · Assess the independent capture restoration change and record native prerequisites.
+
+**Storage evidence.** The 21 storage tests passed before extraction. All 22 passed after integrating the draft/saved test and again after the separate query change (`09af165`). A temporary SQLite trigger aborts the analysis insert after attachment linking. Reopening preserves the draft and allows a clean retry. Reopening a pending request marks it interrupted and an identical submission creates no new request.
+
+**Lock review.** `prepare_job` reserves the operation, locks provider state and awaits blocking preparation under both guards. The worker locks SQLite only for preparation. The operation guard moves into the prepared job. Terminal handling holds provider state while taking the callback and synchronously locking SQLite. Status and cancellation release SQLite before awaiting the provider. Keep this ordering and never await the provider from inside a storage guard.
+
 ## 1. Caracterizar os riscos do overlay
 
 A cobertura automatizada visível do frontend concentra-se nos [testes de Markdown](../scripts/test-markdown.mjs). Começar com testes focados usando `node --test`, promessas controláveis, relógio simulado e substitutos locais do IPC. Se a decisão depender da montagem do Vue, testar o componente com o mínimo de suporte necessário. Exercitar o fluxo real do componente sem copiar a lógica para o teste.

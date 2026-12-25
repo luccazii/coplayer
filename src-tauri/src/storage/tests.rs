@@ -582,10 +582,21 @@ fn explicit_local_submission_is_atomic_idempotent_and_rejects_late_capture() {
                 ))
                 .is_err()
         );
-        assert!(
+        assert_eq!(
             store
                 .submit_message(submission(&target, 1, "question", &ids))
-                .is_err()
+                .err()
+                .as_deref(),
+            Some("O rascunho foi alterado. Reabra o chat e revise a mensagem.")
+        );
+        let mut stale_target = target.clone();
+        stale_target.generation -= 1;
+        assert_eq!(
+            store
+                .submit_message(submission(&stale_target, 0, "question", &ids))
+                .err()
+                .as_deref(),
+            Some("O rascunho já foi enviado. Capture novamente para a nova mensagem.")
         );
         let state = store
             .submit_message(submission(&target, 0, "  question\ncontext  ", &ids))
@@ -606,10 +617,12 @@ fn explicit_local_submission_is_atomic_idempotent_and_rejects_late_capture() {
                 .len(),
             1
         );
-        assert!(
+        assert_eq!(
             store
                 .submit_message(submission(&target, 0, "different", &ids))
-                .is_err()
+                .err()
+                .as_deref(),
+            Some("Esta versão do rascunho já foi registrada com outro conteúdo.")
         );
         assert!(
             store
@@ -741,23 +754,43 @@ fn failed_submission_preserves_draft_and_attachment_ownership() {
     let item = store
         .add_chat_capture(&target, pending("capture.png"))
         .unwrap();
-    store.connection.execute_batch("CREATE TRIGGER fail_message BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT,'test failure'); END;").unwrap();
-    assert!(
-        store
-            .submit_message(submission(
-                &target,
-                1,
-                "saved text",
-                std::slice::from_ref(&item.id)
-            ))
-            .is_err()
+    store
+        .connection
+        .execute_batch(
+            "CREATE TEMP TRIGGER fail_analysis BEFORE INSERT ON chat_analyses
+         WHEN EXISTS (SELECT 1 FROM attachments WHERE message_id=NEW.message_id)
+         BEGIN SELECT RAISE(ABORT,'test failure after linking attachment'); END;",
+        )
+        .unwrap();
+    let ids = [item.id];
+    let error = store
+        .prepare_chat_analysis(submission(&target, 1, "saved text", &ids), "model")
+        .err()
+        .unwrap();
+    assert_eq!(
+        error,
+        "Falha no armazenamento local: test failure after linking attachment"
     );
     let state = store.workspace().unwrap();
     assert_eq!(state.chats[0].draft, "saved text");
     assert_eq!(state.chats[0].revision, 1);
     assert_eq!(state.chats[0].draft_generation, 0);
-    assert_eq!(state.attachments[0].id, item.id);
+    assert_eq!(state.attachments[0].id, ids[0]);
     assert!(state.messages.is_empty());
+    drop(store);
+
+    let mut store = directory.open();
+    let prepared = store
+        .prepare_chat_analysis(submission(&target, 1, "saved text", &ids), "model")
+        .unwrap()
+        .unwrap();
+    assert_eq!(prepared.images.len(), 1);
+    let state = store.workspace().unwrap();
+    assert_eq!(state.messages[0].id, prepared.message_id);
+    assert_eq!(
+        state.messages[0].analysis.as_ref().unwrap().status,
+        "pending"
+    );
 }
 
 #[test]
@@ -811,6 +844,17 @@ fn chat_analysis_keeps_attachments_and_history_in_the_origin_chat() {
         .unwrap();
     let ids = [capture.id];
 
+    store
+        .create_chat(&origin.campaign_id, "Outra conversa")
+        .unwrap();
+    let sibling = store.selected_draft().unwrap();
+    assert_eq!(
+        store
+            .prepare_chat_analysis(submission(&sibling, 0, "Outra pergunta", &ids), "model")
+            .err()
+            .as_deref(),
+        Some("Os anexos mudaram. Revise as capturas antes de registrar a mensagem.")
+    );
     store
         .create_campaign(campaign_input("Outra campanha"))
         .unwrap();
@@ -874,7 +918,7 @@ fn chat_analysis_keeps_attachments_and_history_in_the_origin_chat() {
     assert!(prepared_follow_up.images.is_empty());
     drop(store);
 
-    let store = directory.open();
+    let mut store = directory.open();
     let state = store.workspace().unwrap();
     assert_eq!(state.messages[0].attachment_count, 1);
     assert_eq!(
@@ -885,6 +929,16 @@ fn chat_analysis_keeps_attachments_and_history_in_the_origin_chat() {
         state.messages[1].analysis.as_ref().unwrap().status,
         "cancelled"
     );
+    assert!(
+        store
+            .prepare_chat_analysis(
+                submission(&follow_up, 1, "O que isso significa?", &[]),
+                "model"
+            )
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(store.workspace().unwrap().messages.len(), 2);
     assert!(state.attachments.is_empty());
 }
 
@@ -929,6 +983,56 @@ fn v4_migration_preserves_local_messages_without_creating_analysis_jobs() {
                 saved.id.clone(),
                 "model"
             )
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(store.workspace().unwrap().messages.len(), 1);
+}
+
+#[test]
+fn saved_submission_uses_the_original_message_once_after_selection_changes() {
+    use crate::campaign::ChatSubmission;
+
+    let directory = TestDirectory::new();
+    let mut store = directory.open();
+    store.create_campaign(campaign_input("Origin")).unwrap();
+    let origin = store.selected_draft().unwrap();
+    let local = store
+        .submit_message(submission(&origin, 0, "Saved question", &[]))
+        .unwrap();
+    let id = &local.messages[0].id;
+    store.create_campaign(campaign_input("Other")).unwrap();
+    let other = store.selected_draft().unwrap();
+    let saved = |target: &crate::campaign::DraftTarget| ChatSubmission::Saved {
+        campaign_id: target.campaign_id.clone(),
+        chat_id: target.chat_id.clone(),
+        message_id: id.clone(),
+    };
+    assert!(store.prepare_submission(saved(&other), "model").is_err());
+    let job = store
+        .prepare_submission(saved(&origin), "model")
+        .unwrap()
+        .unwrap();
+    assert_eq!(&job.message_id, id);
+    assert!(job.prompt.contains("Saved question"));
+    assert!(
+        store
+            .prepare_submission(saved(&origin), "model")
+            .unwrap()
+            .is_none()
+    );
+    store
+        .finish_chat_analysis(id, "completed", "Answer", "Done")
+        .unwrap();
+
+    let draft = || ChatSubmission::Draft(submission(&other, 0, "New question", &[]));
+    let next = store.prepare_submission(draft(), "model").unwrap().unwrap();
+    assert_ne!(&next.message_id, id);
+    assert!(next.prompt.contains("New question"));
+    assert!(!next.prompt.contains("Saved question"));
+    assert!(
+        store
+            .prepare_submission(draft(), "model")
             .unwrap()
             .is_none()
     );
