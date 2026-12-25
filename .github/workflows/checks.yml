@@ -1,7 +1,8 @@
 name: Checks
 
 on:
-  # Temporarily disabled on automatic push/PR triggers while macOS runner queue is unstable.
+  issue_comment:
+    types: [created]
   workflow_dispatch:
 
 permissions:
@@ -9,9 +10,25 @@ permissions:
 
 jobs:
   macos:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (
+        github.event.issue.pull_request != null &&
+        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
+        (
+          github.event.comment.body == '/ci' ||
+          startsWith(github.event.comment.body, '/ci ')
+        )
+      )
+    concurrency:
+      group: checks-${{ github.event.issue.number || github.ref }}
+      cancel-in-progress: true
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'issue_comment' && format('refs/pull/{0}/head', github.event.issue.number) || '' }}
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc

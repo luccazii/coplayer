@@ -10,6 +10,7 @@ Read `README.md` and the active subphase in `docs/implementation-plan.md` before
 - Preserve unrelated changes and the approved specifications. Record decisions and evidence in the implementation plan; mark a subphase complete only after its acceptance checks pass.
 - Use npm and commit both package lockfiles when dependencies change. The Rust toolchain is pinned in `rust-toolchain.toml`.
 - Run `npm run build`, `npm run check:rust`, and the relevant tests. Run `npm run build:desktop` for desktop/bootstrap changes. Inspect the native app when changing its integration; browser rendering alone does not validate Tauri IPC.
+- GitHub Actions workflows (`Checks`, `JavaScript lint`, and `Legion Linux package`) do not run automatically on pushes or pull requests; trigger them by commenting `/ci` on a pull request (available to repository owners, members, and collaborators) or manually via `workflow_dispatch`.
 - Never commit credentials, runtime authentication directories, screenshots of real campaigns, or local user data. Use ignored local paths for temporary validation artifacts.
 
 Avoid empty abstraction layers and mock product features that imply capabilities the project has yet to implement.
