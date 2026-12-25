@@ -12,11 +12,9 @@ use std::sync::{
 use target::target_snapshot;
 use tauri::{AppHandle, Emitter, Manager};
 pub(crate) mod capture;
-#[cfg(target_os = "macos")]
-use capture::capture;
 pub(crate) mod overlay;
 #[cfg(target_os = "macos")]
-use overlay::toggle_panel;
+mod shortcuts;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -136,71 +134,7 @@ pub async fn platform_request_permission() -> Result<(), String> {
 pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "macos")]
     {
-        use tauri_plugin_global_shortcut::{
-            Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState,
-        };
-        let panel_shortcut = Shortcut::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::Space);
-        let capture_shortcut =
-            Shortcut::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::Digit9);
-        app.plugin(
-            tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(move |app, shortcut, event| {
-                    if event.state() != ShortcutState::Pressed {
-                        return;
-                    }
-                    let app = app.clone();
-                    let is_capture = shortcut == &capture_shortcut;
-                    if !is_capture && shortcut != &panel_shortcut {
-                        return;
-                    }
-                    tauri::async_runtime::spawn_blocking(move || {
-                        let result = if is_capture {
-                            let target = app
-                                .state::<StorageState>()
-                                .0
-                                .lock()
-                                .map_err(|e| e.to_string())
-                                .and_then(|store| store.selected_draft());
-                            target
-                                .and_then(|target| capture(&app, Some(target)))
-                                .map(|_| ())
-                        } else {
-                            toggle_panel(&app)
-                        };
-                        if let Err(error) = result {
-                            let _ = app.emit_to(
-                                "main",
-                                if is_capture {
-                                    "chat-capture-error"
-                                } else {
-                                    "platform-error"
-                                },
-                                &error,
-                            );
-                            if !app.state::<PlatformState>().busy.load(Ordering::Acquire)
-                                && let Some(panel) = app.get_webview_window("main")
-                            {
-                                let _ = panel.show();
-                                let _ = panel.set_focus();
-                            }
-                        }
-                    });
-                })
-                .build(),
-        )?;
-        let mut errors = Vec::new();
-        for (shortcut, label) in [(panel_shortcut, "⌘⇧Espaço"), (capture_shortcut, "⌘⇧9")]
-        {
-            if let Err(error) = app.global_shortcut().register(shortcut) {
-                errors.push(format!("{label}: {error}"));
-            }
-        }
-        if !errors.is_empty() {
-            *app.state::<PlatformState>()
-                .shortcut_error
-                .lock()
-                .map_err(|e| e.to_string())? = Some(errors.join("; "));
-        }
+        shortcuts::register(app)?;
     }
     overlay::create_windows(app)
 }
