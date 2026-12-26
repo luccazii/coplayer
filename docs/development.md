@@ -57,6 +57,7 @@ Na primeira instalação local, a resolução do crates.io parou de avançar com
 
 - `src/`: apresentação; `src/lib/` concentra chamadas nativas e tipos de retorno das provas.
 - `src-tauri/src/provider/`: processo app-server, configuração consultiva, autenticação isolada e tradução de eventos.
+- `src-tauri/src/knowledge/`: cliente loopback opcional de base de conhecimento / RAG (`coplayer-content-host`), desativado por padrão; o Coplayer executa e analisa campanhas normalmente sem configurar ou rodar esse serviço.
 - `src-tauri/src/platform/`: captura ScreenCaptureKit, foco AppKit, atalhos e coordenação de janelas. A ponte Objective-C é compilada dentro do aplicativo, sem processo auxiliar de captura.
 - `src-tauri/src/storage/`: catálogo SQLite, migração, limites, integridade e arquivos privados.
 - `src-tauri/src/`: entrada desktop e comandos Rust. Contratos consolidados em [Base local](core-contracts.md).

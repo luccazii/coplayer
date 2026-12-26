@@ -94,14 +94,14 @@ function runConnectionTest() {
 <template>
   <section class="settings-card knowledge-card" aria-labelledby="settings-knowledge-title">
     <div class="card-head">
-      <h2 id="settings-knowledge-title">Base de conhecimento</h2>
+      <h2 id="settings-knowledge-title">Base de conhecimento (opcional)</h2>
       <span class="pill" :class="{ online: !!knowledge?.enabled }">
         {{ knowledge?.enabled ? "Ativa" : "Desativada" }}
       </span>
     </div>
 
     <p class="muted">
-      Apenas <code>game_id</code>, versão, DLCs confirmadas e termos do jogo são enviados à API local (nunca capturas, histórico ou prompt bruto). Evidências aprovadas selecionadas são anexadas como dados não confiáveis e enviadas separadamente ao ChatGPT.
+      Recurso opcional (desativado por padrão) — o Coplayer funciona normalmente sem base de conhecimento (RAG), usando apenas sua pergunta, capturas e memória da campanha. Quando ativa, apenas <code>game_id</code>, versão, DLCs confirmadas e termos do jogo são enviados à API local (nunca capturas, histórico ou prompt bruto), e as evidências aprovadas selecionadas são anexadas como dados não confiáveis e enviadas separadamente ao ChatGPT.
     </p>
 
     <label class="toggle-row">
@@ -111,7 +111,7 @@ function runConnectionTest() {
         type="checkbox"
         :disabled="busy || !desktop"
       />
-      <span>Consultar base de conhecimento ao enviar perguntas</span>
+      <span>Ativar consulta opcional à base de conhecimento (RAG) ao enviar perguntas</span>
     </label>
 
     <label for="ov-knowledge-url">Endereço da API local</label>
