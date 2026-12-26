@@ -30,6 +30,7 @@ import { useOverlayProvider } from "../../composables/useOverlayProvider";
 import { useOverlayCapture } from "../../composables/useOverlayCapture";
 import type { AppInfo } from "../../lib/desktop";
 import { gameCatalog, type GameCatalogEntry } from "../../lib/games";
+import { knowledgeStatus, type KnowledgeStatus } from "../../lib/knowledge";
 import CampaignMemoryDialog from "../campaigns/CampaignMemoryDialog.vue";
 import CreateCampaignDialog from "../campaigns/CreateCampaignDialog.vue";
 import OverlaySettingsDialog from "../settings/OverlaySettingsDialog.vue";
@@ -66,6 +67,7 @@ const {
 
 const historyImages = ref<Attachment[]>([]);
 const historyMessageId = ref("");
+const knowledge = ref<KnowledgeStatus | null>(null);
 const previewDialog = ref<InstanceType<typeof AttachmentPreview> | null>(null);
 const settingsDialog = ref<InstanceType<typeof OverlaySettingsDialog> | null>(null);
 const catalog = ref<GameCatalogEntry[]>([]);
@@ -286,6 +288,12 @@ async function loadHistoryImages(messageId: string) {
   historyMessageId.value = messageId;
 }
 
+async function refreshKnowledge() {
+  if (!props.desktop) return;
+
+  knowledge.value = await knowledgeStatus();
+}
+
 async function initializeOverlay() {
   try {
     await listenForOverlayEvents();
@@ -294,13 +302,18 @@ async function initializeOverlay() {
     await listenForProviderEvents();
     if (disposed) return;
 
-    const [loadedPolicy, loadedWorkspace, loadedCatalog] = await Promise.all([
-      attachmentPolicy(), campaignWorkspace(), gameCatalog(), refreshPlatform(),
+    const [loadedPolicy, loadedWorkspace, loadedCatalog, loadedKnowledge] = await Promise.all([
+      attachmentPolicy(),
+      campaignWorkspace(),
+      gameCatalog(),
+      knowledgeStatus(),
+      refreshPlatform(),
     ]);
     if (disposed) return;
 
     catalog.value = loadedCatalog;
     policy.value = loadedPolicy;
+    knowledge.value = loadedKnowledge;
     applyWorkspace(loadedWorkspace);
     void refreshProvider();
   } catch (cause) {
@@ -443,10 +456,12 @@ onUnmounted(() => {
       :desktop="desktop"
       :provider="provider"
       :platform="platform"
+      :knowledge="knowledge"
       :model="model"
       @update:model="model = $event"
       @refresh-platform="refreshPlatform"
       @refresh-provider="refreshProvider"
+      @refresh-knowledge="refreshKnowledge"
     />
 
     <AttachmentPreview ref="previewDialog" />

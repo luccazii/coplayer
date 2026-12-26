@@ -4,6 +4,7 @@ use crate::campaign::{
     ChatAnalysis, ChatSubmission, Configuration, DraftTarget, LocalMessage, SubmitMessage,
     Workspace,
 };
+use crate::knowledge::{RetrievalPlan, RetrievalRecord, games::resolve_knowledge_game_id};
 use crate::memory::{
     AnalysisRequest, ConfigurationSnapshot, CurrentTurnCandidate, EvidenceSource,
     HistoricalAttachmentCandidate, HistoricalExchangeCandidate, MAX_TEXT_SAFETY_BYTES,
@@ -17,6 +18,7 @@ pub(crate) struct PreparedAnalysis {
     pub request: AnalysisRequest,
     pub evidence_map: SubmittedEvidenceMap,
     pub prepared_memory_revision: i64,
+    pub retrieval: RetrievalPlan,
 }
 
 impl Store {
@@ -85,7 +87,9 @@ impl Store {
         let mut statement = self.connection.prepare(
             "SELECT m.id, m.campaign_id, m.chat_id, m.configuration_id, m.text,
                     CASE WHEN a.message_id IS NULL THEN m.status ELSE 'analysis_requested' END, m.created_at_ms,
-                    (SELECT count(*) FROM attachments WHERE message_id=m.id), a.status, a.model, a.response, a.detail
+                    (SELECT count(*) FROM attachments WHERE message_id=m.id),
+                    a.status, a.model, a.response, a.detail,
+                    a.retrieval_status, a.retrieval_detail, a.retrieval_snapshot_id, a.retrieval_evidence_count
              FROM messages m LEFT JOIN chat_analyses a ON a.message_id=m.id
              WHERE m.chat_id=?1 ORDER BY m.created_at_ms, m.rowid",
         ).map_err(failure)?;
@@ -99,6 +103,10 @@ impl Store {
                             model: row.get(9)?,
                             text: row.get(10)?,
                             detail: row.get(11)?,
+                            retrieval_status: row.get(12)?,
+                            retrieval_detail: row.get(13)?,
+                            retrieval_snapshot_id: row.get(14)?,
+                            retrieval_evidence_count: row.get(15)?,
                         })
                     })
                     .transpose()?;
@@ -525,6 +533,15 @@ impl Store {
             }
         }
 
+        let retrieval = RetrievalPlan {
+            game_id: resolve_knowledge_game_id(&game),
+            game_version: configuration.game_version.clone(),
+            active_dlcs: configuration.active_dlcs.clone(),
+            no_dlcs_confirmed: configuration.no_dlcs_confirmed,
+            player_text: text.to_owned(),
+            settings: self.knowledge_settings()?,
+        };
+
         Ok(PreparedAnalysis {
             request: AnalysisRequest {
                 game,
@@ -539,6 +556,7 @@ impl Store {
             },
             evidence_map,
             prepared_memory_revision,
+            retrieval,
         })
     }
 
@@ -716,7 +734,9 @@ impl Store {
     ) -> Result<ChatAnalysis, String> {
         self.connection
             .query_row(
-                "SELECT a.status, a.model, a.response, a.detail FROM chat_analyses a JOIN messages m ON m.id=a.message_id
+                "SELECT a.status, a.model, a.response, a.detail,
+                        a.retrieval_status, a.retrieval_detail, a.retrieval_snapshot_id, a.retrieval_evidence_count
+                 FROM chat_analyses a JOIN messages m ON m.id=a.message_id
                  WHERE m.id=?1 AND m.campaign_id=?2 AND m.chat_id=?3",
                 params![message_id, campaign_id, chat_id],
                 |row| {
@@ -725,12 +745,39 @@ impl Store {
                         model: row.get(1)?,
                         text: row.get(2)?,
                         detail: row.get(3)?,
+                        retrieval_status: row.get(4)?,
+                        retrieval_detail: row.get(5)?,
+                        retrieval_snapshot_id: row.get(6)?,
+                        retrieval_evidence_count: row.get(7)?,
                     })
                 },
             )
             .optional()
             .map_err(failure)?
             .ok_or("Análise indisponível neste chat.".into())
+    }
+
+    pub(crate) fn record_retrieval(
+        &self,
+        message_id: &str,
+        record: &RetrievalRecord,
+    ) -> Result<(), String> {
+        self.connection
+            .execute(
+                "UPDATE chat_analyses
+                 SET retrieval_status=?2, retrieval_detail=?3, retrieval_snapshot_id=?4, retrieval_evidence_count=?5
+                 WHERE message_id=?1 AND status='pending'",
+                params![
+                    message_id,
+                    record.status,
+                    record.detail,
+                    record.snapshot_id,
+                    record.evidence_count
+                ],
+            )
+            .map_err(failure)?;
+
+        Ok(())
     }
 
     pub(crate) fn finish_chat_analysis(

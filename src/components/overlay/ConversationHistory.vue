@@ -178,6 +178,13 @@ watch(
             </button>
           </div>
           <p
+            v-if="message.analysis.retrievalDetail?.trim()"
+            class="retrieval-meta"
+            :class="{ attached: message.analysis.retrievalStatus === 'attached' }"
+          >
+            {{ message.analysis.retrievalDetail }}
+          </p>
+          <p
             v-if="message.analysis.text && message.analysis.status !== 'completed'"
             class="partial-tag"
           >
@@ -413,6 +420,14 @@ watch(
   margin: 0 0 4px;
   font-size: 11px;
   color: #fbbf24;
+}
+.retrieval-meta {
+  margin: 0 0 6px;
+  font-size: 11px;
+  color: #9fb0b8;
+}
+.retrieval-meta.attached {
+  color: #7dd3fc;
 }
 .assistant-body {
   color: #e6eef2;

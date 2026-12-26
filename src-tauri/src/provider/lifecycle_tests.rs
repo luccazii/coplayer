@@ -328,3 +328,81 @@ fn job_start_failure_finishes_current_analysis_and_ignores_stale_epoch() {
         );
     });
 }
+
+#[cfg(unix)]
+#[test]
+fn cancellation_during_in_flight_retrieval_aborts_before_provider_turn() {
+    tauri::async_runtime::block_on(async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let accepted = Arc::new(tokio::sync::Notify::new());
+        let accepted_signal = accepted.clone();
+
+        tokio::spawn(async move {
+            if let Ok((_stream, _)) = listener.accept().await {
+                accepted_signal.notify_one();
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            }
+        });
+
+        let (state, _events, _fixture) = ready_state(IDLE_RUNTIME).await;
+        let outcomes = Arc::new(SyncMutex::new(Vec::new()));
+        let recorded = outcomes.clone();
+        let epoch = {
+            let mut inner = state.inner.lock().await;
+            inner.status.analysis = Some(Analysis {
+                status: "starting".into(),
+                ..pending_analysis()
+            });
+            inner.completion = Some(Box::new(move |analysis| {
+                recorded.lock().unwrap().push(analysis.status.clone());
+                Ok(())
+            }));
+            inner.epoch
+        };
+
+        let mut job = AnalysisJob {
+            request_id: "message-1".into(),
+            input: AnalysisInput::Plain {
+                prompt: "Quanto custa a ferrovia?".into(),
+                images: Vec::new(),
+            },
+            instructions: "instructions".into(),
+            retrieval: Some(crate::knowledge::RetrievalPlan {
+                game_id: Some("victoria_3".into()),
+                game_version: "1.0".into(),
+                active_dlcs: Vec::new(),
+                no_dlcs_confirmed: true,
+                player_text: "Quanto custa a ferrovia?".into(),
+                settings: crate::knowledge::KnowledgeSettings {
+                    enabled: true,
+                    api_url: format!("http://127.0.0.1:{port}"),
+                },
+            }),
+            on_retrieval: None,
+            completion: None,
+        };
+
+        let (resolved, cancel) = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            let cancel_task = async {
+                accepted.notified().await;
+                state.cancel(Some("message-1")).await
+            };
+            tokio::join!(
+                analysis::resolve_retrieval_with_token(&state, epoch, &mut job, Some("test-token")),
+                cancel_task
+            )
+        })
+        .await
+        .expect("retrieval cancellation timed out");
+
+        cancel.unwrap();
+        assert_eq!(resolved.unwrap(), None);
+        assert_eq!(*outcomes.lock().unwrap(), ["cancelled"]);
+        assert_eq!(
+            state.chat_progress("message-1").await.unwrap().status,
+            "cancelled"
+        );
+        state.shutdown().await;
+    });
+}

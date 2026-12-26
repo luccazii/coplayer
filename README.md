@@ -2,7 +2,7 @@
 
 # Coplayer
 
-Coplayer is an advisory copilot for strategy games, starting with Victoria 3. It examines screenshots requested by the player, explains the situation, and compares options based on the player's priorities.
+Coplayer is an advisory copilot for strategy games, starting with Victoria 3. It examines screenshots requested by the player, explains the situation, and compares options based on the player's priorities. Integration with a private knowledge base / RAG service (`coplayer-content-host`) is optional and disabled by default; Coplayer works standalone using only the player's questions, screenshots, and local campaign memory.
 
 ## Project status
 

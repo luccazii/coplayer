@@ -1,0 +1,726 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+use tokio::sync::Mutex;
+
+use super::client::{
+    DlcStatus, VersionMatch, build_search_request, retrieve_with_timeout, validate_api_url,
+};
+use super::games::{
+    display_name, instructions_for_game, normalize_dlcs, resolve_terms, validate_game_id,
+};
+use super::{KnowledgeSettings, RetrievalOutcome, RetrievalPlan};
+
+fn sample_plan(game_id: Option<&str>, version: &str, text: &str, api_url: &str) -> RetrievalPlan {
+    RetrievalPlan {
+        game_id: game_id.map(str::to_string),
+        game_version: version.into(),
+        active_dlcs: Vec::new(),
+        no_dlcs_confirmed: true,
+        player_text: text.into(),
+        settings: KnowledgeSettings {
+            enabled: true,
+            api_url: api_url.into(),
+        },
+    }
+}
+
+async fn spawn_mock_server(
+    status: &'static str,
+    body: Value,
+    delay: Duration,
+) -> (String, Arc<Mutex<Vec<Value>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let recorded = Arc::new(Mutex::new(Vec::new()));
+    let captured = recorded.clone();
+    let payload = body.to_string();
+
+    tokio::spawn(async move {
+        if let Ok((mut stream, _)) = listener.accept().await {
+            let mut buffer = vec![0u8; 16_384];
+            let read = stream.read(&mut buffer).await.unwrap_or(0);
+            let raw = String::from_utf8_lossy(&buffer[..read]);
+
+            if let Some((_, body_part)) = raw.split_once("\r\n\r\n")
+                && let Ok(parsed) = serde_json::from_str::<Value>(body_part.trim())
+            {
+                captured.lock().await.push(parsed);
+            }
+
+            if !delay.is_zero() {
+                tokio::time::sleep(delay).await;
+            }
+
+            let response = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+                payload.len()
+            );
+            let _ = stream.write_all(response.as_bytes()).await;
+            let _ = stream.shutdown().await;
+        }
+    });
+
+    (format!("http://127.0.0.1:{}", addr.port()), recorded)
+}
+
+#[test]
+fn local_alias_resolution_isolates_games_and_never_echoes_raw_prompt() {
+    assert_eq!(
+        resolve_terms("victoria_3", "Quanto custa a ferrovia de aço?"),
+        vec!["ferrovia", "aço"]
+    );
+    assert_eq!(
+        resolve_terms("victoria_3", "Qual o efeito dos trens a vapor no carvao?"),
+        vec!["carvão", "trens a vapor"]
+    );
+    assert_eq!(
+        resolve_terms("frontier_ledger", "Quanto custa a ferrovia de madeira?"),
+        vec!["ferrovia", "madeira"]
+    );
+    assert!(resolve_terms("frontier_ledger", "Qual é o efeito dos trens a vapor?").is_empty());
+    assert!(resolve_terms("unknown_game", "Quanto custa a ferrovia?").is_empty());
+
+    let plan = sample_plan(
+        Some("victoria_3"),
+        "1.0",
+        "Minha campanha Brasil 1836: quanto custa a ferrovia?",
+        "http://127.0.0.1:8000",
+    );
+    let request = build_search_request(&plan, "victoria_3").unwrap();
+    let encoded = serde_json::to_string(&request).unwrap();
+
+    assert!(!encoded.contains("Brasil 1836"));
+    assert!(!encoded.contains("Minha campanha"));
+    assert_eq!(request.terms, vec!["ferrovia"]);
+    assert_eq!(request.applicable_dlcs, Some(Vec::new()));
+}
+
+#[test]
+fn dlc_normalization_maps_known_names_and_preserves_unmapped_entries() {
+    assert_eq!(normalize_dlcs("victoria_3", &[], true), Some(Vec::new()));
+    assert_eq!(normalize_dlcs("victoria_3", &[], false), None);
+    assert_eq!(
+        normalize_dlcs(
+            "victoria_3",
+            &[
+                "Voice of the People".into(),
+                "sphere_of_influence".into(),
+                "Custom Pack".into()
+            ],
+            false,
+        ),
+        Some(vec![
+            "voice_of_the_people".into(),
+            "sphere_of_influence".into(),
+            "custom_pack".into()
+        ])
+    );
+}
+
+#[test]
+fn game_instructions_never_leak_victoria_3_to_other_or_unbound_games() {
+    assert!(instructions_for_game(Some("victoria_3")).contains("Victoria 3"));
+    assert!(!instructions_for_game(Some("frontier_ledger")).contains("Victoria 3"));
+    assert!(instructions_for_game(Some("frontier_ledger")).contains("Frontier Ledger"));
+    assert!(!instructions_for_game(Some("other_game")).contains("Victoria 3"));
+    assert!(!instructions_for_game(None).contains("Victoria 3"));
+    assert_eq!(display_name(None), None);
+    assert_eq!(
+        display_name(Some("victoria_3")).as_deref(),
+        Some("Victoria 3")
+    );
+}
+
+#[test]
+fn api_url_and_game_id_validation_reject_unsafe_inputs() {
+    assert_eq!(validate_api_url("").unwrap(), "");
+    assert_eq!(
+        validate_api_url("http://localhost:8000/").unwrap(),
+        "http://127.0.0.1:8000"
+    );
+
+    for bad in [
+        "http://example.org:8000",
+        "https://example.org:8443",
+        "http://127.0.0.1:8000/v1",
+        "http://127.0.0.1:0",
+        "http://user@127.0.0.1:8000",
+    ] {
+        assert!(validate_api_url(bad).is_err(), "{bad} should be rejected");
+    }
+
+    assert_eq!(validate_game_id("victoria_3").unwrap(), "victoria_3");
+    for bad in ["", "Victoria 3", "_bad", "bad/id"] {
+        assert!(validate_game_id(bad).is_err(), "{bad} should be rejected");
+    }
+}
+
+#[tokio::test]
+async fn retrieval_attaches_matching_evidence_and_strips_raw_prompt() {
+    let (url, recorded) = spawn_mock_server(
+        "200 OK",
+        json!({
+            "game_id": "victoria_3",
+            "version": "1.0",
+            "build": "rev:synthetic-v1",
+            "snapshot_id": 7,
+            "dlc_status": "confirmed",
+            "facts": [{
+                "id": 1,
+                "subject_entity_key": "rail",
+                "relation": "construction_input_steel",
+                "object_entity_key": null,
+                "decimal_value": "12",
+                "text_value": null,
+                "unit": "units_of_steel",
+                "scaling": "per_building_level",
+                "conditions": ["synthetic_isolation_fixture"],
+                "required_dlcs": [],
+                "excluded_dlcs": [],
+                "provenance_id": "prov:synthetic:v3:rail:cost:v1"
+            }],
+            "notes": [{
+                "id": 10,
+                "topic": "ferrovia_custo_sintetico",
+                "body": "Cada nível de ferrovia consome 12 unidades de aço.",
+                "provenance_id": "prov:note:1"
+            }]
+        }),
+        Duration::ZERO,
+    )
+    .await;
+
+    let plan = sample_plan(
+        Some("victoria_3"),
+        "1.0",
+        "Quanto custa a ferrovia na minha campanha secreta?",
+        &url,
+    );
+    let outcome = retrieve_with_timeout(&plan, Some("test-token"), Duration::from_secs(2)).await;
+
+    let RetrievalOutcome::Attached {
+        evidence,
+        snapshot_id,
+        evidence_count,
+        detail,
+    } = outcome
+    else {
+        panic!("expected attached evidence, got {outcome:?}");
+    };
+
+    assert_eq!(snapshot_id, 7);
+    assert_eq!(evidence_count, 2);
+    assert!(detail.contains("enviadas ao ChatGPT"));
+    assert_eq!(evidence.game_id, "victoria_3");
+    assert_eq!(evidence.dlc_status, DlcStatus::Confirmed);
+    assert_eq!(evidence.facts[0].value.as_deref(), Some("12"));
+
+    let requests = recorded.lock().await;
+    assert_eq!(requests.len(), 1);
+    let wire = requests[0].to_string();
+    assert!(!wire.contains("campanha secreta"));
+    assert_eq!(requests[0]["game_id"], "victoria_3");
+    assert_eq!(requests[0]["terms"], json!(["ferrovia"]));
+}
+
+#[tokio::test]
+async fn retrieval_discards_mismatched_game_and_version_and_handles_missing_release() {
+    let (wrong_game_url, _) = spawn_mock_server(
+        "200 OK",
+        json!({
+            "game_id": "victoria_3",
+            "version": "1.0",
+            "build": "",
+            "snapshot_id": 1,
+            "dlc_status": "confirmed",
+            "facts": [],
+            "notes": []
+        }),
+        Duration::ZERO,
+    )
+    .await;
+    let plan = sample_plan(
+        Some("frontier_ledger"),
+        "1.0",
+        "Quanto custa a ferrovia?",
+        &wrong_game_url,
+    );
+    assert_eq!(
+        retrieve_with_timeout(&plan, Some("token"), Duration::from_secs(2)).await,
+        RetrievalOutcome::Fallback {
+            reason: "Resposta da base descartada: jogo incompatível.".into(),
+        }
+    );
+
+    let (wrong_version_url, _) = spawn_mock_server(
+        "200 OK",
+        json!({
+            "game_id": "victoria_3",
+            "version": "1.9",
+            "build": "",
+            "snapshot_id": 2,
+            "dlc_status": "confirmed",
+            "facts": [],
+            "notes": []
+        }),
+        Duration::ZERO,
+    )
+    .await;
+    let plan = sample_plan(
+        Some("victoria_3"),
+        "1.8",
+        "Quanto custa a ferrovia?",
+        &wrong_version_url,
+    );
+    assert_eq!(
+        retrieve_with_timeout(&plan, Some("token"), Duration::from_secs(2)).await,
+        RetrievalOutcome::Fallback {
+            reason: "Resposta da base descartada: versão incompatível.".into(),
+        }
+    );
+
+    let (missing_release_url, _) = spawn_mock_server(
+        "200 OK",
+        json!({
+            "game_id": "victoria_3",
+            "version": "9.9",
+            "build": "",
+            "snapshot_id": null,
+            "dlc_status": "unresolved_release",
+            "facts": [],
+            "notes": []
+        }),
+        Duration::ZERO,
+    )
+    .await;
+    let plan = sample_plan(
+        Some("victoria_3"),
+        "9.9",
+        "Quanto custa a ferrovia?",
+        &missing_release_url,
+    );
+    assert_eq!(
+        retrieve_with_timeout(&plan, Some("token"), Duration::from_secs(2)).await,
+        RetrievalOutcome::Fallback {
+            reason: "Sem base compatível com esta versão.".into(),
+        }
+    );
+}
+
+#[tokio::test]
+async fn retrieval_handles_auth_outage_timeout_and_omits_local_paths() {
+    let (auth_url, _) = spawn_mock_server(
+        "401 Unauthorized",
+        json!({"error": "expired"}),
+        Duration::ZERO,
+    )
+    .await;
+    let plan = sample_plan(
+        Some("victoria_3"),
+        "1.0",
+        "Quanto custa a ferrovia?",
+        &auth_url,
+    );
+    assert_eq!(
+        retrieve_with_timeout(&plan, Some("expired"), Duration::from_secs(2)).await,
+        RetrievalOutcome::Fallback {
+            reason: "Credencial da base expirada ou recusada; análise continuou sem consulta."
+                .into(),
+        }
+    );
+
+    let (slow_url, _) = spawn_mock_server(
+        "200 OK",
+        json!({"game_id": "victoria_3", "version": "1.0", "snapshot_id": null}),
+        Duration::from_millis(400),
+    )
+    .await;
+    let plan = sample_plan(
+        Some("victoria_3"),
+        "1.0",
+        "Quanto custa a ferrovia?",
+        &slow_url,
+    );
+    assert_eq!(
+        retrieve_with_timeout(&plan, Some("token"), Duration::from_millis(80)).await,
+        RetrievalOutcome::Fallback {
+            reason: "Tempo esgotado ao consultar a base; análise continuou sem consulta.".into(),
+        }
+    );
+
+    let (unsafe_url, _) = spawn_mock_server(
+        "200 OK",
+        json!({
+            "game_id": "frontier_ledger",
+            "version": "1.0",
+            "build": "",
+            "snapshot_id": 3,
+            "dlc_status": "confirmed",
+            "facts": [{
+                "id": 1,
+                "subject_entity_key": "rail",
+                "relation": "construction_input_wood",
+                "object_entity_key": null,
+                "decimal_value": "4",
+                "text_value": null,
+                "unit": "units_of_wood",
+                "scaling": "per_track_segment",
+                "conditions": [],
+                "required_dlcs": [],
+                "excluded_dlcs": [],
+                "provenance_id": "prov:safe:1"
+            }],
+            "notes": [{
+                "id": 2,
+                "topic": "leaked_path",
+                "body": "Extraído de /Users/owner/secret/game.txt",
+                "provenance_id": "prov:unsafe:2"
+            }]
+        }),
+        Duration::ZERO,
+    )
+    .await;
+    let plan = sample_plan(
+        Some("frontier_ledger"),
+        "1.0",
+        "Quanto custa a ferrovia?",
+        &unsafe_url,
+    );
+    let RetrievalOutcome::Attached {
+        evidence,
+        evidence_count,
+        ..
+    } = retrieve_with_timeout(&plan, Some("token"), Duration::from_secs(2)).await
+    else {
+        panic!("expected safe fact to remain attached");
+    };
+
+    assert_eq!(evidence_count, 1);
+    assert_eq!(evidence.facts.len(), 1);
+    assert!(evidence.notes.is_empty());
+
+    let unbound = sample_plan(
+        None,
+        "1.0",
+        "Quanto custa a ferrovia?",
+        "http://127.0.0.1:9",
+    );
+    assert_eq!(
+        retrieve_with_timeout(&unbound, Some("token"), Duration::from_secs(1)).await,
+        RetrievalOutcome::Fallback {
+            reason: "Jogo sem base compatível cadastrada; análise continuou sem consulta.".into(),
+        }
+    );
+
+    let (empty_version_url, empty_recorded) = spawn_mock_server(
+        "200 OK",
+        json!({
+            "game_id": "victoria_3",
+            "requested_version": null,
+            "version": "1.15.3",
+            "version_match": "latest_fallback",
+            "build": "",
+            "snapshot_id": 11,
+            "dlc_status": "confirmed",
+            "facts": [{
+                "id": 1,
+                "subject_entity_key": "rail",
+                "relation": "construction_input_steel",
+                "object_entity_key": null,
+                "decimal_value": "12",
+                "text_value": null,
+                "unit": "units_of_steel",
+                "scaling": "per_building_level",
+                "conditions": [],
+                "required_dlcs": [],
+                "excluded_dlcs": [],
+                "provenance_id": "prov:safe:11"
+            }],
+            "notes": []
+        }),
+        Duration::ZERO,
+    )
+    .await;
+    let missing_version = sample_plan(
+        Some("victoria_3"),
+        "",
+        "Quanto custa a ferrovia?",
+        &empty_version_url,
+    );
+    let RetrievalOutcome::Attached {
+        evidence, detail, ..
+    } = retrieve_with_timeout(&missing_version, Some("token"), Duration::from_secs(2)).await
+    else {
+        panic!("expected latest_fallback when game_version is empty");
+    };
+
+    assert_eq!(evidence.version, "1.15.3");
+    assert_eq!(evidence.requested_version, None);
+    assert_eq!(evidence.version_match, VersionMatch::LatestFallback);
+    assert!(
+        evidence
+            .version_notice
+            .as_deref()
+            .unwrap()
+            .contains("1.15.3")
+    );
+    assert!(detail.contains("v1.15.3 — última disponível; versão da campanha não informada"));
+
+    let empty_reqs = empty_recorded.lock().await;
+    assert_eq!(empty_reqs.len(), 1);
+    assert!(empty_reqs[0].get("version").is_none());
+    assert_eq!(empty_reqs[0]["version_policy"], "fallback_latest");
+}
+
+#[tokio::test]
+async fn retrieval_handles_labeled_version_fallback_and_rejects_unlabeled_mismatches() {
+    let (minor_url, _) = spawn_mock_server(
+        "200 OK",
+        json!({
+            "game_id": "victoria_3",
+            "requested_version": "1.15.4",
+            "version": "1.15.3",
+            "version_match": "minor_fallback",
+            "build": "",
+            "snapshot_id": 12,
+            "dlc_status": "confirmed",
+            "facts": [{
+                "id": 1,
+                "subject_entity_key": "rail",
+                "relation": "construction_input_steel",
+                "object_entity_key": null,
+                "decimal_value": "12",
+                "text_value": null,
+                "unit": "units_of_steel",
+                "scaling": "per_building_level",
+                "conditions": [],
+                "required_dlcs": [],
+                "excluded_dlcs": [],
+                "provenance_id": "prov:12"
+            }],
+            "notes": []
+        }),
+        Duration::ZERO,
+    )
+    .await;
+    let plan = sample_plan(
+        Some("victoria_3"),
+        "1.15.4",
+        "Quanto custa a ferrovia?",
+        &minor_url,
+    );
+    let RetrievalOutcome::Attached {
+        evidence, detail, ..
+    } = retrieve_with_timeout(&plan, Some("token"), Duration::from_secs(2)).await
+    else {
+        panic!("expected minor_fallback evidence");
+    };
+
+    assert_eq!(evidence.requested_version.as_deref(), Some("1.15.4"));
+    assert_eq!(evidence.version, "1.15.3");
+    assert_eq!(evidence.version_match, VersionMatch::MinorFallback);
+    assert!(
+        evidence
+            .version_notice
+            .as_deref()
+            .unwrap()
+            .contains("1.15.4")
+    );
+    assert_eq!(
+        detail,
+        "1 evidência(s) da base (v1.15.3 — versão mais próxima disponível; campanha em v1.15.4) enviadas ao ChatGPT."
+    );
+
+    let (wrong_game_fallback_url, _) = spawn_mock_server(
+        "200 OK",
+        json!({
+            "game_id": "frontier_ledger",
+            "requested_version": "1.15.4",
+            "version": "1.15.3",
+            "version_match": "minor_fallback",
+            "build": "",
+            "snapshot_id": 12,
+            "dlc_status": "confirmed",
+            "facts": [],
+            "notes": []
+        }),
+        Duration::ZERO,
+    )
+    .await;
+    let plan = sample_plan(
+        Some("victoria_3"),
+        "1.15.4",
+        "Quanto custa a ferrovia?",
+        &wrong_game_fallback_url,
+    );
+    assert_eq!(
+        retrieve_with_timeout(&plan, Some("token"), Duration::from_secs(2)).await,
+        RetrievalOutcome::Fallback {
+            reason: "Resposta da base descartada: jogo incompatível.".into(),
+        }
+    );
+
+    let (exact_mismatch_url, _) = spawn_mock_server(
+        "200 OK",
+        json!({
+            "game_id": "victoria_3",
+            "requested_version": "1.15.4",
+            "version": "1.15.3",
+            "version_match": "exact",
+            "build": "",
+            "snapshot_id": 12,
+            "dlc_status": "confirmed",
+            "facts": [],
+            "notes": []
+        }),
+        Duration::ZERO,
+    )
+    .await;
+    let plan = sample_plan(
+        Some("victoria_3"),
+        "1.15.4",
+        "Quanto custa a ferrovia?",
+        &exact_mismatch_url,
+    );
+    assert_eq!(
+        retrieve_with_timeout(&plan, Some("token"), Duration::from_secs(2)).await,
+        RetrievalOutcome::Fallback {
+            reason: "Resposta da base descartada: versão incompatível.".into(),
+        }
+    );
+
+    let (minor_empty_req_url, _) = spawn_mock_server(
+        "200 OK",
+        json!({
+            "game_id": "victoria_3",
+            "requested_version": null,
+            "version": "1.15.3",
+            "version_match": "minor_fallback",
+            "build": "",
+            "snapshot_id": 12,
+            "dlc_status": "confirmed",
+            "facts": [],
+            "notes": []
+        }),
+        Duration::ZERO,
+    )
+    .await;
+    let plan = sample_plan(
+        Some("victoria_3"),
+        "",
+        "Quanto custa a ferrovia?",
+        &minor_empty_req_url,
+    );
+    assert_eq!(
+        retrieve_with_timeout(&plan, Some("token"), Duration::from_secs(2)).await,
+        RetrievalOutcome::Fallback {
+            reason: "Resposta da base descartada: versão incompatível.".into(),
+        }
+    );
+
+    let (unmapped_dlc_url, _) = spawn_mock_server(
+        "200 OK",
+        json!({
+            "game_id": "victoria_3",
+            "requested_version": "1.16.0",
+            "version": "1.15.3",
+            "version_match": "latest_fallback",
+            "build": "",
+            "snapshot_id": 12,
+            "dlc_status": "unmapped",
+            "facts": [],
+            "notes": []
+        }),
+        Duration::ZERO,
+    )
+    .await;
+    let plan = sample_plan(
+        Some("victoria_3"),
+        "1.16.0",
+        "Quanto custa a ferrovia?",
+        &unmapped_dlc_url,
+    );
+    assert_eq!(
+        retrieve_with_timeout(&plan, Some("token"), Duration::from_secs(2)).await,
+        RetrievalOutcome::Fallback {
+            reason: "DLCs da campanha não mapeadas na base v1.15.3 (versão de referência); análise continuou sem consulta.".into(),
+        }
+    );
+}
+
+#[tokio::test]
+async fn retrieval_preserves_evergreen_provenance_and_filters_removal_notices() {
+    let (url, _) = spawn_mock_server(
+        "200 OK",
+        json!({
+            "game_id": "victoria_3",
+            "requested_version": "1.15",
+            "version": "1.15",
+            "version_match": "exact",
+            "build": "",
+            "snapshot_id": 20,
+            "dlc_status": "confirmed",
+            "facts": [],
+            "notes": [{
+                "id": 1,
+                "topic": "ferrovia_eterna",
+                "body": "Nota evergreen verificada na 1.10.",
+                "provenance_id": "prov:ev:1",
+                "verified_version": "1.10",
+                "stale_dependencies": true
+            }],
+            "removal_notices": [
+                {
+                    "id": 2,
+                    "entity_key": "old_rail",
+                    "entity_type": "building",
+                    "aliases": ["ferrovia"],
+                    "last_present_version": "1.10",
+                    "removed_in_version": "1.15",
+                    "replacement_entity_key": "rail",
+                    "body": "Removida na versão 1.15.",
+                    "provenance_id": "prov:rem:2"
+                },
+                {
+                    "id": 3,
+                    "entity_key": "leaked_notice",
+                    "entity_type": "building",
+                    "aliases": ["ferrovia"],
+                    "last_present_version": "1.10",
+                    "removed_in_version": "1.15",
+                    "body": "Extraído de /Users/owner/game.txt",
+                    "provenance_id": "prov:rem:3"
+                }
+            ]
+        }),
+        Duration::ZERO,
+    )
+    .await;
+
+    let plan = sample_plan(Some("victoria_3"), "1.15", "Quanto custa a ferrovia?", &url);
+    let RetrievalOutcome::Attached {
+        evidence,
+        evidence_count,
+        ..
+    } = retrieve_with_timeout(&plan, Some("token"), Duration::from_secs(2)).await
+    else {
+        panic!("expected attached evidence with evergreen note and removal notice");
+    };
+
+    assert_eq!(evidence_count, 2);
+    assert_eq!(evidence.notes.len(), 1);
+    assert_eq!(evidence.notes[0].verified_version.as_deref(), Some("1.10"));
+    assert!(evidence.notes[0].stale_dependencies);
+    assert_eq!(evidence.removal_notices.len(), 1);
+    assert_eq!(evidence.removal_notices[0].entity_key, "old_rail");
+    assert_eq!(
+        evidence.removal_notices[0]
+            .replacement_entity_key
+            .as_deref(),
+        Some("rail")
+    );
+}

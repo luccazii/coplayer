@@ -2,12 +2,14 @@
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import { quitApp, type AppInfo } from "../../lib/desktop";
 import { bindDialogLightDismiss } from "../../lib/dialog";
+import type { KnowledgeStatus } from "../../lib/knowledge";
 import { listCaptureWindows, type PlatformStatus, type WindowTarget } from "../../lib/platform";
 import type { ProviderStatus } from "../../lib/provider";
 import OverlayIcons from "../overlay/OverlayIcons.vue";
 import PlatformProof from "../proofs/PlatformProof.vue";
 import ProviderProof from "../proofs/ProviderProof.vue";
 import CaptureSettings from "./CaptureSettings.vue";
+import KnowledgeSettings from "./KnowledgeSettings.vue";
 import SubscriptionSettings from "./SubscriptionSettings.vue";
 import "./settings.css";
 
@@ -16,6 +18,7 @@ interface Props {
   desktop: boolean;
   provider: ProviderStatus | null;
   platform: PlatformStatus | null;
+  knowledge: KnowledgeStatus | null;
   model: string;
 }
 
@@ -24,6 +27,7 @@ const emit = defineEmits<{
   "update:model": [value: string];
   refreshPlatform: [];
   refreshProvider: [];
+  refreshKnowledge: [];
   close: [];
 }>();
 
@@ -139,6 +143,13 @@ defineExpose({ open, close });
         :platform="platform"
         @refresh-platform="emit('refreshPlatform')"
         @close="close"
+      />
+      <KnowledgeSettings
+        :desktop="desktop"
+        :busy="busy"
+        :run="run"
+        :knowledge="knowledge"
+        @refresh-knowledge="emit('refreshKnowledge')"
       />
     </div>
 

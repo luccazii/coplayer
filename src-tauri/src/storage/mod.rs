@@ -165,7 +165,7 @@ impl Store {
         let version: u32 = connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .map_err(failure)?;
-        if version > 6 {
+        if version > 7 {
             return Err("Este banco foi criado por uma versão mais recente do Coplayer.".into());
         }
 
@@ -227,6 +227,13 @@ impl Store {
             connection
                 .execute_batch("PRAGMA foreign_keys = ON")
                 .map_err(failure)?;
+        }
+
+        if version < 7 {
+            let tx = connection.transaction().map_err(failure)?;
+            tx.execute_batch(include_str!("knowledge.sql"))
+                .map_err(failure)?;
+            tx.commit().map_err(failure)?;
         }
 
         connection

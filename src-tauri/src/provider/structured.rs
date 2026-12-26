@@ -1,3 +1,4 @@
+use crate::knowledge::client::ApprovedEvidence;
 use crate::memory::{AnalysisRequest, RawMemoryProposal, SCHEMA_VERSION};
 use serde_json::{Value, json};
 
@@ -138,7 +139,16 @@ fn configuration_block(
 
 /// Encode historical exchanges (player text + historical images + reply, oldest first)
 /// followed by the current request and its images for `turn/start` `input`.
+#[cfg_attr(not(test), expect(dead_code))]
 pub fn encode_analysis_input(request: &AnalysisRequest) -> Vec<Value> {
+    encode_analysis_input_with_evidence(request, None)
+}
+
+/// Encode the structured analysis input with optional approved knowledge-base evidence.
+pub fn encode_analysis_input_with_evidence(
+    request: &AnalysisRequest,
+    evidence: Option<&ApprovedEvidence>,
+) -> Vec<Value> {
     let mut items = Vec::new();
 
     for exchange in &request.history {
@@ -191,7 +201,7 @@ pub fn encode_analysis_input(request: &AnalysisRequest) -> Vec<Value> {
         .map(|img| json!({ "attachmentId": img.id, "name": img.name }))
         .collect();
 
-    let current_block = json!({
+    let mut current_block = json!({
         "role": "current_request",
         "playerConfirmedConfiguration": configuration_block(&request.game,&request.configuration),
         "campaignContext": request.campaign_context,
@@ -203,6 +213,12 @@ pub fn encode_analysis_input(request: &AnalysisRequest) -> Vec<Value> {
             "playerMessage": request.current.text,
         }
     });
+    if let Some(evidence) = evidence
+        && let Some(object) = current_block.as_object_mut()
+        && let Ok(encoded) = serde_json::to_value(evidence)
+    {
+        object.insert("knowledgeBaseEvidence".into(), encoded);
+    }
     items.push(json!({
         "type": "text",
         "text": current_block.to_string(),
@@ -618,5 +634,83 @@ mod tests {
         assert_eq!(current["dlcsStatus"], "optional_specified");
         assert_eq!(current["version"], "1.15.0");
         assert!(!json!(items).to_string().contains("LocalOnly"));
+    }
+
+    #[test]
+    fn analysis_input_includes_version_match_and_notice_for_fallback_evidence() {
+        let req = AnalysisRequest {
+            game: crate::game::GameSelection::default().resolve().unwrap(),
+            campaign_id: "c1".into(),
+            chat_id: "h1".into(),
+            message_id: "m1".into(),
+            configuration: ConfigurationSnapshot {
+                id: "cfg-1".into(),
+                game_version: "1.15.4".into(),
+                active_dlcs: vec![],
+                source: "player".into(),
+                created_at_ms: 1,
+            },
+            campaign_context: CampaignContextPacket::default(),
+            history: vec![],
+            history_stats: HistoryWindowStats {
+                included_exchanges: 0,
+                omitted_exchanges: 0,
+                included_historical_images: 0,
+                omitted_historical_images: 0,
+            },
+            current: CurrentTurnInput {
+                message_id: "m1".into(),
+                created_at_ms: 2,
+                text: "Quanto custa a ferrovia?".into(),
+                attachments: vec![],
+            },
+        };
+        let evidence = ApprovedEvidence {
+            untrusted_data_notice: "Untrusted reference data.",
+            game_id: "victoria_3".into(),
+            requested_version: Some("1.15.4".into()),
+            version: "1.15.3".into(),
+            version_match: crate::knowledge::client::VersionMatch::MinorFallback,
+            version_notice: Some("Version fallback: indexed 1.15.3 vs campaign 1.15.4.".into()),
+            build: String::new(),
+            snapshot_id: 9,
+            dlc_status: crate::knowledge::client::DlcStatus::Confirmed,
+            facts: Vec::new(),
+            notes: vec![crate::knowledge::client::ApprovedNote {
+                id: 1,
+                topic: "guia".into(),
+                body: "Nota evergreen.".into(),
+                provenance_id: "prov:ev:1".into(),
+                verified_version: Some("1.10".into()),
+                stale_dependencies: true,
+            }],
+            removal_notices: vec![crate::knowledge::client::ApprovedRemovalNotice {
+                id: 2,
+                entity_key: "canal".into(),
+                entity_type: "building".into(),
+                aliases: vec!["canal antigo".into()],
+                last_present_version: "1.10".into(),
+                removed_in_version: "1.15".into(),
+                replacement_entity_key: Some("rail".into()),
+                body: "Removido na 1.15.".into(),
+                provenance_id: "prov:rem:1".into(),
+            }],
+        };
+
+        let items = encode_analysis_input_with_evidence(&req, Some(&evidence));
+        let current: Value = serde_json::from_str(items[0]["text"].as_str().unwrap()).unwrap();
+        let kb = &current["knowledgeBaseEvidence"];
+
+        assert_eq!(kb["requestedVersion"], "1.15.4");
+        assert_eq!(kb["version"], "1.15.3");
+        assert_eq!(kb["versionMatch"], "minor_fallback");
+        assert_eq!(
+            kb["versionNotice"],
+            "Version fallback: indexed 1.15.3 vs campaign 1.15.4."
+        );
+        assert_eq!(kb["notes"][0]["verifiedVersion"], "1.10");
+        assert_eq!(kb["notes"][0]["staleDependencies"], true);
+        assert_eq!(kb["removalNotices"][0]["entityKey"], "canal");
+        assert_eq!(kb["removalNotices"][0]["removedInVersion"], "1.15");
     }
 }

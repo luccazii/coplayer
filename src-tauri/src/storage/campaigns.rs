@@ -353,4 +353,52 @@ impl Store {
 
         self.workspace()
     }
+
+    pub fn knowledge_settings(&self) -> Result<crate::knowledge::KnowledgeSettings, String> {
+        let settings = self
+            .connection
+            .query_row(
+                "SELECT enabled, api_url FROM knowledge_settings WHERE singleton = 1",
+                [],
+                |row| {
+                    Ok(crate::knowledge::KnowledgeSettings {
+                        enabled: row.get(0)?,
+                        api_url: row.get(1)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(failure)?;
+
+        Ok(settings.unwrap_or_default())
+    }
+
+    pub fn save_knowledge_settings(
+        &mut self,
+        enabled: bool,
+        api_url: &str,
+    ) -> Result<crate::knowledge::KnowledgeSettings, String> {
+        let normalized_url = crate::knowledge::client::validate_api_url(api_url)?;
+
+        if enabled && normalized_url.is_empty() {
+            return Err(
+                "Informe o endereço da API local (ex.: http://127.0.0.1:8000) para ativar a base."
+                    .into(),
+            );
+        }
+
+        self.connection
+            .execute(
+                "INSERT INTO knowledge_settings (singleton, enabled, api_url)
+                 VALUES (1, ?1, ?2)
+                 ON CONFLICT(singleton) DO UPDATE SET enabled = excluded.enabled, api_url = excluded.api_url",
+                params![enabled, normalized_url],
+            )
+            .map_err(failure)?;
+
+        Ok(crate::knowledge::KnowledgeSettings {
+            enabled,
+            api_url: normalized_url,
+        })
+    }
 }

@@ -178,6 +178,10 @@ export interface ChatAnalysis {
   model: string;
   text: string;
   detail: string;
+  retrievalStatus?: "not_used" | "disabled" | "attached" | "fallback";
+  retrievalDetail?: string;
+  retrievalSnapshotId?: number | null;
+  retrievalEvidenceCount?: number;
 }
 
 export interface ChatCaptureEvent {

@@ -151,6 +151,14 @@ const cardCautionNote = computed(() => {
       <p v-else role="status" class="response-card-notice">{{ notice }}</p>
     </div>
     <template v-if="message?.analysis">
+      <p
+        v-if="message.analysis.retrievalDetail?.trim()"
+        class="retrieval-note"
+        :class="{ attached: message.analysis.retrievalStatus === 'attached' }"
+      >
+        <span class="retrieval-dot" aria-hidden="true"></span>
+        <span>{{ message.analysis.retrievalDetail }}</span>
+      </p>
       <div ref="responseBodyEl" class="response-card-body">
         <MarkdownContent
           v-if="displayedText.trim()"
@@ -295,6 +303,33 @@ const cardCautionNote = computed(() => {
   border-radius: 50%;
   background: #f59e0b;
   flex-shrink: 0;
+}
+.retrieval-note {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 11px;
+  color: #b7c6ce;
+}
+.retrieval-note.attached {
+  border-color: rgba(56, 189, 248, 0.3);
+  background: rgba(45, 168, 255, 0.08);
+  color: #bae6fd;
+}
+.retrieval-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #94a3b8;
+  flex-shrink: 0;
+}
+.retrieval-note.attached .retrieval-dot {
+  background: #38bdf8;
 }
 .response-card-banner.hasBody {
   padding: 7px 10px;
