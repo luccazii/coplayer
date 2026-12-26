@@ -5,6 +5,7 @@ import {
   type LocalMessage,
   type PendingConfirmationView,
 } from "../../lib/campaigns";
+import { useAnimatedResponseText } from "../../composables/useAnimatedResponseText";
 import { useStreamingScroll } from "../../composables/useStreamingScroll";
 import MarkdownContent from "../markdown/MarkdownContent.vue";
 import OverlayIcons from "./OverlayIcons.vue";
@@ -40,7 +41,8 @@ const messageConfirmations = computed(() => {
   return list.filter((item) => item.messageId === id);
 });
 
-const responseBodyEl = useStreamingScroll(() => props.message);
+const { displayedText } = useAnimatedResponseText(() => props.message);
+const responseBodyEl = useStreamingScroll(() => props.message, () => displayedText.value);
 const activeAnalysisMessage = computed(() => {
   if (analysisActive(props.message?.analysis ?? null)) return props.message;
 
@@ -151,8 +153,8 @@ const cardCautionNote = computed(() => {
     <template v-if="message?.analysis">
       <div ref="responseBodyEl" class="response-card-body">
         <MarkdownContent
-          v-if="message.analysis.text.trim()"
-          :source="message.analysis.text"
+          v-if="displayedText.trim()"
+          :source="displayedText"
         />
         <p v-else class="response-card-pending">
           {{ analysisLabels[message.analysis.status] }} ·

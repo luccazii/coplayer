@@ -6,6 +6,7 @@ import {
   type LocalMessage,
   type PendingConfirmationView,
 } from "../../lib/campaigns";
+import { useAnimatedResponseText } from "../../composables/useAnimatedResponseText";
 import { useStreamingScroll } from "../../composables/useStreamingScroll";
 import MarkdownContent from "../markdown/MarkdownContent.vue";
 import OverlayIcons from "./OverlayIcons.vue";
@@ -43,7 +44,21 @@ function confirmationsForMessage(messageId: string): PendingConfirmationView[] {
   return list.filter((item) => item.messageId === messageId);
 }
 
-const threadListEl = useStreamingScroll(() => props.featuredMessage);
+const { displayedText: featuredDisplayedText } = useAnimatedResponseText(
+  () => props.featuredMessage,
+);
+const threadListEl = useStreamingScroll(
+  () => props.featuredMessage,
+  () => featuredDisplayedText.value,
+);
+
+function messageResponseText(message: LocalMessage): string {
+  if (props.featuredMessage && message.id === props.featuredMessage.id) {
+    return featuredDisplayedText.value;
+  }
+
+  return message.analysis?.text ?? "";
+}
 watch(
   [threadListEl, () => props.chatId, () => props.messages.length],
   ([list]) => {
@@ -169,9 +184,9 @@ watch(
             Resposta parcial
           </p>
           <MarkdownContent
-            v-if="message.analysis.text.trim()"
+            v-if="messageResponseText(message).trim()"
             class="assistant-body"
-            :source="message.analysis.text"
+            :source="messageResponseText(message)"
           />
 
           <ul
