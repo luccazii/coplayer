@@ -86,6 +86,14 @@ Testes automatizados focam regras e contratos; simuladores servem a cenários de
 
 ## Registro de execução
 
+### Local MCP for desktop agents on macOS
+
+- The player requested automatic sharing while Coplayer is running. The app starts a local Unix socket alongside the existing exclusive SQLite connection. Each call uses current local data. Clients can list campaigns, select one by ID, read its memory and all its saved captures, or use optional Content Host retrieval.
+- Agents can submit structured proposals after reading a capture on the same connection. The server binds evidence, configuration, timestamp and memory revision to the read. Chat and MCP share the classifier and transactional update rules. Pending confirmations support draft captures without a message. Schema v9 preserves existing pending confirmations and records MCP batch receipts for retries.
+- A native macOS MCP client submitted two synthetic capture proposals. The first run applied one observation and queued the uncertain reading. After restarting the app, replaying the same batch returned its receipt at the same memory revision. Storage tests cover player confirmation and migration of existing message-backed pending records.
+- The local catalog and extension have stable paths in the private app data directory. Settings exposes an editable setup prompt and remembers edits locally.
+- A native macOS test launched an isolated bundle twice. On each launch the generated catalog connected over stdio, listed the active synthetic campaign and read both saved images without manual authorization. The frontend test covers editing, copying, restoring and reopening the prompt. Validation inside conversations in the installed ChatGPT Desktop and Claude Desktop clients remains pending.
+
 ### Custom capture shortcut (2026-12-26)
 
 - **Scope:** Settings → Captura e overlay now lets the player record a custom global shortcut for taking screenshots, cancel with Esc, validate the combination, and restore the default (`⌘⇧9` on macOS, `Ctrl+Shift+9` on Windows). The panel shortcut and combinations without Ctrl/⌘/Alt remain rejected.

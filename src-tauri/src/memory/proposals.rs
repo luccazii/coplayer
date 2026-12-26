@@ -151,7 +151,7 @@ impl ProposalValue {
     }
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RawMemoryProposal {
     pub concept: MemoryConcept,
@@ -179,7 +179,7 @@ pub struct VerifiedEvidenceOrigin {
     pub observed_at_ms: i64,
     pub configuration_id: String,
     pub chat_id: String,
-    pub message_id: String,
+    pub message_id: Option<String>,
     pub player_text: Option<String>,
 }
 
@@ -230,7 +230,7 @@ pub struct ValidatedProposal {
     pub observed_in_game_date: Option<String>,
     pub configuration_id: String,
     pub origin_chat_id: String,
-    pub origin_message_id: String,
+    pub origin_message_id: Option<String>,
     pub rationale: String,
     pub disposition: ProposalDisposition,
 }
@@ -587,7 +587,7 @@ mod tests {
                 observed_at_ms: 1000,
                 configuration_id: "cfg-1".into(),
                 chat_id: "chat-1".into(),
-                message_id: msg_id.into(),
+                message_id: Some(msg_id.into()),
                 player_text: Some(text.into()),
             },
         );
@@ -598,7 +598,7 @@ mod tests {
                 observed_at_ms: 950,
                 configuration_id: "cfg-1".into(),
                 chat_id: "chat-1".into(),
-                message_id: msg_id.into(),
+                message_id: Some(msg_id.into()),
                 player_text: None,
             },
         );

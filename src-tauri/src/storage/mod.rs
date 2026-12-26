@@ -2,12 +2,16 @@
 mod campaigns;
 mod memory;
 mod messages;
+#[cfg(target_os = "macos")]
+mod sharing;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use image::{ImageFormat, ImageReader, Limits};
 pub(crate) use messages::PreparedAnalysis;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+#[cfg(target_os = "macos")]
+pub(crate) use sharing::CaptureRead;
 use std::{
     collections::HashSet,
     fs::{self, File, OpenOptions},
@@ -167,7 +171,7 @@ impl Store {
         let version: u32 = connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .map_err(failure)?;
-        if version > 8 {
+        if version > 9 {
             return Err("Este banco foi criado por uma versão mais recente do Coplayer.".into());
         }
 
@@ -241,6 +245,13 @@ impl Store {
         if version < 8 {
             let tx = connection.transaction().map_err(failure)?;
             tx.execute_batch(include_str!("settings.sql"))
+                .map_err(failure)?;
+            tx.commit().map_err(failure)?;
+        }
+
+        if version < 9 {
+            let tx = connection.transaction().map_err(failure)?;
+            tx.execute_batch(include_str!("capture_memory.sql"))
                 .map_err(failure)?;
             tx.commit().map_err(failure)?;
         }

@@ -6,6 +6,7 @@ import type { KnowledgeStatus } from "../../lib/knowledge";
 import { listCaptureWindows, type PlatformStatus, type WindowTarget } from "../../lib/platform";
 import type { ProviderStatus } from "../../lib/provider";
 import OverlayIcons from "../overlay/OverlayIcons.vue";
+import McpSettings from "./McpSettings.vue";
 import CaptureSettings from "./CaptureSettings.vue";
 import KnowledgeSettings from "./KnowledgeSettings.vue";
 import SubscriptionSettings from "./SubscriptionSettings.vue";
@@ -29,6 +30,7 @@ const emit = defineEmits<{
   close: [];
 }>();
 
+const tab = ref<"general" | "mcp">("general");
 const dialog = ref<HTMLDialogElement | null>(null);
 const windows = ref<WindowTarget[]>([]);
 const busy = ref(false);
@@ -101,7 +103,14 @@ defineExpose({ open, close });
 
     <p v-if="error" role="alert" class="dialog-error">{{ error }}</p>
 
-    <div class="settings-grid">
+    <nav v-if="info?.platform === 'macos'" class="settings-tabs" aria-label="Seções de configuração">
+      <button type="button" class="secondary-btn" :aria-pressed="tab === 'general'" @click="tab = 'general'">Geral</button>
+      <button type="button" class="secondary-btn" :aria-pressed="tab === 'mcp'" @click="tab = 'mcp'">MCP local</button>
+    </nav>
+    <div v-if="tab === 'mcp'" class="settings-grid">
+      <McpSettings />
+    </div>
+    <div v-else class="settings-grid">
       <SubscriptionSettings
         :desktop="desktop"
         :busy="busy"
@@ -141,6 +150,8 @@ defineExpose({ open, close });
 </template>
 
 <style scoped>
+.settings-tabs { display: flex; gap: 8px; }
+.settings-tabs [aria-pressed="true"] { color: #bae6fd; border-color: #38bdf8; }
 .settings-dialog[open] {
   display: flex;
   flex-direction: column;

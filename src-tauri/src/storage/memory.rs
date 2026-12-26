@@ -733,7 +733,55 @@ impl Store {
 
         let timestamp = now();
         let tx = self.connection.transaction().map_err(failure)?;
-        let (current_rev, _) = current_revision_in_conn(&tx, campaign_id)?;
+        let outcome = Self::apply_memory_changes(
+            &tx,
+            campaign_id,
+            prepared_memory_revision,
+            changes,
+            timestamp,
+        )?;
+        let MemoryCommitOutcome {
+            revision: new_revision,
+            applied_count,
+            pending_count,
+            ..
+        } = outcome;
+        let status = if applied_count > 0 || pending_count > 0 {
+            "applied"
+        } else {
+            "unchanged"
+        };
+
+        tx.execute(
+            "INSERT INTO campaign_memory_commits (
+                message_id, campaign_id, applied_revision, applied_count,
+                pending_count, status, detail, created_at_ms
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, '', ?7)",
+            params![
+                message_id,
+                campaign_id,
+                new_revision,
+                applied_count as i64,
+                pending_count as i64,
+                status,
+                timestamp
+            ],
+        )
+        .map_err(failure)?;
+
+        tx.commit().map_err(failure)?;
+
+        Ok(outcome)
+    }
+
+    pub(super) fn apply_memory_changes(
+        tx: &rusqlite::Transaction<'_>,
+        campaign_id: &str,
+        prepared_memory_revision: i64,
+        changes: &ValidatedChangeSet,
+        timestamp: i64,
+    ) -> Result<MemoryCommitOutcome, String> {
+        let (current_rev, _) = current_revision_in_conn(tx, campaign_id)?;
         let revision_advanced = current_rev > prepared_memory_revision;
 
         let mut applied_count: usize = 0;
@@ -892,7 +940,7 @@ impl Store {
                         || old_source == "correction";
                     if stale_conflict {
                         if insert_pending_in_tx(
-                            &tx,
+                            tx,
                             campaign_id,
                             proposal,
                             "stale_conflict",
@@ -992,43 +1040,18 @@ impl Store {
                 ProposalDisposition::PendingConfirmation { reason } => reason,
                 _ => "uncertain_reading",
             };
-            if insert_pending_in_tx(&tx, campaign_id, proposal, reason, timestamp)? {
+            if insert_pending_in_tx(tx, campaign_id, proposal, reason, timestamp)? {
                 pending_count += 1;
             }
         }
 
         let new_revision = if applied_count > 0 || pending_count > 0 {
             let rev = current_rev + 1;
-            refresh_summary_in_tx(&tx, campaign_id, rev, timestamp)?;
+            refresh_summary_in_tx(tx, campaign_id, rev, timestamp)?;
             rev
         } else {
             current_rev
         };
-
-        let status = if applied_count > 0 || pending_count > 0 {
-            "applied"
-        } else {
-            "unchanged"
-        };
-
-        tx.execute(
-            "INSERT INTO campaign_memory_commits (
-                message_id, campaign_id, applied_revision, applied_count,
-                pending_count, status, detail, created_at_ms
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, '', ?7)",
-            params![
-                message_id,
-                campaign_id,
-                new_revision,
-                applied_count as i64,
-                pending_count as i64,
-                status,
-                timestamp
-            ],
-        )
-        .map_err(failure)?;
-
-        tx.commit().map_err(failure)?;
 
         Ok(MemoryCommitOutcome {
             already_committed: false,
@@ -1050,7 +1073,7 @@ impl Store {
         #[allow(clippy::type_complexity)]
         let pending: Option<(
             String,
-            String,
+            Option<String>,
             String,
             String,
             String,
