@@ -53,7 +53,8 @@ use crate::memory::{
     validate_and_classify_proposals,
 };
 use crate::provider::{
-    AnalysisInput, AnalysisJob, ProviderState, StructuredParseOutcome, structured_analysis_schema,
+    ActiveProviderKind, AnalysisInput, AnalysisJob, ProviderState, StructuredParseOutcome,
+    structured_analysis_schema,
 };
 use serde_json::json;
 use storage::StorageState;
@@ -178,11 +179,11 @@ pub async fn chat_send(
     let storage_app = app.clone();
     let selected_model = model.clone();
     let prepared = provider
-        .prepare_job(model, move || {
+        .prepare_chat_job(&app, model, move |active_provider, budget| {
             let prepared = {
                 let state = storage_app.state::<StorageState>();
                 let mut store = state.0.lock().map_err(|e| e.to_string())?;
-                store.prepare_submission(source, &selected_model)?
+                store.prepare_submission(source, active_provider, &selected_model, budget)?
             };
 
             let Some(storage::PreparedAnalysis {
@@ -204,6 +205,10 @@ pub async fn chat_send(
             let memory_profile = &request.game.preset.memory;
             let retrieval_app = storage_app.clone();
             let retrieval_message_id = message_id.clone();
+            let completion_prefix = match active_provider {
+                ActiveProviderKind::Chatgpt => "Resposta concluída pela assinatura",
+                ActiveProviderKind::OpencodeGo => "Resposta concluída pela assinatura OpenCode Go",
+            };
 
             Ok(Some(AnalysisJob {
                 request_id: message_id.clone(),
@@ -250,7 +255,7 @@ pub async fn chat_send(
                                             &change_set,
                                         ) {
                                             let detail = format!(
-                                                "Resposta concluída pela assinatura, mas não foi possível atualizar a memória da campanha ({err})."
+                                                "{completion_prefix}, mas não foi possível atualizar a memória da campanha ({err})."
                                             );
                                             let _ = store.record_memory_commit_status(
                                                 &result.request_id,
@@ -265,7 +270,9 @@ pub async fn chat_send(
                                         }
                                     }
                                     Err(err) => {
-                                        let detail = "Resposta concluída pela assinatura. Memória da campanha mantida sem alterações (propostas inválidas descartadas).";
+                                        let detail = format!(
+                                            "{completion_prefix}. Memória da campanha mantida sem alterações (propostas inválidas descartadas)."
+                                        );
                                         let _ = store.record_memory_commit_status(
                                             &result.request_id,
                                             &campaign_id,
@@ -274,7 +281,7 @@ pub async fn chat_send(
                                         );
                                         let _ = store.update_chat_analysis_detail(
                                             &result.request_id,
-                                            detail,
+                                            &detail,
                                         );
                                     }
                                 }
@@ -309,7 +316,10 @@ pub async fn chat_send(
     if let Some(prepared) = prepared {
         tauri::async_runtime::spawn(async move {
             // Terminal results, including startup failures, are recorded by the completion callback.
-            let _ = app.state::<ProviderState>().run_job(&app, prepared).await;
+            let _ = app
+                .state::<ProviderState>()
+                .run_chat_job(&app, prepared)
+                .await;
         });
     }
 

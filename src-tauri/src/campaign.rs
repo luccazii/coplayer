@@ -140,6 +140,7 @@ pub struct LocalMessage {
 #[serde(rename_all = "camelCase")]
 pub struct ChatAnalysis {
     pub status: String,
+    pub provider: String,
     pub model: String,
     pub text: String,
     pub detail: String,

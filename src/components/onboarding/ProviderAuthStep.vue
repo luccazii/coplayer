@@ -1,10 +1,14 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from "vue";
-import { prefersReducedMotion } from "../../lib/onboarding";
+import { prefersReducedMotion, type OnboardingProviderId } from "../../lib/onboarding";
 import {
+  opencodeGoClearKey,
+  opencodeGoRefreshModels,
+  opencodeGoSaveKey,
   providerCancelLogin,
   providerLogin,
   providerStart,
+  type OpenCodeGoStatus,
   type ProviderStatus,
 } from "../../lib/provider";
 import OverlayIcons from "../overlay/OverlayIcons.vue";
@@ -12,7 +16,9 @@ import OverlayIcons from "../overlay/OverlayIcons.vue";
 const AUTO_ADVANCE_DELAY_MS = 600;
 
 interface Props {
+  selectedProvider: OnboardingProviderId;
   provider: ProviderStatus | null;
+  opencodeGo: OpenCodeGoStatus | null;
   desktop: boolean;
 }
 
@@ -26,21 +32,54 @@ const emit = defineEmits<{
 const busy = ref(false);
 const actionError = ref("");
 const copyNotice = ref("");
+const apiKeyInput = ref("");
 const autoAdvancing = ref(false);
 const loginLink = ref<HTMLTextAreaElement | null>(null);
 
-let wasAuthenticated = Boolean(props.provider?.authenticated);
-let advanceTimer: number | null = null;
-
+const isOpenCode = computed(() => props.selectedProvider === "opencode");
 const isStarting = computed(() => props.provider?.runtime === "starting");
 const isFailed = computed(() => props.provider?.runtime === "failed");
 const isReady = computed(() => props.provider?.runtime === "ready");
-const isAuthenticated = computed(() => Boolean(props.provider?.authenticated));
 const isLoginPending = computed(() => Boolean(props.provider?.loginPending));
 const planLabel = computed(() => props.provider?.plan?.trim() ?? "");
 const statusMessage = computed(() => props.provider?.message ?? "Consultando runtime local…");
+
+const openCodeLoading = computed(() => props.opencodeGo?.state === "loading");
+const openCodeFailed = computed(() => props.opencodeGo?.state === "failed");
+const openCodeMessage = computed(
+  () =>
+    props.opencodeGo?.message ??
+    "Informe sua chave oc_sk_ do OpenCode Go para carregar os modelos com visão.",
+);
+const keySourceLabel = computed(() => {
+  const source = props.opencodeGo?.keySource ?? "none";
+  if (source === "env") return "Chave via OPENCODE_API_KEY";
+
+  if (source === "keychain") return "Chave salva no Keychain";
+
+  if (source === "file") return "Chave salva neste dispositivo";
+
+  return "Chave não configurada";
+});
+const canClearSavedKey = computed(() => {
+  const source = props.opencodeGo?.keySource;
+
+  return source === "keychain" || source === "file";
+});
+
+const isAuthenticated = computed(() =>
+  isOpenCode.value
+    ? Boolean(props.opencodeGo?.authenticated)
+    : Boolean(props.provider?.authenticated),
+);
+
+let wasAuthenticated = isAuthenticated.value;
+let advanceTimer: number | null = null;
+
 const canContinue = computed(() => isAuthenticated.value && !busy.value);
-const showReconnect = computed(() => isAuthenticated.value && isReady.value && !autoAdvancing.value);
+const showReconnect = computed(
+  () => !isOpenCode.value && isAuthenticated.value && isReady.value && !autoAdvancing.value,
+);
 
 function clearAdvanceTimer() {
   if (advanceTimer === null) return;
@@ -102,6 +141,16 @@ async function runProviderAction(action: () => Promise<unknown>) {
   }
 }
 
+function saveOpenCodeKey() {
+  const trimmed = apiKeyInput.value.trim();
+  if (!trimmed) return;
+
+  return runProviderAction(async () => {
+    await opencodeGoSaveKey(trimmed);
+    apiKeyInput.value = "";
+  });
+}
+
 async function copyLoginLink() {
   const url = props.provider?.loginUrl;
   if (!url) return;
@@ -121,8 +170,14 @@ async function copyLoginLink() {
   <section class="auth-step" aria-labelledby="onboarding-auth-title">
     <header class="step-header">
       <p class="step-kicker">PASSO 3 DE 4</p>
-      <h1 id="onboarding-auth-title">Conecte sua assinatura ChatGPT</h1>
-      <p class="step-lead">
+      <h1 id="onboarding-auth-title">
+        {{ isOpenCode ? "Conecte sua assinatura OpenCode Go" : "Conecte sua assinatura ChatGPT" }}
+      </h1>
+      <p v-if="isOpenCode" class="step-lead">
+        Informe sua chave pessoal <code>oc_sk_...</code> da assinatura OpenCode Go. Ela fica salva com
+        segurança neste dispositivo e usa apenas modelos com visão, sem consumo pago extra.
+      </p>
+      <p v-else class="step-lead">
         A autenticação acontece no navegador oficial e fica isolada neste dispositivo. Sem troca silenciosa
         para API paga.
       </p>
@@ -130,126 +185,203 @@ async function copyLoginLink() {
 
     <p v-if="actionError" role="alert" class="ob-error">{{ actionError }}</p>
 
-    <div v-if="isAuthenticated" class="auth-card connected" role="status">
-      <span class="auth-badge-icon success" aria-hidden="true">
-        <OverlayIcons name="check" :size="20" />
-      </span>
-      <div class="auth-card-body">
-        <h2>Assinatura conectada</h2>
-        <p v-if="planLabel" class="auth-plan">Plano detectado: {{ planLabel }}</p>
-        <p v-if="autoAdvancing" class="auth-detail">Avançando para a escolha do jogo…</p>
-        <p v-else class="auth-detail">Sessão ativa e pronta para uso no Coplayer.</p>
+    <template v-if="isOpenCode">
+      <div v-if="isAuthenticated" class="auth-card connected" role="status">
+        <span class="auth-badge-icon success" aria-hidden="true">
+          <OverlayIcons name="check" :size="20" />
+        </span>
+        <div class="auth-card-body">
+          <h2>OpenCode Go conectado</h2>
+          <p class="auth-plan">{{ openCodeMessage }}</p>
+          <p v-if="autoAdvancing" class="auth-detail">Avançando para a escolha do jogo…</p>
+          <p v-else class="auth-detail">Chave validada e pronta para uso no Coplayer.</p>
+        </div>
+        <button
+          v-if="canClearSavedKey && !autoAdvancing"
+          type="button"
+          class="ob-ghost-btn"
+          :disabled="busy"
+          @click="runProviderAction(opencodeGoClearKey)"
+        >
+          Remover chave
+        </button>
       </div>
-      <button
-        v-if="showReconnect"
-        type="button"
-        class="ob-ghost-btn"
-        :disabled="busy || provider?.busy"
-        @click="runProviderAction(providerLogin)"
-      >
-        Reconectar
-      </button>
-    </div>
 
-    <div v-else-if="isStarting" class="auth-card starting" role="status">
-      <span class="ob-spinner" aria-hidden="true"></span>
-      <div class="auth-card-body">
-        <h2>Preparando runtime local…</h2>
-        <p class="auth-detail">{{ statusMessage }}</p>
-      </div>
-    </div>
-
-    <div v-else-if="isLoginPending" class="auth-card pending">
-      <div class="pending-head">
+      <div v-else-if="openCodeLoading" class="auth-card starting" role="status">
         <span class="ob-spinner" aria-hidden="true"></span>
         <div class="auth-card-body">
-          <h2>Conclua o login no navegador…</h2>
-          <p class="auth-detail">
-            Assim que a assinatura for confirmada, o Coplayer avança automaticamente para o próximo passo.
-          </p>
+          <h2>Validando chave e carregando modelos…</h2>
+          <p class="auth-detail">{{ openCodeMessage }}</p>
         </div>
       </div>
 
-      <div v-if="provider?.loginUrl" class="login-link-box">
-        <label for="ob-login-url">Link de login manual</label>
-        <textarea
-          id="ob-login-url"
-          ref="loginLink"
-          :value="provider.loginUrl"
-          readonly
-          rows="2"
+      <div v-else class="auth-card opencode-form" :class="{ failed: openCodeFailed }">
+        <div class="opencode-head">
+          <label for="ob-opencode-key">Chave da assinatura OpenCode Go</label>
+          <span class="key-source">{{ keySourceLabel }}</span>
+        </div>
+
+        <input
+          id="ob-opencode-key"
+          v-model="apiKeyInput"
+          type="password"
+          autocomplete="off"
           spellcheck="false"
-          @focus="loginLink?.select()"
-        ></textarea>
-        <div class="login-link-actions">
-          <button type="button" class="ob-secondary-btn compact" @click="copyLoginLink">
-            <OverlayIcons name="copy" :size="14" />
-            <span>Copiar link de login</span>
-          </button>
+          placeholder="oc_sk_..."
+          :disabled="busy || !desktop"
+        />
+
+        <p class="auth-detail" role="status">{{ openCodeMessage }}</p>
+
+        <div v-if="desktop" class="opencode-actions">
           <button
             type="button"
-            class="ob-ghost-btn"
+            class="ob-primary-btn"
+            :disabled="busy || !apiKeyInput.trim()"
+            @click="saveOpenCodeKey"
+          >
+            <span>Salvar e validar</span>
+            <OverlayIcons name="arrow-right" :size="15" />
+          </button>
+          <button
+            v-if="opencodeGo?.keyConfigured"
+            type="button"
+            class="ob-secondary-btn compact"
+            :disabled="busy"
+            @click="runProviderAction(opencodeGoRefreshModels)"
+          >
+            Atualizar modelos
+          </button>
+        </div>
+      </div>
+
+      <p class="auth-footnote">
+        Conexão HTTPS direta · apenas modelos com visão · autenticação obrigatória para avançar.
+      </p>
+    </template>
+
+    <template v-else>
+      <div v-if="isAuthenticated" class="auth-card connected" role="status">
+        <span class="auth-badge-icon success" aria-hidden="true">
+          <OverlayIcons name="check" :size="20" />
+        </span>
+        <div class="auth-card-body">
+          <h2>Assinatura conectada</h2>
+          <p v-if="planLabel" class="auth-plan">Plano detectado: {{ planLabel }}</p>
+          <p v-if="autoAdvancing" class="auth-detail">Avançando para a escolha do jogo…</p>
+          <p v-else class="auth-detail">Sessão ativa e pronta para uso no Coplayer.</p>
+        </div>
+        <button
+          v-if="showReconnect"
+          type="button"
+          class="ob-ghost-btn"
+          :disabled="busy || provider?.busy"
+          @click="runProviderAction(providerLogin)"
+        >
+          Reconectar
+        </button>
+      </div>
+
+      <div v-else-if="isStarting" class="auth-card starting" role="status">
+        <span class="ob-spinner" aria-hidden="true"></span>
+        <div class="auth-card-body">
+          <h2>Preparando runtime local…</h2>
+          <p class="auth-detail">{{ statusMessage }}</p>
+        </div>
+      </div>
+
+      <div v-else-if="isLoginPending" class="auth-card pending">
+        <div class="pending-head">
+          <span class="ob-spinner" aria-hidden="true"></span>
+          <div class="auth-card-body">
+            <h2>Conclua o login no navegador…</h2>
+            <p class="auth-detail">
+              Assim que a assinatura for confirmada, o Coplayer avança automaticamente para o próximo passo.
+            </p>
+          </div>
+        </div>
+
+        <div v-if="provider?.loginUrl" class="login-link-box">
+          <label for="ob-login-url">Link de login manual</label>
+          <textarea
+            id="ob-login-url"
+            ref="loginLink"
+            :value="provider.loginUrl"
+            readonly
+            rows="2"
+            spellcheck="false"
+            @focus="loginLink?.select()"
+          ></textarea>
+          <div class="login-link-actions">
+            <button type="button" class="ob-secondary-btn compact" @click="copyLoginLink">
+              <OverlayIcons name="copy" :size="14" />
+              <span>Copiar link de login</span>
+            </button>
+            <button
+              type="button"
+              class="ob-ghost-btn"
+              :disabled="busy"
+              @click="runProviderAction(providerCancelLogin)"
+            >
+              Cancelar login
+            </button>
+          </div>
+          <p class="auth-detail" role="status">
+            {{ copyNotice || "Se o navegador não abrir automaticamente, copie o link acima e cole no navegador." }}
+          </p>
+        </div>
+
+        <div v-else class="pending-actions">
+          <button
+            type="button"
+            class="ob-secondary-btn compact"
             :disabled="busy"
             @click="runProviderAction(providerCancelLogin)"
           >
             Cancelar login
           </button>
         </div>
-        <p class="auth-detail" role="status">
-          {{ copyNotice || "Se o navegador não abrir automaticamente, copie o link acima e cole no navegador." }}
-        </p>
       </div>
 
-      <div v-else class="pending-actions">
+      <div v-else-if="isReady" class="auth-card ready">
+        <div class="auth-card-body">
+          <h2>Runtime local pronto</h2>
+          <p class="auth-detail">
+            Clique abaixo para abrir o login da sua assinatura ChatGPT no navegador padrão.
+          </p>
+        </div>
         <button
+          v-if="desktop"
           type="button"
-          class="ob-secondary-btn compact"
-          :disabled="busy"
-          @click="runProviderAction(providerCancelLogin)"
+          class="ob-primary-btn"
+          :disabled="busy || provider?.busy"
+          @click="runProviderAction(providerLogin)"
         >
-          Cancelar login
+          <span>Conectar assinatura ChatGPT</span>
+          <OverlayIcons name="arrow-right" :size="15" />
         </button>
       </div>
-    </div>
 
-    <div v-else-if="isReady" class="auth-card ready">
-      <div class="auth-card-body">
-        <h2>Runtime local pronto</h2>
-        <p class="auth-detail">
-          Clique abaixo para abrir o login da sua assinatura ChatGPT no navegador padrão.
-        </p>
+      <div v-else class="auth-card stopped" :class="{ failed: isFailed }">
+        <div class="auth-card-body">
+          <h2>{{ isFailed ? "Falha ao iniciar o runtime" : "Runtime local parado" }}</h2>
+          <p class="auth-detail" role="status">{{ statusMessage }}</p>
+        </div>
+        <button
+          v-if="desktop"
+          type="button"
+          class="ob-primary-btn"
+          :disabled="busy"
+          @click="runProviderAction(providerStart)"
+        >
+          <span>Iniciar conexão</span>
+        </button>
       </div>
-      <button
-        v-if="desktop"
-        type="button"
-        class="ob-primary-btn"
-        :disabled="busy || provider?.busy"
-        @click="runProviderAction(providerLogin)"
-      >
-        <span>Conectar assinatura ChatGPT</span>
-        <OverlayIcons name="arrow-right" :size="15" />
-      </button>
-    </div>
 
-    <div v-else class="auth-card stopped" :class="{ failed: isFailed }">
-      <div class="auth-card-body">
-        <h2>{{ isFailed ? "Falha ao iniciar o runtime" : "Runtime local parado" }}</h2>
-        <p class="auth-detail" role="status">{{ statusMessage }}</p>
-      </div>
-      <button
-        v-if="desktop"
-        type="button"
-        class="ob-primary-btn"
-        :disabled="busy"
-        @click="runProviderAction(providerStart)"
-      >
-        <span>Iniciar conexão</span>
-      </button>
-    </div>
-
-    <p class="auth-footnote">
-      Runtime {{ provider?.runtimeVersion ?? "0.180.0" }} · autenticação obrigatória para avançar.
-    </p>
+      <p class="auth-footnote">
+        Runtime {{ provider?.runtimeVersion ?? "0.180.0" }} · autenticação obrigatória para avançar.
+      </p>
+    </template>
 
     <div class="step-actions">
       <button type="button" class="ob-secondary-btn" :disabled="autoAdvancing" @click="emit('back')">
@@ -317,6 +449,48 @@ h1 {
   border-radius: 16px;
   border: 1px solid rgba(255, 255, 255, 0.12);
   background: rgba(255, 255, 255, 0.04);
+}
+
+.auth-card.opencode-form {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.opencode-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.opencode-head label {
+  font-size: 12px;
+  font-weight: 500;
+  color: #dce7ec;
+}
+
+.key-source {
+  font-size: 11px;
+  color: #7dd3fc;
+}
+
+.opencode-form input[type="password"] {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(6, 10, 13, 0.85);
+  color: #f1f5f7;
+  font-size: 13px;
+}
+
+.opencode-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
 .auth-card.pending {

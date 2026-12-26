@@ -2,22 +2,60 @@ pub(crate) mod analysis;
 pub(crate) mod auth;
 mod events;
 pub(crate) mod images;
+pub(crate) mod opencode;
 mod protocol;
 mod rpc;
 pub(crate) mod runtime;
 pub(crate) mod structured;
 
+use crate::storage::StorageState;
 pub(crate) use analysis::{AnalysisInput, AnalysisJob};
+use opencode::{
+    catalog::{OpenCodeModelSpec, fetch_vision_models},
+    credentials::{OpenCodeKeySource, clear_api_key, resolve_api_key, save_api_key},
+};
 use protocol::Analysis;
 use rpc::Rpc;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
+    path::{Path, PathBuf},
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
 pub(crate) use structured::{StructuredParseOutcome, structured_analysis_schema};
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 use tokio::sync::Mutex;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActiveProviderKind {
+    #[default]
+    Chatgpt,
+    OpencodeGo,
+}
+
+impl ActiveProviderKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Chatgpt => "chatgpt",
+            Self::OpencodeGo => "opencode_go",
+        }
+    }
+
+    pub fn from_db(value: &str) -> Result<Self, String> {
+        match value {
+            "chatgpt" => Ok(Self::Chatgpt),
+            "opencode_go" => Ok(Self::OpencodeGo),
+            _ => Err("Provedor de IA inválido no armazenamento local.".into()),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProviderSettings {
+    pub active_provider: ActiveProviderKind,
+    pub opencode_go_model: String,
+}
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -59,11 +97,50 @@ impl Default for ProviderStatus {
     }
 }
 
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenCodeGoStatus {
+    pub state: String,
+    pub authenticated: bool,
+    pub key_configured: bool,
+    pub key_source: OpenCodeKeySource,
+    pub message: String,
+    pub models: Vec<ModelOption>,
+    pub selected_model: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatProviderStatus {
+    pub active_provider: ActiveProviderKind,
+    pub busy: bool,
+    pub chatgpt: ProviderStatus,
+    pub opencode_go: OpenCodeGoStatus,
+}
+
+struct OpenCodeGoState {
+    state: String,
+    message: String,
+    specs: Vec<OpenCodeModelSpec>,
+}
+
+impl Default for OpenCodeGoState {
+    fn default() -> Self {
+        Self {
+            state: "unconfigured".into(),
+            message: "Informe sua chave oc_sk_ do OpenCode Go para carregar os modelos com visão."
+                .into(),
+            specs: Vec::new(),
+        }
+    }
+}
+
 type Completion = Box<dyn FnOnce(&Analysis) -> Result<(), String> + Send + Sync>;
 
 #[derive(Default)]
 struct Inner {
     status: ProviderStatus,
+    opencode_go: OpenCodeGoState,
     rpc: Option<Arc<Rpc>>,
     epoch: u64,
     login_id: Option<String>,
@@ -76,6 +153,89 @@ impl Inner {
         status.busy = status.analysis.as_ref().is_some_and(Analysis::active);
         status.analysis = status.analysis.filter(|analysis| !analysis.scoped_to_chat);
         status
+    }
+
+    fn opencode_go_status(&self, data_dir: &Path, saved_model: &str) -> OpenCodeGoStatus {
+        let key_source = resolve_api_key(data_dir)
+            .map(|(_, source)| source)
+            .unwrap_or(OpenCodeKeySource::None);
+        let key_configured = key_source != OpenCodeKeySource::None;
+
+        let selected_model = if self
+            .opencode_go
+            .specs
+            .iter()
+            .any(|spec| spec.id == saved_model)
+        {
+            saved_model.to_string()
+        } else {
+            self.opencode_go
+                .specs
+                .first()
+                .map(|spec| spec.id.clone())
+                .unwrap_or_default()
+        };
+
+        let models: Vec<ModelOption> = self
+            .opencode_go
+            .specs
+            .iter()
+            .enumerate()
+            .map(|(index, spec)| {
+                let is_default = if !selected_model.is_empty() {
+                    spec.id == selected_model
+                } else {
+                    index == 0
+                };
+                spec.to_model_option(is_default)
+            })
+            .collect();
+
+        let (state, message) = if !key_configured {
+            (
+                "unconfigured".into(),
+                "Informe sua chave oc_sk_ do OpenCode Go para carregar os modelos com visão."
+                    .into(),
+            )
+        } else if self.opencode_go.state == "unconfigured" {
+            (
+                "unconfigured".into(),
+                "Chave do OpenCode Go detectada. Clique em Atualizar modelos para validar.".into(),
+            )
+        } else {
+            (
+                self.opencode_go.state.clone(),
+                self.opencode_go.message.clone(),
+            )
+        };
+
+        let authenticated = key_configured && state == "ready" && !models.is_empty();
+
+        OpenCodeGoStatus {
+            state,
+            authenticated,
+            key_configured,
+            key_source,
+            message,
+            models,
+            selected_model,
+        }
+    }
+
+    fn chat_status_snapshot(
+        &self,
+        data_dir: &Path,
+        settings: &ProviderSettings,
+    ) -> ChatProviderStatus {
+        let chatgpt = self.status_snapshot();
+        let opencode_go = self.opencode_go_status(data_dir, &settings.opencode_go_model);
+
+        ChatProviderStatus {
+            active_provider: settings.active_provider,
+            busy: chatgpt.busy,
+            chatgpt,
+            opencode_go,
+        }
     }
 
     fn finish_analysis(&mut self) {
@@ -124,6 +284,87 @@ pub struct ProviderState {
     cancel_notify: Arc<tokio::sync::Notify>,
 }
 
+fn storage_context(app: &AppHandle) -> Result<(PathBuf, ProviderSettings), String> {
+    let storage = app.state::<StorageState>();
+    let store = storage.0.lock().map_err(|e| e.to_string())?;
+
+    Ok((store.root_dir().to_path_buf(), store.provider_settings()?))
+}
+
+impl ProviderState {
+    pub(crate) async fn refresh_opencode_models(&self, app: &AppHandle) -> Result<(), String> {
+        let (data_dir, _) = storage_context(app)?;
+        let Some((api_key, _)) = resolve_api_key(&data_dir) else {
+            {
+                let mut inner = self.inner.lock().await;
+                inner.opencode_go = OpenCodeGoState::default();
+            }
+            runtime::emit_updated(app);
+            return Err("Configure uma chave do OpenCode Go antes de atualizar os modelos.".into());
+        };
+
+        {
+            let mut inner = self.inner.lock().await;
+            inner.opencode_go.state = "loading".into();
+            inner.opencode_go.message = "Consultando modelos com visão do OpenCode Go…".into();
+        }
+        runtime::emit_updated(app);
+
+        match fetch_vision_models(&api_key).await {
+            Ok(specs) => {
+                let count = specs.len();
+                let first_id = specs
+                    .first()
+                    .map(|spec| spec.id.clone())
+                    .unwrap_or_default();
+                let should_persist = {
+                    let storage = app.state::<StorageState>();
+                    let store = storage.0.lock().map_err(|e| e.to_string())?;
+                    let current = store.provider_settings()?.opencode_go_model;
+                    current.is_empty() || !specs.iter().any(|spec| spec.id == current)
+                };
+
+                if should_persist && !first_id.is_empty() {
+                    let storage = app.state::<StorageState>();
+                    let mut store = storage.0.lock().map_err(|e| e.to_string())?;
+                    let _ = store.save_opencode_go_model(&first_id);
+                }
+
+                let mut inner = self.inner.lock().await;
+                inner.opencode_go.state = "ready".into();
+                inner.opencode_go.message =
+                    format!("Conectado ao OpenCode Go ({count} modelo(s) com visão disponíveis).");
+                inner.opencode_go.specs = specs;
+                drop(inner);
+                runtime::emit_updated(app);
+
+                Ok(())
+            }
+            Err(error) => {
+                let mut inner = self.inner.lock().await;
+                inner.opencode_go.state = "failed".into();
+                inner.opencode_go.message = error.clone();
+                inner.opencode_go.specs.clear();
+                drop(inner);
+                runtime::emit_updated(app);
+
+                Err(error)
+            }
+        }
+    }
+
+    pub(crate) async fn refresh_opencode_models_if_configured(&self, app: &AppHandle) {
+        let Ok((data_dir, _)) = storage_context(app) else {
+            return;
+        };
+        if resolve_api_key(&data_dir).is_none() {
+            return;
+        }
+
+        let _ = self.refresh_opencode_models(app).await;
+    }
+}
+
 fn identifier(prefix: &str) -> String {
     static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let time = SystemTime::now()
@@ -149,6 +390,155 @@ async fn session(state: &ProviderState) -> Result<(Arc<Rpc>, u64), String> {
 #[tauri::command]
 pub async fn provider_status(state: State<'_, ProviderState>) -> Result<ProviderStatus, String> {
     Ok(state.inner.lock().await.status_snapshot())
+}
+
+#[tauri::command]
+pub async fn chat_provider_status(
+    app: AppHandle,
+    state: State<'_, ProviderState>,
+) -> Result<ChatProviderStatus, String> {
+    let (data_dir, settings) = storage_context(&app)?;
+
+    Ok(state
+        .inner
+        .lock()
+        .await
+        .chat_status_snapshot(&data_dir, &settings))
+}
+
+#[tauri::command]
+pub async fn provider_set_active(
+    provider: ActiveProviderKind,
+    app: AppHandle,
+    state: State<'_, ProviderState>,
+) -> Result<ChatProviderStatus, String> {
+    {
+        let inner = state.inner.lock().await;
+        if inner.status.analysis.as_ref().is_some_and(Analysis::active) {
+            return Err(
+                "Aguarde ou cancele a análise em andamento antes de trocar o provedor.".into(),
+            );
+        }
+    }
+
+    let (data_dir, settings) = {
+        let storage = app.state::<StorageState>();
+        let mut store = storage.0.lock().map_err(|e| e.to_string())?;
+        store.save_active_provider(provider)?;
+        (store.root_dir().to_path_buf(), store.provider_settings()?)
+    };
+
+    if provider == ActiveProviderKind::OpencodeGo {
+        let needs_load = {
+            let inner = state.inner.lock().await;
+            inner.opencode_go.specs.is_empty() && inner.opencode_go.state != "loading"
+        };
+        if needs_load {
+            let app_clone = app.clone();
+            tauri::async_runtime::spawn(async move {
+                app_clone
+                    .state::<ProviderState>()
+                    .refresh_opencode_models_if_configured(&app_clone)
+                    .await;
+            });
+        }
+    }
+
+    runtime::emit_updated(&app);
+
+    Ok(state
+        .inner
+        .lock()
+        .await
+        .chat_status_snapshot(&data_dir, &settings))
+}
+
+#[tauri::command]
+pub async fn opencode_go_save_key(
+    api_key: String,
+    app: AppHandle,
+    state: State<'_, ProviderState>,
+) -> Result<ChatProviderStatus, String> {
+    let (data_dir, _) = storage_context(&app)?;
+    save_api_key(&data_dir, &api_key)?;
+    state.refresh_opencode_models(&app).await?;
+    let (data_dir, settings) = storage_context(&app)?;
+
+    Ok(state
+        .inner
+        .lock()
+        .await
+        .chat_status_snapshot(&data_dir, &settings))
+}
+
+#[tauri::command]
+pub async fn opencode_go_clear_key(
+    app: AppHandle,
+    state: State<'_, ProviderState>,
+) -> Result<ChatProviderStatus, String> {
+    let (data_dir, settings) = storage_context(&app)?;
+    clear_api_key(&data_dir)?;
+
+    {
+        let mut inner = state.inner.lock().await;
+        inner.opencode_go = OpenCodeGoState::default();
+    }
+    runtime::emit_updated(&app);
+
+    Ok(state
+        .inner
+        .lock()
+        .await
+        .chat_status_snapshot(&data_dir, &settings))
+}
+
+#[tauri::command]
+pub async fn opencode_go_refresh_models(
+    app: AppHandle,
+    state: State<'_, ProviderState>,
+) -> Result<ChatProviderStatus, String> {
+    state.refresh_opencode_models(&app).await?;
+    let (data_dir, settings) = storage_context(&app)?;
+
+    Ok(state
+        .inner
+        .lock()
+        .await
+        .chat_status_snapshot(&data_dir, &settings))
+}
+
+#[tauri::command]
+pub async fn opencode_go_set_model(
+    model: String,
+    app: AppHandle,
+    state: State<'_, ProviderState>,
+) -> Result<ChatProviderStatus, String> {
+    let trimmed = model.trim();
+    {
+        let inner = state.inner.lock().await;
+        if !inner
+            .opencode_go
+            .specs
+            .iter()
+            .any(|spec| spec.id == trimmed)
+        {
+            return Err("Selecione um modelo visual disponível no OpenCode Go.".into());
+        }
+    }
+
+    let (data_dir, settings) = {
+        let storage = app.state::<StorageState>();
+        let mut store = storage.0.lock().map_err(|e| e.to_string())?;
+        store.save_opencode_go_model(trimmed)?;
+        (store.root_dir().to_path_buf(), store.provider_settings()?)
+    };
+    runtime::emit_updated(&app);
+
+    Ok(state
+        .inner
+        .lock()
+        .await
+        .chat_status_snapshot(&data_dir, &settings))
 }
 
 #[cfg(test)]

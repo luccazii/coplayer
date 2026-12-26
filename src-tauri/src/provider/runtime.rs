@@ -131,16 +131,34 @@ enum StartMode {
     Manual,
 }
 
-fn emit_updated(app: &AppHandle) {
+pub(super) fn emit_updated(app: &AppHandle) {
     let _ = app.emit_to("main", "provider-updated", ());
 }
 
 pub(crate) fn spawn_auto_start(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
-        let _ = app
-            .state::<ProviderState>()
-            .start(&app, StartMode::Automatic)
-            .await;
+        let active_provider = app
+            .state::<crate::storage::StorageState>()
+            .0
+            .lock()
+            .ok()
+            .and_then(|store| store.provider_settings().ok())
+            .map(|settings| settings.active_provider)
+            .unwrap_or_default();
+
+        match active_provider {
+            super::ActiveProviderKind::Chatgpt => {
+                let _ = app
+                    .state::<ProviderState>()
+                    .start(&app, StartMode::Automatic)
+                    .await;
+            }
+            super::ActiveProviderKind::OpencodeGo => {
+                app.state::<ProviderState>()
+                    .refresh_opencode_models_if_configured(&app)
+                    .await;
+            }
+        }
     });
 }
 
