@@ -57,6 +57,10 @@ export function useOverlayCapture(
     return "Selecionar janela";
   });
 
+  const captureShortcutLabel = computed(
+    () => platform.value?.captureShortcut ?? (props.info?.platform === "windows" ? "Ctrl+Shift+9" : "⌘⇧9"),
+  );
+
   const cameraTooltip = computed(() => {
     if (!props.desktop || !platform.value?.supported) {
       return "Configurar captura nas configurações (⚙)";
@@ -71,11 +75,11 @@ export function useOverlayCapture(
     }
 
     if (platform.value.captureMode === "display") {
-      return "Capturar monitor inteiro (Coplayer oculto) (⌘⇧9)";
+      return `Capturar monitor inteiro (Coplayer oculto) (${captureShortcutLabel.value})`;
     }
 
     if (platform.value.selected) {
-      return `Capturar ${windowLabel.value} (⌘⇧9)`;
+      return `Capturar ${windowLabel.value} (${captureShortcutLabel.value})`;
     }
 
     return "Configurar janela de captura (⚙)";

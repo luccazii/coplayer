@@ -2,7 +2,7 @@ use super::{
     CaptureArtifact, CaptureMode, PlatformState, WindowTarget, begin, native,
     target::target_snapshot, worker,
 };
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 use super::{
     emit_platform_updated,
     overlay::fit_overlay_to_screen,
@@ -62,7 +62,7 @@ pub(super) fn capture(
     let state = app.state::<PlatformState>();
     let _guard = begin(&state)?;
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     if destination.is_some() {
         let snapshot = target_snapshot(app)?;
         if snapshot.capture_mode == CaptureMode::Window && should_auto_detect(&snapshot, false) {
@@ -138,7 +138,7 @@ pub(super) fn capture_locked(
 
     let mut restoration_error = restore_capture_windows(app, &hidden).err();
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     {
         let _ = native::request(json!({"action": "unhide"}));
         fit_overlay_to_screen(app, snapshot.selected.as_ref());

@@ -36,22 +36,56 @@ impl Rpc {
         command
             .args(["app-server", "--listen", "stdio://"])
             .env_clear()
-            .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
             .env("CODEX_HOME", home)
-            .env("LANG", "en_US.UTF-8")
             .current_dir(cwd)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .kill_on_drop(true);
 
-        // macOS APIs need the user's real home; CODEX_HOME alone owns credentials
-        // and config. No API keys, parent Codex env, or shell startup are inherited.
-        if let Some(home) = std::env::var_os("HOME") {
-            command.env("HOME", home);
+        #[cfg(not(target_os = "windows"))]
+        {
+            command
+                .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+                .env("LANG", "en_US.UTF-8");
+
+            // macOS/Linux APIs need the user's real home; CODEX_HOME alone owns credentials
+            // and config. No API keys, parent Codex env, or shell startup are inherited.
+            if let Some(home) = std::env::var_os("HOME") {
+                command.env("HOME", home);
+            }
+            if let Some(tmp) = std::env::var_os("TMPDIR") {
+                command.env("TMPDIR", tmp);
+            }
         }
-        if let Some(tmp) = std::env::var_os("TMPDIR") {
-            command.env("TMPDIR", tmp);
+
+        #[cfg(target_os = "windows")]
+        {
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
+
+            // Forward only the minimal OS variables required by Win32, Winsock, TLS,
+            // and temp directories. No API keys or parent Codex env are inherited.
+            for key in [
+                "SYSTEMROOT",
+                "COMSPEC",
+                "USERPROFILE",
+                "APPDATA",
+                "LOCALAPPDATA",
+                "TEMP",
+                "TMP",
+            ] {
+                if let Some(value) = std::env::var_os(key) {
+                    command.env(key, value);
+                }
+            }
+
+            let system_root = std::env::var_os("SYSTEMROOT")
+                .unwrap_or_else(|| std::ffi::OsString::from(r"C:\Windows"));
+            let root = Path::new(&system_root);
+            if let Ok(path) = std::env::join_paths([root.join("System32"), root.to_path_buf()]) {
+                command.env("PATH", path);
+            }
         }
 
         let mut child = command

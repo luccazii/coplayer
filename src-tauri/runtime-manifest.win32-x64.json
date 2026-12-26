@@ -1,0 +1,8 @@
+{
+  "version": "0.180.0",
+  "platform": "win32",
+  "architecture": "x64",
+  "artifact": "codex-x86_64-pc-windows-msvc.exe.tar.gz",
+  "archiveSha256": "8ca51234e167abcb26fcb94dddfef4d5a6f643d5c532aef8e395b72031f6a91e",
+  "executableSha256": "1ced3037c27ab68bd7e53e7ef5801293fea743ec7474b6318d2788c8d0bbf9a2"
+}

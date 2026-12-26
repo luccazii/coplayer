@@ -1,0 +1,112 @@
+name: Windows x86_64 release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (e.g. v0.1.0-windows.1)
+        required: true
+        type: string
+      prerelease:
+        description: Mark as prerelease
+        required: false
+        default: true
+        type: boolean
+      draft:
+        description: Create as draft release
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    concurrency:
+      group: windows-release-${{ inputs.tag }}
+      cancel-in-progress: false
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - name: Validate release tag
+        shell: pwsh
+        run: |
+          $tag = "${{ inputs.tag }}".Trim()
+          if ($tag -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$') {
+            throw "Invalid release tag '$tag'. Expected format like v0.1.0-windows.1."
+          }
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Record checked-out commit SHA
+        id: checkout-sha
+        shell: pwsh
+        run: echo "sha=$(git rev-parse HEAD)" >> $env:GITHUB_OUTPUT
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Install pinned Rust toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          cache-on-failure: true
+      - run: npm ci
+      - run: npm run prepare:runtime
+      - run: npm run lint
+      - run: npm run build
+      - run: npm run check:rust
+      - run: npm run test:rust
+      - run: npm run build:desktop:windows
+      - name: Assemble Windows release assets
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path artifacts/windows | Out-Null
+          $installer = Get-ChildItem -Path src-tauri/target/release/bundle/nsis -Filter *.exe | Select-Object -First 1
+          if (-not $installer) { throw "NSIS installer not found." }
+          Copy-Item $installer.FullName artifacts/windows/Coplayer-Windows-x86_64-setup.exe
+          Copy-Item docs/windows-proof.md artifacts/windows/README.md
+          Push-Location artifacts/windows
+          $files = @("Coplayer-Windows-x86_64-setup.exe", "README.md")
+          $lines = foreach ($file in $files) {
+            $hash = (Get-FileHash -Algorithm SHA256 -Path $file).Hash.ToLowerInvariant()
+            "$hash  $file"
+          }
+          Set-Content -Path SHA256SUMS -Value $lines -Encoding ascii
+          Pop-Location
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coplayer-windows-x86_64-${{ inputs.tag }}
+          path: artifacts/windows/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ inputs.tag }}".Trim()
+          $sha = "${{ steps.checkout-sha.outputs.sha }}"
+          $args = @(
+            "release", "create", $tag,
+            "artifacts/windows/Coplayer-Windows-x86_64-setup.exe",
+            "artifacts/windows/SHA256SUMS",
+            "artifacts/windows/README.md",
+            "--target", $sha,
+            "--title", "Coplayer $tag (Windows x86_64)",
+            "--notes", "Windows 10/11 (x86_64) per-user NSIS installer built from commit $sha with pinned Codex runtime 0.180.0. Verify SHA256SUMS before running and follow README.md for on-device verification."
+          )
+          if ("${{ inputs.prerelease }}" -eq "true") {
+            $args += "--prerelease"
+          }
+          if ("${{ inputs.draft }}" -eq "true") {
+            $args += "--draft"
+          }
+          gh @args

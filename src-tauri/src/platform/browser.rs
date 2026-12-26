@@ -1,5 +1,13 @@
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::{process::Stdio, time::Duration};
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use tokio::{process::Command, time::timeout};
+
+fn is_allowed_browser_url(url: &str) -> bool {
+    let valid_scheme = url.starts_with("https://") || url.starts_with("http://");
+
+    valid_scheme && !url.chars().any(char::is_control)
+}
 
 #[cfg(target_os = "linux")]
 fn host_browser_command(
@@ -46,12 +54,14 @@ fn host_browser_command(
 }
 
 pub async fn open_browser(url: &str) -> bool {
+    if !is_allowed_browser_url(url) {
+        return false;
+    }
+
     #[cfg(target_os = "linux")]
     let mut command = host_browser_command(std::env::vars_os());
     #[cfg(target_os = "macos")]
     let mut command = Command::new("/usr/bin/open");
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    return false;
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
@@ -65,6 +75,67 @@ pub async fn open_browser(url: &str) -> bool {
         timeout(Duration::from_secs(10), command.status())
             .await
             .is_ok_and(|result| result.is_ok_and(|status| status.success()))
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        let target = url.to_owned();
+
+        tokio::task::spawn_blocking(move || open_windows_browser(&target))
+            .await
+            .unwrap_or(false)
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    {
+        false
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn open_windows_browser(url: &str) -> bool {
+    use std::iter::once;
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+    let verb: Vec<u16> = std::ffi::OsStr::new("open")
+        .encode_wide()
+        .chain(once(0))
+        .collect();
+    let target: Vec<u16> = std::ffi::OsStr::new(url)
+        .encode_wide()
+        .chain(once(0))
+        .collect();
+
+    // ShellExecuteW returns a value > 32 on success without invoking cmd.exe.
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            target.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+
+    (result as usize) > 32
+}
+
+#[cfg(test)]
+mod url_tests {
+    use super::is_allowed_browser_url;
+
+    #[test]
+    fn browser_url_allows_only_http_and_https_without_control_chars() {
+        assert!(is_allowed_browser_url("https://auth.openai.com/oauth"));
+        assert!(is_allowed_browser_url("http://127.0.0.1:1455/callback"));
+        assert!(!is_allowed_browser_url(
+            "file:///C:/Windows/System32/calc.exe"
+        ));
+        assert!(!is_allowed_browser_url("cmd.exe /c calc"));
+        assert!(!is_allowed_browser_url("https://example.com/\nnewline"));
     }
 }
 

@@ -2,9 +2,11 @@ pub(crate) mod browser;
 pub(crate) mod capture;
 mod native;
 pub(crate) mod overlay;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 mod shortcuts;
 pub(crate) mod target;
+#[cfg(target_os = "windows")]
+mod windows;
 
 use crate::storage::{Attachment, Source, StorageState};
 use serde::{Deserialize, Serialize};
@@ -41,7 +43,7 @@ struct TargetState {
     selected: Option<WindowTarget>,
     auto_detected: bool,
     capture_mode: CaptureMode,
-    #[cfg(any(target_os = "macos", test))]
+    #[cfg(any(target_os = "macos", target_os = "windows", test))]
     previous_pid: Option<i32>,
 }
 
@@ -66,6 +68,8 @@ pub struct PlatformStatus {
     busy: bool,
     icon_visible: bool,
     shortcut_error: Option<String>,
+    panel_shortcut: &'static str,
+    capture_shortcut: &'static str,
 }
 
 struct OperationGuard<'a>(&'a AtomicBool);
@@ -124,9 +128,33 @@ pub async fn platform_status(app: AppHandle) -> Result<PlatformStatus, String> {
                 .lock()
                 .map_err(|e| e.to_string())?
                 .clone(),
+            panel_shortcut: panel_shortcut_label(),
+            capture_shortcut: capture_shortcut_label(),
         })
     })
     .await
+}
+
+fn panel_shortcut_label() -> &'static str {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    {
+        shortcuts::PANEL_SHORTCUT_LABEL
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        "Ctrl+Shift+Espaço"
+    }
+}
+
+fn capture_shortcut_label() -> &'static str {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    {
+        shortcuts::CAPTURE_SHORTCUT_LABEL
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        "Ctrl+Shift+9"
+    }
 }
 
 #[tauri::command]
@@ -135,7 +163,7 @@ pub async fn platform_request_permission() -> Result<(), String> {
 }
 
 pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     shortcuts::register(app)?;
     overlay::create_windows(app)
 }

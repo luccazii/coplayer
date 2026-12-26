@@ -24,6 +24,8 @@ export interface PlatformStatus {
   busy: boolean;
   iconVisible: boolean;
   shortcutError: string | null;
+  panelShortcut?: string;
+  captureShortcut?: string;
 }
 
 export const platformStatus = () => invoke<PlatformStatus>("platform_status");

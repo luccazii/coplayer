@@ -26,7 +26,12 @@ fn runtime_manifest() -> &'static RuntimeManifest {
     MANIFEST.get_or_init(|| {
         #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
         let manifest = include_str!("../../runtime-manifest.linux-x64.json");
-        #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+        #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+        let manifest = include_str!("../../runtime-manifest.win32-x64.json");
+        #[cfg(not(any(
+            all(target_os = "linux", target_arch = "x86_64"),
+            all(target_os = "windows", target_arch = "x86_64")
+        )))]
         let manifest = include_str!("../../runtime-manifest.json");
         serde_json::from_str(manifest).expect("invalid bundled runtime manifest")
     })
@@ -69,16 +74,25 @@ fn linux_runtime_directory(resources: &Path, product_name: &str) -> Result<PathB
     Ok(prefix.join("libexec").join(product_name))
 }
 
+const RUNTIME_RELATIVE_PATH: &str = if cfg!(target_os = "windows") {
+    "runtime/codex.exe"
+} else {
+    "runtime/codex"
+};
+
 fn runtime_path(app: &AppHandle) -> Result<PathBuf, String> {
     if !cfg!(any(
         all(target_os = "macos", target_arch = "aarch64"),
-        all(target_os = "linux", target_arch = "x86_64")
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "windows", target_arch = "x86_64")
     )) {
-        return Err("Runtime disponível somente para macOS ARM64 e Linux x86_64.".into());
+        return Err(
+            "Runtime disponível somente para macOS ARM64, Linux x86_64 e Windows x86_64.".into(),
+        );
     }
 
     let binary = if cfg!(debug_assertions) {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("runtime/codex")
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(RUNTIME_RELATIVE_PATH)
     } else {
         let resources = app
             .path()
@@ -86,7 +100,7 @@ fn runtime_path(app: &AppHandle) -> Result<PathBuf, String> {
             .map_err(|_| "Recursos do aplicativo indisponíveis.".to_string())?;
         #[cfg(target_os = "linux")]
         let resources = linux_runtime_directory(&resources, &app.package_info().name)?;
-        resources.join("runtime/codex")
+        resources.join(RUNTIME_RELATIVE_PATH)
     };
 
     let mut file = fs::File::open(&binary).map_err(|_| {
@@ -382,5 +396,27 @@ mod tests {
             macos_config["bundle"]["resources"]["runtime/codex"],
             "runtime/codex"
         );
+    }
+
+    #[test]
+    fn windows_runtime_location_matches_bundle_config() {
+        let (windows_config, _) = tauri::utils::config::parse::read_from(
+            tauri::utils::platform::Target::Windows,
+            Path::new(env!("CARGO_MANIFEST_DIR")),
+        )
+        .unwrap();
+        let _: tauri::utils::config::Config =
+            serde_json::from_value(windows_config.clone()).unwrap();
+        assert_eq!(windows_config["productName"], "Coplayer");
+        assert!(windows_config["bundle"]["resources"]["runtime/codex"].is_null());
+        assert_eq!(
+            windows_config["bundle"]["resources"]["runtime/codex.exe"],
+            "runtime/codex.exe"
+        );
+
+        let manifest: RuntimeManifest =
+            serde_json::from_str(include_str!("../../runtime-manifest.win32-x64.json")).unwrap();
+        assert_eq!(manifest.version, version());
+        assert_eq!(manifest.executable_sha256.len(), 64);
     }
 }

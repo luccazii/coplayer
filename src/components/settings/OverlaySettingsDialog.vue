@@ -145,6 +145,7 @@ defineExpose({ open, close });
         @close="close"
       />
       <KnowledgeSettings
+        :info="info"
         :desktop="desktop"
         :busy="busy"
         :run="run"

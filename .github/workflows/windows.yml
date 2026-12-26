@@ -1,0 +1,80 @@
+name: Windows x86_64 package
+
+on:
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-nsis:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (
+        github.event.issue.pull_request != null &&
+        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
+        (
+          github.event.comment.body == '/ci' ||
+          startsWith(github.event.comment.body, '/ci ')
+        )
+      )
+    concurrency:
+      group: windows-${{ github.event.issue.number || github.ref }}
+      cancel-in-progress: true
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'issue_comment' && format('refs/pull/{0}/head', github.event.issue.number) || '' }}
+          persist-credentials: false
+      - name: Record checked-out commit SHA
+        id: checkout-sha
+        shell: pwsh
+        run: echo "sha=$(git rev-parse HEAD)" >> $env:GITHUB_OUTPUT
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Install pinned Rust toolchain
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          cache-on-failure: true
+      - run: npm ci
+      - run: npm run prepare:runtime
+      - run: npm run lint
+      - run: npm run build
+      - run: npm run check:rust
+      - run: npm run test:rust
+      - run: npm run build:desktop:windows
+      - name: Assemble Windows test package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path artifacts/windows | Out-Null
+          $installer = Get-ChildItem -Path src-tauri/target/release/bundle/nsis -Filter *.exe | Select-Object -First 1
+          if (-not $installer) { throw "NSIS installer not found." }
+          Copy-Item $installer.FullName artifacts/windows/Coplayer-Windows-x86_64-setup.exe
+          Copy-Item docs/windows-proof.md artifacts/windows/README.md
+          Push-Location artifacts/windows
+          $files = @("Coplayer-Windows-x86_64-setup.exe", "README.md")
+          $lines = foreach ($file in $files) {
+            $hash = (Get-FileHash -Algorithm SHA256 -Path $file).Hash.ToLowerInvariant()
+            "$hash  $file"
+          }
+          Set-Content -Path SHA256SUMS -Value $lines -Encoding ascii
+          Pop-Location
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coplayer-windows-x86_64-${{ steps.checkout-sha.outputs.sha }}
+          path: artifacts/windows/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
