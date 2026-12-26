@@ -45,7 +45,7 @@ async function run(action: () => Promise<void>) {
     @lostpointercapture="origin = undefined"
     @click="($event.detail === 0 || !dragged) && run(openPanel)"
   >
-    <img src="/coplayer.png" alt="" width="38" height="38" draggable="false" />
+    <img src="/coplayer-floating.png" alt="" width="38" height="38" draggable="false" />
     <span v-if="error" role="alert">!</span>
   </button>
 </template>
@@ -71,7 +71,7 @@ img {
   pointer-events: none;
   filter: drop-shadow(0 1px 2px #0008);
 }
-button:hover img { filter: drop-shadow(0 0 2px #87d8ff); }
+button:hover img { filter: drop-shadow(0 1px 3px #000c); }
 [role="alert"] {
   position: absolute;
   right: 3px;
