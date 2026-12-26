@@ -63,6 +63,13 @@ async function overlay(t, handlers = {}, listen = async () => () => {}) {
     game_catalog: () => [{ ...builtin, knownDlcs: ["Sphere of Influence"] }, { ...custom, knownDlcs: [] }],
     get_attachment_policy: () => ({ maxAttachments: 4 }),
     campaign_workspace: () => workspace(),
+    knowledge_status: () => ({
+      enabled: false,
+      apiUrl: "",
+      tokenConfigured: false,
+      tokenSource: "none",
+      knownGames: [],
+    }),
     platform_status: () => ({ supported: true, permissionGranted: false, captureMode: "window" }),
     provider_status: () => provider,
     provider_start: () => provider,
@@ -845,4 +852,62 @@ test("custom configuration saves expansion tags without version or confirmation"
   assert.deepEqual(structuredClone(update), {
     campaignId: "a", gameVersion: "", activeDlcs: ["Norte"], dlcsConfirmed: false, noDlcsConfirmed: false,
   });
+});
+
+test("response card and history display retrieval status and fallback reason", async (t) => {
+  const fallback = {
+    status: "completed",
+    text: "Resposta normal",
+    model: "test",
+    detail: "Concluída",
+    retrievalStatus: "fallback",
+    retrievalDetail: "Sem base compatível com esta versão.",
+    retrievalSnapshotId: null,
+    retrievalEvidenceCount: 0,
+  };
+  const ui = await overlay(t, {
+    campaign_workspace: () => workspace("a", "", fallback),
+  });
+  assert.match(ui.get(".retrieval-note").textContent, /Sem base compatível com esta versão/);
+  await ui.click(".history-btn");
+  assert.match(ui.get(".retrieval-meta").textContent, /Sem base compatível com esta versão/);
+});
+
+test("knowledge settings save loopback url and test connection", async (t) => {
+  const saved = [];
+  let status = {
+    enabled: false,
+    apiUrl: "",
+    tokenConfigured: false,
+    tokenSource: "none",
+    knownGames: [],
+  };
+  const ui = await overlay(t, {
+    knowledge_status: () => status,
+    knowledge_save_settings(args) {
+      saved.push({ ...args });
+      status = { ...status, enabled: args.enabled, apiUrl: args.apiUrl };
+
+      return status;
+    },
+    knowledge_test_connection: () => ({
+      ok: true,
+      message: "Conexão validada: 2 jogo(s) com snapshot ativo.",
+      games: [
+        {
+          gameId: "victoria_3",
+          displayName: "Victoria 3",
+          capabilities: [],
+          releases: [{ version: "1.0", build: "", activeSnapshotId: 1, previousSnapshotId: null }],
+        },
+      ],
+    }),
+  });
+  await ui.click('[aria-label="Configurações do overlay"]');
+  await ui.click("#ov-knowledge-enabled");
+  await ui.input("#ov-knowledge-url", "http://127.0.0.1:8000");
+  await ui.click(".knowledge-card .primary-btn");
+  assert.deepEqual(saved, [{ enabled: true, apiUrl: "http://127.0.0.1:8000" }]);
+  await ui.click(".knowledge-card .action-row .secondary-btn");
+  assert.match(ui.get(".test-message").textContent, /Conexão validada/);
 });

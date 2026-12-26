@@ -47,13 +47,13 @@ pub fn app_quit(app: AppHandle) {
 }
 
 use crate::campaign::{ChatAnalysis, ChatSubmission, NewCampaign, SubmitMessage, Workspace};
+use crate::knowledge::{self, ConnectionTestResult, KnowledgeStatus};
 use crate::memory::{
     BranchCampaignInput, CorrectMemoryInput, UpdateCampaignConfiguration,
     validate_and_classify_proposals,
 };
 use crate::provider::{
-    AnalysisInput, AnalysisJob, ProviderState, StructuredParseOutcome, encode_analysis_input,
-    structured_analysis_schema,
+    AnalysisInput, AnalysisJob, ProviderState, StructuredParseOutcome, structured_analysis_schema,
 };
 use serde_json::json;
 use storage::StorageState;
@@ -189,6 +189,7 @@ pub async fn chat_send(
                 request,
                 evidence_map,
                 prepared_memory_revision,
+                retrieval,
             }) = prepared
             else {
                 return Ok(None);
@@ -199,16 +200,28 @@ pub async fn chat_send(
             let message_id = request.message_id.clone();
             let image_count = request.current.attachments.len()
                 + request.history_stats.included_historical_images;
-            let items = encode_analysis_input(&request);
+            let instructions = crate::game::compose_instructions(&request.game);
+            let memory_profile = &request.game.preset.memory;
+            let retrieval_app = storage_app.clone();
+            let retrieval_message_id = message_id.clone();
 
             Ok(Some(AnalysisJob {
                 request_id: message_id.clone(),
                 input: AnalysisInput::Structured {
-                    items,
+                    request: Box::new(request),
                     output_schema: structured_analysis_schema(),
                     image_count,
                 },
-                instructions: crate::game::compose_instructions(&request.game),
+                instructions,
+                retrieval: Some(retrieval),
+                on_retrieval: Some(Box::new(move |record| {
+                    retrieval_app
+                        .state::<StorageState>()
+                        .0
+                        .lock()
+                        .map_err(|e| e.to_string())?
+                        .record_retrieval(&retrieval_message_id, record)
+                })),
                 completion: Some(Box::new(move |result| {
                     let state = storage_app.state::<StorageState>();
                     let mut store = state.0.lock().map_err(|e| e.to_string())?;
@@ -224,7 +237,7 @@ pub async fn chat_send(
                             Some(StructuredParseOutcome::Valid { proposals, .. }) => {
                                 let existing = store.existing_campaign_facts(&campaign_id)?;
                                 match validate_and_classify_proposals(
-                                    &request.game.preset.memory,
+                                    memory_profile,
                                     proposals,
                                     &evidence_map,
                                     &existing,
@@ -323,9 +336,103 @@ pub async fn chat_analysis_status(
         result.status = progress.status;
         result.detail = progress.message;
         result.text = progress.text;
+        result.retrieval_status = progress.retrieval_status;
+        result.retrieval_detail = progress.retrieval_detail;
+        result.retrieval_snapshot_id = progress.retrieval_snapshot_id;
+        result.retrieval_evidence_count = progress.retrieval_evidence_count;
     }
 
     Ok(result)
+}
+
+#[tauri::command]
+pub fn knowledge_status(storage: State<'_, StorageState>) -> Result<KnowledgeStatus, String> {
+    let settings = storage
+        .0
+        .lock()
+        .map_err(|e| e.to_string())?
+        .knowledge_settings()?;
+
+    Ok(knowledge::build_status(settings))
+}
+
+#[tauri::command]
+pub fn knowledge_save_settings(
+    enabled: bool,
+    api_url: String,
+    storage: State<'_, StorageState>,
+) -> Result<KnowledgeStatus, String> {
+    let settings = storage
+        .0
+        .lock()
+        .map_err(|e| e.to_string())?
+        .save_knowledge_settings(enabled, &api_url)?;
+
+    Ok(knowledge::build_status(settings))
+}
+
+#[tauri::command]
+pub fn knowledge_save_token(
+    token: String,
+    storage: State<'_, StorageState>,
+) -> Result<KnowledgeStatus, String> {
+    knowledge::save_search_token(&token)?;
+    knowledge_status(storage)
+}
+
+#[tauri::command]
+pub fn knowledge_clear_token(storage: State<'_, StorageState>) -> Result<KnowledgeStatus, String> {
+    knowledge::clear_search_token()?;
+    knowledge_status(storage)
+}
+
+#[tauri::command]
+pub async fn knowledge_test_connection(
+    storage: State<'_, StorageState>,
+) -> Result<ConnectionTestResult, String> {
+    let settings = storage
+        .0
+        .lock()
+        .map_err(|e| e.to_string())?
+        .knowledge_settings()?;
+
+    if settings.api_url.trim().is_empty() {
+        return Ok(ConnectionTestResult {
+            ok: false,
+            message: "Informe e salve o endereço da API local antes de testar.".into(),
+            games: Vec::new(),
+        });
+    }
+
+    let Some((token, _)) = knowledge::resolve_search_token() else {
+        return Ok(ConnectionTestResult {
+            ok: false,
+            message: "Configure o token de busca no Keychain ou em COPLAYER_SEARCH_TOKEN.".into(),
+            games: Vec::new(),
+        });
+    };
+
+    match knowledge::client::fetch_games(&settings.api_url, &token).await {
+        Ok(games) => {
+            let count = games.len();
+            let message = if count == 0 {
+                "Conexão validada, mas nenhum jogo com snapshot ativo foi encontrado.".into()
+            } else {
+                format!("Conexão validada: {count} jogo(s) com snapshot ativo.")
+            };
+
+            Ok(ConnectionTestResult {
+                ok: true,
+                message,
+                games,
+            })
+        }
+        Err(message) => Ok(ConnectionTestResult {
+            ok: false,
+            message,
+            games: Vec::new(),
+        }),
+    }
 }
 
 #[tauri::command]

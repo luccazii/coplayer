@@ -143,4 +143,8 @@ pub struct ChatAnalysis {
     pub model: String,
     pub text: String,
     pub detail: String,
+    pub retrieval_status: String,
+    pub retrieval_detail: String,
+    pub retrieval_snapshot_id: Option<i64>,
+    pub retrieval_evidence_count: u32,
 }

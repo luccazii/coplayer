@@ -15,9 +15,7 @@ use std::{
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
-pub(crate) use structured::{
-    StructuredParseOutcome, encode_analysis_input, structured_analysis_schema,
-};
+pub(crate) use structured::{StructuredParseOutcome, structured_analysis_schema};
 use tauri::State;
 use tokio::sync::Mutex;
 
@@ -123,6 +121,7 @@ impl Inner {
 pub struct ProviderState {
     inner: Arc<Mutex<Inner>>,
     operation: Arc<Mutex<()>>,
+    cancel_notify: Arc<tokio::sync::Notify>,
 }
 
 fn identifier(prefix: &str) -> String {

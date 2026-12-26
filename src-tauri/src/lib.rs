@@ -1,6 +1,7 @@
 mod campaign;
 mod commands;
 mod game;
+mod knowledge;
 mod memory;
 mod platform;
 mod provider;
@@ -37,6 +38,11 @@ pub fn run() {
             commands::get_app_info,
             commands::app_quit,
             commands::game_catalog,
+            commands::knowledge_status,
+            commands::knowledge_save_settings,
+            commands::knowledge_save_token,
+            commands::knowledge_clear_token,
+            commands::knowledge_test_connection,
             commands::campaign_workspace,
             commands::campaign_create,
             commands::campaign_select,

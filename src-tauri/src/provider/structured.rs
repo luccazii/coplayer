@@ -1,3 +1,4 @@
+use crate::knowledge::client::ApprovedEvidence;
 use crate::memory::{AnalysisRequest, RawMemoryProposal, SCHEMA_VERSION};
 use serde_json::{Value, json};
 
@@ -138,7 +139,16 @@ fn configuration_block(
 
 /// Encode historical exchanges (player text + historical images + reply, oldest first)
 /// followed by the current request and its images for `turn/start` `input`.
+#[cfg_attr(not(test), expect(dead_code))]
 pub fn encode_analysis_input(request: &AnalysisRequest) -> Vec<Value> {
+    encode_analysis_input_with_evidence(request, None)
+}
+
+/// Encode the structured analysis input with optional approved knowledge-base evidence.
+pub fn encode_analysis_input_with_evidence(
+    request: &AnalysisRequest,
+    evidence: Option<&ApprovedEvidence>,
+) -> Vec<Value> {
     let mut items = Vec::new();
 
     for exchange in &request.history {
@@ -191,7 +201,7 @@ pub fn encode_analysis_input(request: &AnalysisRequest) -> Vec<Value> {
         .map(|img| json!({ "attachmentId": img.id, "name": img.name }))
         .collect();
 
-    let current_block = json!({
+    let mut current_block = json!({
         "role": "current_request",
         "playerConfirmedConfiguration": configuration_block(&request.game,&request.configuration),
         "campaignContext": request.campaign_context,
@@ -203,6 +213,12 @@ pub fn encode_analysis_input(request: &AnalysisRequest) -> Vec<Value> {
             "playerMessage": request.current.text,
         }
     });
+    if let Some(evidence) = evidence
+        && let Some(object) = current_block.as_object_mut()
+        && let Ok(encoded) = serde_json::to_value(evidence)
+    {
+        object.insert("knowledgeBaseEvidence".into(), encoded);
+    }
     items.push(json!({
         "type": "text",
         "text": current_block.to_string(),

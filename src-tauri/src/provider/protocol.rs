@@ -16,6 +16,10 @@ pub struct Analysis {
     pub model: String,
     pub image_count: usize,
     pub cancel_requested: bool,
+    pub retrieval_status: String,
+    pub retrieval_detail: String,
+    pub retrieval_snapshot_id: Option<i64>,
+    pub retrieval_evidence_count: u32,
     #[serde(skip)]
     pub scoped_to_chat: bool,
     #[serde(skip)]

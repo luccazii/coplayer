@@ -493,7 +493,7 @@ fn v1_migration_preserves_attachment_files_and_is_atomic() {
             .connection
             .pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))
             .unwrap(),
-        6
+        7
     );
 }
 
@@ -1011,6 +1011,7 @@ fn v4_migration_preserves_local_messages_without_creating_analysis_jobs() {
              DROP TABLE campaign_items;
              DROP TABLE campaign_memory_commits;
              DROP TABLE campaign_memory_state;
+             DROP TABLE knowledge_settings;
              DROP TABLE chat_analyses;
              PRAGMA user_version = 3;",
         )
@@ -1801,4 +1802,98 @@ fn custom_game_survives_configuration_changes_reopen_and_branch_override() {
         assert_eq!(campaign.game.process_hint.as_deref(), Some("ExampleApp"));
     }
     assert!(!ws.configuration.unwrap().dlcs_confirmed);
+}
+
+#[test]
+fn v7_knowledge_settings_and_retrieval_records_persist_and_map_games() {
+    let directory = TestDirectory::new();
+    let message_id = {
+        let mut store = directory.open();
+        assert!(store.save_knowledge_settings(true, "").is_err());
+        assert!(
+            store
+                .save_knowledge_settings(true, "http://example.org:8000")
+                .is_err()
+        );
+        let saved = store
+            .save_knowledge_settings(true, "http://localhost:8000/")
+            .unwrap();
+        assert!(saved.enabled);
+        assert_eq!(saved.api_url, "http://127.0.0.1:8000");
+
+        store.create_campaign(campaign_input("Brasil")).unwrap();
+        let target = store.selected_draft().unwrap();
+        let prepared = store
+            .prepare_chat_analysis(
+                submission(&target, 0, "Quanto custa a ferrovia?", &[]),
+                "model",
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(prepared.retrieval.game_id.as_deref(), Some("victoria_3"));
+
+        let record = crate::knowledge::RetrievalRecord {
+            status: "attached".into(),
+            detail: "1 evidência(s) da base (snapshot #3, v1.15.0) enviadas ao ChatGPT.".into(),
+            snapshot_id: Some(3),
+            evidence_count: 1,
+        };
+        store
+            .record_retrieval(&prepared.request.message_id, &record)
+            .unwrap();
+        store
+            .finish_chat_analysis(
+                &prepared.request.message_id,
+                "completed",
+                "Resposta com base.",
+                "Ok",
+            )
+            .unwrap();
+
+        let custom_frontier = crate::campaign::NewCampaign {
+            game: crate::game::GameSelection::Custom {
+                custom_name: "Frontier Ledger".into(),
+                process_hint: None,
+            },
+            name: "Isolamento".into(),
+            game_version: "1.0".into(),
+            active_dlcs: vec![],
+            dlcs_confirmed: false,
+            no_dlcs_confirmed: false,
+        };
+        store.create_campaign(custom_frontier).unwrap();
+        let fl_target = store.selected_draft().unwrap();
+        let fl_prepared = store
+            .prepare_chat_analysis(
+                submission(&fl_target, 0, "Quanto custa a ferrovia?", &[]),
+                "model",
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            fl_prepared.retrieval.game_id.as_deref(),
+            Some("frontier_ledger")
+        );
+
+        prepared.request.message_id
+    };
+
+    let store = directory.open();
+    let settings = store.knowledge_settings().unwrap();
+    assert!(settings.enabled);
+    assert_eq!(settings.api_url, "http://127.0.0.1:8000");
+
+    let campaigns = store.workspace().unwrap().campaigns;
+    let brasil = campaigns.iter().find(|c| c.name == "Brasil").unwrap();
+    let state = store.select_campaign(&brasil.id).unwrap();
+    let message = state
+        .messages
+        .iter()
+        .find(|item| item.id == message_id)
+        .unwrap();
+    let analysis = message.analysis.as_ref().unwrap();
+    assert_eq!(analysis.retrieval_status, "attached");
+    assert_eq!(analysis.retrieval_snapshot_id, Some(3));
+    assert_eq!(analysis.retrieval_evidence_count, 1);
+    assert!(analysis.retrieval_detail.contains("enviadas ao ChatGPT"));
 }
