@@ -26,9 +26,12 @@ export interface PlatformStatus {
   shortcutError: string | null;
   panelShortcut?: string;
   captureShortcut?: string;
+  captureShortcutCustom?: boolean;
 }
 
 export const platformStatus = () => invoke<PlatformStatus>("platform_status");
+export const setCaptureShortcut = (shortcut: string | null) =>
+  invoke<string>("platform_set_capture_shortcut", { shortcut });
 export const requestScreenPermission = () => invoke<void>("platform_request_permission");
 export const listCaptureWindows = () => invoke<WindowTarget[]>("platform_list_windows");
 export const selectCaptureWindow = (target: WindowTarget) =>

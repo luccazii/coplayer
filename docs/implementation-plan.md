@@ -86,6 +86,12 @@ Testes automatizados focam regras e contratos; simuladores servem a cenários de
 
 ## Registro de execução
 
+### Custom capture shortcut (2026-12-26)
+
+- **Scope:** Settings → Captura e overlay now lets the player record a custom global shortcut for taking screenshots, cancel with Esc, validate the combination, and restore the default (`⌘⇧9` on macOS, `Ctrl+Shift+9` on Windows). The panel shortcut and combinations without Ctrl/⌘/Alt remain rejected.
+- **Contracts:** `platform_status` reports `captureShortcut` and `captureShortcutCustom`. `platform_set_capture_shortcut` validates, unregisters the previous shortcut, registers the new global shortcut with rollback when the OS refuses it, and persists the normalized accelerator in SQLite migration v8 (`app_settings`). Startup restores the saved shortcut and falls back to the default with a visible warning when it is unavailable. Shortcut labels refresh in the capture tooltip and settings.
+- **Verification:** `npm run check`, `npm run build`, `npm run test:rust` (**96 tests**), `npm run test:overlay` (**41 tests**, including record, Esc cancel, modifier validation, save error and restore default), `node --test scripts/test-markdown.mjs` and `npm run build:desktop` passed. An isolated debug bundle (`dev.coplayer.shortcutcheck`) started, created schema v8, persisted `shift+super+KeyP` in `app_settings`, and relaunched with that preference without crashing; the temporary data directory was removed. Interactive UI inspection and physical-key validation of a newly recorded shortcut remain pending before release.
+
 ### Multi-game campaigns (G1–G5)
 
 - Based on `feat/campaign-memory` at `2d6ec84`. G1–G4 add the Rust catalog and game-specific memory, SQLite v6, structured analysis context, campaign-aware macOS targeting and Portuguese campaign forms. Victoria 3 is the only built-in preset. Custom games have optional version, expansion tags and application hint. See [core contracts](core-contracts.md#game-identity-and-configuration-g1g5).

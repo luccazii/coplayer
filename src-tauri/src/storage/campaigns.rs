@@ -401,4 +401,30 @@ impl Store {
             api_url: normalized_url,
         })
     }
+
+    pub fn capture_shortcut(&self) -> Result<Option<String>, String> {
+        self.connection
+            .query_row(
+                "SELECT capture_shortcut FROM app_settings WHERE singleton = 1",
+                [],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()
+            .map_err(failure)
+            .map(Option::flatten)
+            .map(|value| value.filter(|shortcut| !shortcut.is_empty()))
+    }
+
+    pub fn save_capture_shortcut(&mut self, shortcut: Option<&str>) -> Result<(), String> {
+        self.connection
+            .execute(
+                "INSERT INTO app_settings (singleton, capture_shortcut)
+                 VALUES (1, ?1)
+                 ON CONFLICT(singleton) DO UPDATE SET capture_shortcut = excluded.capture_shortcut",
+                [shortcut],
+            )
+            .map_err(failure)?;
+
+        Ok(())
+    }
 }
