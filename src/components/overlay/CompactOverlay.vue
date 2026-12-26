@@ -184,7 +184,7 @@ async function handleCameraClick() {
   }
 
   if (!canCaptureNow.value) {
-    settingsDialog.value?.open("settings");
+    settingsDialog.value?.open();
     return;
   }
 
@@ -365,7 +365,7 @@ onUnmounted(() => {
       :camera-tooltip="cameraTooltip"
       :provider="provider"
       :active-model-name="activeModelName"
-      @open-settings="settingsDialog?.open('settings')"
+      @open-settings="settingsDialog?.open()"
       @open-memory="memoryDialog?.open('summary')"
       @edit-configuration="memoryDialog?.open('config')"
       @create-campaign="openCampaignForm"
