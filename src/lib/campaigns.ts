@@ -241,6 +241,8 @@ export const chatSaveDraft = (campaignId: string, chatId: string, revision: numb
   invoke<Workspace>("chat_save_draft", { campaignId, chatId, revision, draft });
 
 export const chatCapture = (target: DraftTarget) => invoke<Attachment>("chat_capture", { target });
+export const chatPasteClipboardImage = (target: DraftTarget) =>
+  invoke<Workspace | null>("chat_paste_clipboard_image", { target });
 export const chatRemoveAttachment = (target: DraftTarget, id: string) => invoke<Workspace>("chat_remove_attachment", { target, id });
 export const chatSubmitMessage = (input: SubmitMessage) =>
   invoke<Workspace>("chat_submit_message", { input });

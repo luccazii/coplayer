@@ -26,6 +26,7 @@ const props = defineProps<Props>();
 const draft = defineModel<string>("draft", { required: true });
 const emit = defineEmits<{
   capture: [];
+  pasteImage: [];
   preview: [image: Attachment];
   remove: [id: string];
   save: [];
@@ -82,13 +83,21 @@ async function pasteFromClipboard() {
   if (!field || field.disabled) return;
 
   pastePending = true;
+  let text: string;
   try {
-    applyPasteText(await readClipboardText());
+    text = await readClipboardText();
   } catch {
-    // Empty or unavailable clipboards leave the draft untouched.
+    text = "";
   } finally {
     pastePending = false;
   }
+
+  if (text) {
+    applyPasteText(text);
+    return;
+  }
+
+  emit("pasteImage");
 }
 
 function clampMenuPosition(position: number, maximum: number): number {
@@ -116,11 +125,28 @@ function pasteFromMenu() {
   void pasteFromClipboard();
 }
 
-function onComposerPaste(event: ClipboardEvent) {
-  const text = event.clipboardData?.getData("text/plain");
-  if (!text || !applyPasteText(text)) return;
+function hasClipboardImage(data: DataTransfer | null | undefined): boolean {
+  if (!data) return false;
 
-  event.preventDefault();
+  const items = Array.from(data.items);
+  const hasItem = items.some((item) => item.kind === "file" && item.type.startsWith("image/"));
+  if (hasItem) return true;
+
+  return Array.from(data.files).some((file) => file.type.startsWith("image/"));
+}
+
+function onComposerPaste(event: ClipboardEvent) {
+  const data = event.clipboardData;
+  const text = data?.getData("text/plain") ?? "";
+  if (text && applyPasteText(text)) {
+    event.preventDefault();
+    return;
+  }
+
+  if (!text && hasClipboardImage(data)) {
+    event.preventDefault();
+    emit("pasteImage");
+  }
 }
 
 function onWindowPointerDown(event: PointerEvent) {

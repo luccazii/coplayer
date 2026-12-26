@@ -13,6 +13,7 @@ import {
   chatCancelAnalysis,
   chatCreate,
   chatMessageAttachments,
+  chatPasteClipboardImage,
   chatRemoveAttachment,
   chatSelect,
   chatSend,
@@ -199,6 +200,31 @@ async function removeAttachment(id: string) {
 
   applyWorkspace(await chatRemoveAttachment(target.value, id), true);
   notice.value = "Anexo removido do rascunho e do armazenamento local.";
+}
+
+async function pasteClipboardImage() {
+  const origin = target.value;
+  if (!origin) return;
+
+  await run(async () => {
+    const next = await chatPasteClipboardImage(origin);
+    if (!next) return;
+
+    const current = target.value;
+    if (
+      current && current.campaignId === origin.campaignId &&
+      current.chatId === origin.chatId && current.generation === origin.generation
+    ) {
+      applyWorkspace(next, true);
+      notice.value = "Imagem colada adicionada ao rascunho. Nenhuma análise foi iniciada.";
+      return;
+    }
+
+    notice.value = "Imagem colada salva no chat de origem. A conversa atual não foi alterada.";
+  });
+
+  await nextTick();
+  composer.value?.focus();
 }
 
 async function submitMessage(sendToProvider: boolean) {
@@ -428,6 +454,7 @@ onUnmounted(() => {
         :can-send="canSend"
         :provider-starting="provider?.runtime === 'starting'"
         @capture="handleCameraClick"
+        @paste-image="pasteClipboardImage"
         @preview="previewDialog?.openPreview($event)"
         @remove="(id) => run(() => removeAttachment(id))"
         @save="run(saveDraftWithNotice)"

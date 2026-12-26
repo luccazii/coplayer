@@ -84,6 +84,7 @@ async function overlay(t, handlers = {}, listen = async () => () => {}, options 
     }),
     platform_status: () => ({ supported: true, permissionGranted: false, captureMode: "window" }),
     clipboard_read_text: () => "",
+    chat_paste_clipboard_image: () => null,
     provider_status: () => provider,
     provider_start: () => provider,
     platform_list_windows: () => [],
@@ -1082,6 +1083,97 @@ test("native paste events replace the selected text through the composer path", 
   assert.equal(event.defaultPrevented, true);
   assert.equal(field.value, "aXc");
   assert.equal(field.selectionStart, 2);
+});
+
+const pastedImage = {
+  id: "pasted",
+  name: "Imagem colada",
+  mime: "image/png",
+  bytes: 68,
+  width: 12,
+  height: 8,
+  createdAtMs: 1,
+  available: true,
+  previewDataUrl: "data:image/png;base64,AA==",
+};
+function workspaceWithPastedImage() {
+  const next = workspace();
+  next.attachments.push(pastedImage);
+
+  return next;
+}
+
+test("Ctrl+V adds a clipboard image as a draft attachment when there is no text", async (t) => {
+  let pastedTarget;
+  const ui = await overlay(t, {
+    clipboard_read_text: () => "",
+    chat_paste_clipboard_image({ target }) {
+      pastedTarget = target;
+
+      return workspaceWithPastedImage();
+    },
+  });
+  const field = ui.get(composer);
+  keydown(field, { key: "v", ctrlKey: true });
+  await flush();
+  await flush();
+  assert.deepEqual({ ...pastedTarget }, draftTarget);
+  assert.equal(ui.get(".capture-chip .chip-label").textContent.trim(), "Captura 1");
+  assert.match(ui.get(".response-card-notice").textContent, /Imagem colada adicionada/);
+  assert.equal(field.ownerDocument.activeElement, field);
+});
+
+test("right-click Colar adds a clipboard image to the draft", async (t) => {
+  const ui = await overlay(t, {
+    clipboard_read_text: () => "",
+    chat_paste_clipboard_image: () => workspaceWithPastedImage(),
+  });
+  const field = ui.get(composer);
+  contextmenu(field, { clientX: 100, clientY: 100, button: 2 });
+  await flush();
+  await ui.click(".composer-context-menu .context-menu-item");
+  await flush();
+  await flush();
+  assert.equal(ui.get(".capture-chip .chip-label").textContent.trim(), "Captura 1");
+  assert.ok(ui.calls.includes("chat_paste_clipboard_image"));
+});
+
+test("native paste events with image data add the clipboard image", async (t) => {
+  const ui = await overlay(t, {
+    chat_paste_clipboard_image: () => workspaceWithPastedImage(),
+  });
+  const field = ui.get(composer);
+  const view = field.ownerDocument.defaultView;
+  const event = new view.Event("paste", { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "clipboardData", {
+    value: {
+      getData: () => "",
+      items: [{ kind: "file", type: "image/png" }],
+      files: [],
+    },
+  });
+  field.dispatchEvent(event);
+  await flush();
+  await flush();
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(ui.get(".capture-chip .chip-label").textContent.trim(), "Captura 1");
+});
+
+test("image paste failures remain visible to the player", async (t) => {
+  const ui = await overlay(t, {
+    clipboard_read_text: () => "",
+    chat_paste_clipboard_image() {
+      throw Error("São permitidos até 4 anexos; remova um antes de continuar.");
+    },
+  });
+  const field = ui.get(composer);
+  keydown(field, { key: "v", ctrlKey: true });
+  await flush();
+  await flush();
+  assert.match(
+    ui.get('[role="alert"]').textContent,
+    /São permitidos até 4 anexos/,
+  );
 });
 
 test("Escape closes the paste menu without hiding the overlay", async (t) => {
