@@ -6,8 +6,6 @@ import type { KnowledgeStatus } from "../../lib/knowledge";
 import { listCaptureWindows, type PlatformStatus, type WindowTarget } from "../../lib/platform";
 import type { ProviderStatus } from "../../lib/provider";
 import OverlayIcons from "../overlay/OverlayIcons.vue";
-import PlatformProof from "../proofs/PlatformProof.vue";
-import ProviderProof from "../proofs/ProviderProof.vue";
 import CaptureSettings from "./CaptureSettings.vue";
 import KnowledgeSettings from "./KnowledgeSettings.vue";
 import SubscriptionSettings from "./SubscriptionSettings.vue";
@@ -32,7 +30,6 @@ const emit = defineEmits<{
 }>();
 
 const dialog = ref<HTMLDialogElement | null>(null);
-const activeTab = ref<"settings" | "proofs">("settings");
 const windows = ref<WindowTarget[]>([]);
 const busy = ref(false);
 const error = ref("");
@@ -53,8 +50,7 @@ async function run(action: () => Promise<unknown>) {
   }
 }
 
-async function open(tab: "settings" | "proofs" = "settings") {
-  activeTab.value = tab;
+async function open() {
   error.value = "";
   dialog.value?.showModal();
 
@@ -103,28 +99,9 @@ defineExpose({ open, close });
       </button>
     </div>
 
-    <nav class="tab-bar" aria-label="Seções de configuração">
-      <button
-        type="button"
-        class="tab-btn"
-        :aria-pressed="activeTab === 'settings'"
-        @click="activeTab = 'settings'"
-      >
-        Assinatura e captura
-      </button>
-      <button
-        type="button"
-        class="tab-btn"
-        :aria-pressed="activeTab === 'proofs'"
-        @click="activeTab = 'proofs'"
-      >
-        Provas técnicas (0.2 / 0.3)
-      </button>
-    </nav>
-
     <p v-if="error" role="alert" class="dialog-error">{{ error }}</p>
 
-    <div v-if="activeTab === 'settings'" class="settings-grid">
+    <div class="settings-grid">
       <SubscriptionSettings
         :desktop="desktop"
         :busy="busy"
@@ -152,11 +129,6 @@ defineExpose({ open, close });
         :knowledge="knowledge"
         @refresh-knowledge="emit('refreshKnowledge')"
       />
-    </div>
-
-    <div v-else class="proofs-stack">
-      <ProviderProof />
-      <PlatformProof />
     </div>
 
     <div class="dialog-footer">
@@ -218,32 +190,9 @@ h1 {
   font-size: 20px;
   font-weight: 600;
 }
-.tab-bar {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.tab-btn {
-  padding: 8px 14px;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.04);
-  color: #c7d5dc;
-  font-size: 12px;
-}
-.tab-btn[aria-pressed="true"] {
-  border-color: rgba(56, 189, 248, 0.55);
-  background: rgba(45, 168, 255, 0.18);
-  color: #f1f5f7;
-}
 .settings-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-  gap: 14px;
-}
-.proofs-stack {
-  display: flex;
-  flex-direction: column;
   gap: 14px;
 }
 .dialog-footer {
