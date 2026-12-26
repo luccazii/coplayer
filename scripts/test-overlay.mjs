@@ -492,6 +492,14 @@ async function pressKey(ui, key, element = ui.get(".overlay-stage")) {
   await flush();
 }
 
+function shortcutKey(node, init) {
+  const { KeyboardEvent } = node.ownerDocument.defaultView;
+  const event = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+  node.dispatchEvent(event);
+
+  return event;
+}
+
 test("panel shortcuts preserve the composer and Escape dismisses the top layer first", async (t) => {
   const ui = await overlay(t, { platform_hide_overlay: () => {} });
   await ui.input(composer, "unsaved");
@@ -601,6 +609,84 @@ test("capture settings preserve window identity and refresh the display warning"
   await ui.click(".mode-btn:last-child");
   assert.equal(mode, "display");
   assert.match(ui.get(".privacy-warning").textContent, /Monitor inteiro/);
+});
+
+test("capture shortcut can be recorded, cancelled, validated, saved and restored", async (t) => {
+  const updates = [];
+  let rejectNext = false;
+  let platform = {
+    supported: true,
+    permissionGranted: true,
+    captureMode: "window",
+    panelShortcut: "⌘⇧Espaço",
+    captureShortcut: "⌘⇧9",
+    captureShortcutCustom: false,
+  };
+  const ui = await overlay(t, {
+    platform_status: () => platform,
+    platform_set_capture_shortcut({ shortcut }) {
+      updates.push(shortcut);
+
+      if (rejectNext) return Promise.reject("Não foi possível registrar atalho em uso.");
+
+      if (shortcut === null) {
+        platform = { ...platform, captureShortcut: "⌘⇧9", captureShortcutCustom: false };
+
+        return "⌘⇧9";
+      }
+
+      platform = { ...platform, captureShortcut: "⌘⇧P", captureShortcutCustom: true };
+
+      return "⌘⇧P";
+    },
+  });
+  await ui.click('[aria-label="Configurações do overlay"]');
+  assert.equal(ui.get("#ov-capture-shortcut").textContent, "⌘⇧9");
+  await ui.click("#ov-capture-shortcut-edit");
+  assert.equal(ui.get("#ov-capture-shortcut").textContent, "Pressione…");
+  shortcutKey(ui.get(".settings-dialog"), { key: "Escape", code: "Escape" });
+  await flush();
+  assert.ok(ui.get("#ov-capture-shortcut-edit"));
+  assert.deepEqual(updates, []);
+
+  await ui.click("#ov-capture-shortcut-edit");
+  shortcutKey(ui.get(".settings-dialog"), { key: "Shift", code: "ShiftLeft", shiftKey: true });
+  await flush();
+  assert.ok(ui.get("#ov-capture-shortcut-cancel"));
+  shortcutKey(ui.get(".settings-dialog"), { key: "P", code: "KeyP", shiftKey: true });
+  await flush();
+  assert.match(ui.get(".shortcut-editor [role=alert]").textContent, /Ctrl/);
+  assert.deepEqual(updates, []);
+
+  shortcutKey(ui.get(".settings-dialog"), {
+    key: "P",
+    code: "KeyP",
+    metaKey: true,
+    shiftKey: true,
+  });
+  await flush();
+  await flush();
+  assert.deepEqual(updates, ["shift+super+KeyP"]);
+  assert.equal(ui.get("#ov-capture-shortcut").textContent, "⌘⇧P");
+  assert.ok(ui.get("#ov-capture-shortcut-reset"));
+
+  rejectNext = true;
+  await ui.click("#ov-capture-shortcut-edit");
+  shortcutKey(ui.get(".settings-dialog"), { key: "K", code: "KeyK", altKey: true });
+  await flush();
+  await flush();
+  assert.match(ui.get(".shortcut-editor [role=alert]").textContent, /em uso/);
+  assert.equal(ui.get("#ov-capture-shortcut").textContent, "⌘⇧P");
+  rejectNext = false;
+
+  await ui.click("#ov-capture-shortcut-reset");
+  await flush();
+  assert.deepEqual(updates, ["shift+super+KeyP", "alt+KeyK", null]);
+  assert.equal(ui.get("#ov-capture-shortcut").textContent, "⌘⇧9");
+  assert.equal(
+    ui.get("#ov-capture-shortcut").ownerDocument.querySelector("#ov-capture-shortcut-reset"),
+    null,
+  );
 });
 
 function memoryFixture(campaignId = "a") {

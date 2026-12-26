@@ -493,7 +493,7 @@ fn v1_migration_preserves_attachment_files_and_is_atomic() {
             .connection
             .pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))
             .unwrap(),
-        7
+        8
     );
 }
 
@@ -1011,6 +1011,7 @@ fn v4_migration_preserves_local_messages_without_creating_analysis_jobs() {
              DROP TABLE campaign_items;
              DROP TABLE campaign_memory_commits;
              DROP TABLE campaign_memory_state;
+             DROP TABLE app_settings;
              DROP TABLE knowledge_settings;
              DROP TABLE chat_analyses;
              PRAGMA user_version = 3;",
@@ -1896,4 +1897,77 @@ fn v7_knowledge_settings_and_retrieval_records_persist_and_map_games() {
     assert_eq!(analysis.retrieval_snapshot_id, Some(3));
     assert_eq!(analysis.retrieval_evidence_count, 1);
     assert!(analysis.retrieval_detail.contains("enviadas ao ChatGPT"));
+}
+
+#[test]
+fn v8_capture_shortcut_setting_persists_and_migration_preserves_v7_data() {
+    let directory = TestDirectory::new();
+    private_directory(&directory.0).unwrap();
+    let database = directory.0.join("coplayer.sqlite3");
+    {
+        let connection = Connection::open(&database).unwrap();
+        for schema in [
+            include_str!("schema.sql"),
+            include_str!("campaigns.sql"),
+            include_str!("messages.sql"),
+            include_str!("analyses.sql"),
+            include_str!("memory.sql"),
+            include_str!("knowledge.sql"),
+        ] {
+            connection.execute_batch(schema).unwrap();
+        }
+        connection
+            .execute_batch(
+                "INSERT INTO knowledge_settings (singleton, enabled, api_url)
+                 VALUES (1, 1, 'http://127.0.0.1:8000');
+                 CREATE TABLE app_settings (collision TEXT);",
+            )
+            .unwrap();
+    }
+
+    assert!(Store::open(&directory.0).is_err());
+    {
+        let connection = Connection::open(&database).unwrap();
+        assert_eq!(
+            connection
+                .pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))
+                .unwrap(),
+            7
+        );
+        connection
+            .execute_batch("DROP TABLE app_settings;")
+            .unwrap();
+    }
+
+    let store = directory.open();
+    assert!(store.knowledge_settings().unwrap().enabled);
+    assert_eq!(store.capture_shortcut().unwrap(), None);
+    assert_eq!(
+        store
+            .connection
+            .pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))
+            .unwrap(),
+        8
+    );
+    drop(store);
+
+    let mut store = directory.open();
+    store
+        .save_capture_shortcut(Some("shift+super+KeyP"))
+        .unwrap();
+    drop(store);
+
+    let store = directory.open();
+    assert_eq!(
+        store.capture_shortcut().unwrap().as_deref(),
+        Some("shift+super+KeyP")
+    );
+    drop(store);
+
+    let mut store = directory.open();
+    store.save_capture_shortcut(None).unwrap();
+    drop(store);
+
+    let store = directory.open();
+    assert_eq!(store.capture_shortcut().unwrap(), None);
 }

@@ -77,6 +77,8 @@ A migração v3 acrescenta `draft_generation` ao chat, `owner_chat_id`/`message_
 
 Atalho ⌘⇧9 agora sempre captura para o chat selecionado, inclusive com outra aba aberta. Sem campanha/chat ele falha sem guardar uma imagem sem destino. A prova 0.3 continua capturando somente para sua coleção pelo botão próprio. Seleção da janela nativa continua efêmera por identidade ID/PID; após reiniciar é necessário selecionar a janela novamente.
 
+- **Custom capture shortcut (SQLite v8):** `app_settings` stores one optional normalized `capture_shortcut` accelerator; `NULL` means the platform default. `platform_status` returns `captureShortcut` and `captureShortcutCustom`. `platform_set_capture_shortcut` accepts a canonical accelerator or `null` to restore the default, requires Ctrl/⌘/Alt with a single key and a combination different from the panel shortcut, dynamically swaps the registered global shortcut with rollback on OS refusal, and persists only after registration succeeds. Startup restores the saved accelerator or falls back to the default with `shortcutError` populated.
+
 
 O bundle macOS agora usa assinatura ad hoc explícita (`bundle.macOS.signingIdentity="-"`), conforme a [configuração oficial do Tauri](https://v2.tauri.app/distribute/sign/macos/#ad-hoc-signing). `verify:bundle` também verifica assinatura estrita, identificador `dev.coplayer.desktop`, vínculo do Info.plist e selo dos recursos, preservando o hash oficial do runtime. É um pacote local sem certificado Apple/notarização; autorizações do macOS podem precisar ser renovadas após rebuild. Uma assinatura válida não comprova autorização de captura.
 

@@ -64,6 +64,7 @@ pub fn run() {
             platform::clipboard::chat_paste_clipboard_image,
             commands::get_attachment_policy,
             platform::platform_status,
+            platform::platform_set_capture_shortcut,
             platform::platform_request_permission,
             platform::target::platform_list_windows,
             platform::target::platform_select_window,

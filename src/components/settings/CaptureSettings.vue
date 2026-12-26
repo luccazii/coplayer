@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { AppInfo } from "../../lib/desktop";
 import {
   autoDetectCaptureTarget,
@@ -7,12 +7,14 @@ import {
   requestScreenPermission,
   selectCaptureWindow,
   setCaptureMode,
+  setCaptureShortcut,
   setIconVisible,
   togglePanel,
   type CaptureMode,
   type PlatformStatus,
   type WindowTarget,
 } from "../../lib/platform";
+import { isModifierShortcutEvent, shortcutAccelerator } from "../../lib/shortcuts";
 
 interface Props {
   desktop: boolean;
@@ -29,6 +31,11 @@ const emit = defineEmits<{
 }>();
 const windows = defineModel<WindowTarget[]>("windows", { required: true });
 const selectedKey = ref("");
+const root = ref<HTMLElement | null>(null);
+const recordingShortcut = ref(false);
+const savingShortcut = ref(false);
+const shortcutMessage = ref("");
+let settingsDialog: HTMLDialogElement | null = null;
 
 const permissionLabel = computed(() => {
   if (!props.desktop) return "Prévia web";
@@ -106,10 +113,81 @@ async function detectTarget() {
   await autoDetectCaptureTarget();
   await refreshWindows();
 }
+
+function stopRecording() {
+  if (!recordingShortcut.value) return;
+
+  recordingShortcut.value = false;
+  window.removeEventListener("keydown", onShortcutKeydown, true);
+}
+
+function startRecording() {
+  shortcutMessage.value = "";
+  if (!recordingShortcut.value) window.addEventListener("keydown", onShortcutKeydown, true);
+  recordingShortcut.value = true;
+}
+
+function cancelRecording() {
+  stopRecording();
+  shortcutMessage.value = "";
+}
+
+async function saveShortcut(accelerator: string | null) {
+  if (savingShortcut.value || props.busy) return;
+
+  savingShortcut.value = true;
+  shortcutMessage.value = "";
+
+  try {
+    await setCaptureShortcut(accelerator);
+    emit("refreshPlatform");
+  } catch (cause) {
+    shortcutMessage.value = String(cause);
+  } finally {
+    savingShortcut.value = false;
+  }
+}
+
+function onShortcutKeydown(event: KeyboardEvent) {
+  if (!recordingShortcut.value) return;
+
+  event.preventDefault();
+  event.stopImmediatePropagation();
+
+  if (event.key === "Escape") {
+    cancelRecording();
+    return;
+  }
+
+  if (isModifierShortcutEvent(event)) return;
+
+  const { accelerator, error } = shortcutAccelerator(event);
+  if (error || !accelerator) {
+    shortcutMessage.value = error ?? "Tecla não reconhecida. Tente outra combinação.";
+    return;
+  }
+
+  stopRecording();
+  void saveShortcut(accelerator);
+}
+
+function restoreDefaultShortcut() {
+  void saveShortcut(null);
+}
+
+onMounted(() => {
+  settingsDialog = root.value?.closest("dialog") ?? null;
+  settingsDialog?.addEventListener("close", stopRecording);
+});
+
+onBeforeUnmount(() => {
+  stopRecording();
+  settingsDialog?.removeEventListener("close", stopRecording);
+});
 </script>
 
 <template>
-  <section class="settings-card" aria-labelledby="settings-capture-title">
+  <section ref="root" class="settings-card" aria-labelledby="settings-capture-title">
     <div class="card-head">
       <h2 id="settings-capture-title">Captura e overlay</h2>
       <span class="pill" :class="{ online: platform?.permissionGranted }">
@@ -233,6 +311,52 @@ async function detectTarget() {
         </button>
       </div>
 
+      <div class="shortcut-editor" :class="{ recording: recordingShortcut }">
+        <div class="shortcut-head">
+          <span class="shortcut-title">Atalho de captura</span>
+          <kbd id="ov-capture-shortcut">{{ recordingShortcut ? "Pressione…" : captureShortcutLabel }}</kbd>
+        </div>
+        <p class="muted">
+          {{
+            recordingShortcut
+              ? "Pressione a combinação desejada agora. Esc cancela."
+              : "Combinação global para tirar print e anexar ao chat selecionado. Use Ctrl, ⌘/Win ou Alt com uma tecla."
+          }}
+        </p>
+        <div class="action-row">
+          <button
+            v-if="recordingShortcut"
+            id="ov-capture-shortcut-cancel"
+            type="button"
+            class="secondary-btn"
+            @click="cancelRecording"
+          >
+            Cancelar
+          </button>
+          <button
+            v-else
+            id="ov-capture-shortcut-edit"
+            type="button"
+            class="secondary-btn"
+            :disabled="busy || savingShortcut"
+            @click="startRecording"
+          >
+            {{ savingShortcut ? "Salvando…" : "Alterar atalho" }}
+          </button>
+          <button
+            v-if="!recordingShortcut && platform.captureShortcutCustom"
+            id="ov-capture-shortcut-reset"
+            type="button"
+            class="ghost-btn"
+            :disabled="busy || savingShortcut"
+            @click="restoreDefaultShortcut"
+          >
+            Restaurar padrão
+          </button>
+        </div>
+        <p v-if="shortcutMessage" role="alert" class="dialog-error">{{ shortcutMessage }}</p>
+      </div>
+
       <p class="muted shortcuts-line">
         Globais: <kbd>{{ panelShortcutLabel }}</kbd> alterna overlay · <kbd>{{ captureShortcutLabel }}</kbd> captura para o chat.<br />
         No overlay: <kbd>F1</kbd> Conversas · <kbd>F2</kbd> Campanha · <kbd>Esc</kbd> fecha camada aberta ou oculta o overlay.
@@ -296,7 +420,31 @@ async function detectTarget() {
   font-size: 12px;
   line-height: 1.5;
 }
-.shortcuts-line kbd {
+.shortcut-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.03);
+}
+.shortcut-editor.recording {
+  border-color: rgba(56, 189, 248, 0.55);
+  background: rgba(45, 168, 255, 0.09);
+}
+.shortcut-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.shortcut-title {
+  font-size: 12px;
+  color: #d5e0e5;
+}
+.shortcuts-line kbd,
+.shortcut-head kbd {
   padding: 2px 5px;
   border-radius: 5px;
   border: 1px solid rgba(255, 255, 255, 0.18);

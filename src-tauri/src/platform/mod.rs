@@ -18,6 +18,8 @@ use std::sync::{
 };
 use target::target_snapshot;
 use tauri::{AppHandle, Emitter, Manager};
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use tauri_plugin_global_shortcut::Shortcut;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -54,7 +56,14 @@ pub type CaptureArtifact = Attachment;
 pub struct PlatformState {
     target: Mutex<TargetState>,
     busy: AtomicBool,
-    shortcut_error: Mutex<Option<String>>,
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    capture_shortcut: Mutex<Option<Shortcut>>,
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    capture_shortcut_custom: AtomicBool,
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    panel_shortcut_error: Mutex<Option<String>>,
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    capture_shortcut_error: Mutex<Option<String>>,
 }
 
 #[derive(Serialize)]
@@ -70,7 +79,8 @@ pub struct PlatformStatus {
     icon_visible: bool,
     shortcut_error: Option<String>,
     panel_shortcut: &'static str,
-    capture_shortcut: &'static str,
+    capture_shortcut: String,
+    capture_shortcut_custom: bool,
 }
 
 struct OperationGuard<'a>(&'a AtomicBool);
@@ -107,6 +117,7 @@ pub async fn platform_status(app: AppHandle) -> Result<PlatformStatus, String> {
         let status = native::request(json!({"action": "status"}))?;
         let state = app.state::<PlatformState>();
         let snapshot = target_snapshot(&app)?;
+        let (capture_shortcut, capture_shortcut_custom) = capture_shortcut_info(&app)?;
 
         Ok(PlatformStatus {
             supported: status["supported"].as_bool().unwrap_or(false),
@@ -124,13 +135,10 @@ pub async fn platform_status(app: AppHandle) -> Result<PlatformStatus, String> {
             icon_visible: app
                 .get_webview_window("coplayer-icon")
                 .is_some_and(|window| window.is_visible().unwrap_or(false)),
-            shortcut_error: state
-                .shortcut_error
-                .lock()
-                .map_err(|e| e.to_string())?
-                .clone(),
+            shortcut_error: shortcut_error(&state)?,
             panel_shortcut: panel_shortcut_label(),
-            capture_shortcut: capture_shortcut_label(),
+            capture_shortcut,
+            capture_shortcut_custom,
         })
     })
     .await
@@ -147,14 +155,64 @@ fn panel_shortcut_label() -> &'static str {
     }
 }
 
-fn capture_shortcut_label() -> &'static str {
+fn capture_shortcut_info(app: &AppHandle) -> Result<(String, bool), String> {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     {
-        shortcuts::CAPTURE_SHORTCUT_LABEL
+        shortcuts::capture_shortcut_info(app)
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
-        "Ctrl+Shift+9"
+        let _ = app;
+
+        Ok(("Ctrl+Shift+9".to_string(), false))
+    }
+}
+
+fn shortcut_error(state: &PlatformState) -> Result<Option<String>, String> {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    {
+        let mut errors = Vec::new();
+        if let Some(error) = state
+            .panel_shortcut_error
+            .lock()
+            .map_err(|e| e.to_string())?
+            .as_ref()
+        {
+            errors.push(error.clone());
+        }
+        if let Some(error) = state
+            .capture_shortcut_error
+            .lock()
+            .map_err(|e| e.to_string())?
+            .as_ref()
+        {
+            errors.push(error.clone());
+        }
+
+        Ok((!errors.is_empty()).then(|| errors.join("; ")))
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = state;
+
+        Ok(None)
+    }
+}
+
+#[tauri::command]
+pub async fn platform_set_capture_shortcut(
+    app: AppHandle,
+    shortcut: Option<String>,
+) -> Result<String, String> {
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    {
+        worker(move || shortcuts::set_capture_shortcut(&app, shortcut)).await
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = (app, shortcut);
+
+        Err("Atalhos globais ainda não estão disponíveis neste sistema.".into())
     }
 }
 
