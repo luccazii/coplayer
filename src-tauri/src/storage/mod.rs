@@ -78,6 +78,8 @@ fn private_file(path: &Path) -> Result<(), String> {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(failure)?;
     }
+    #[cfg(not(unix))]
+    let _ = path;
     Ok(())
 }
 pub fn identifier() -> String {

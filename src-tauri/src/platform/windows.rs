@@ -43,7 +43,7 @@ const PW_RENDERFULLCONTENT: u32 = 0x0000_0002;
 
 static LAST_EXTERNAL_PID: AtomicI32 = AtomicI32::new(0);
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 struct EnumeratedWindow {
     hwnd: HWND,
     id: u32,
