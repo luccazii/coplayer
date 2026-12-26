@@ -676,7 +676,25 @@ mod tests {
             snapshot_id: 9,
             dlc_status: crate::knowledge::client::DlcStatus::Confirmed,
             facts: Vec::new(),
-            notes: Vec::new(),
+            notes: vec![crate::knowledge::client::ApprovedNote {
+                id: 1,
+                topic: "guia".into(),
+                body: "Nota evergreen.".into(),
+                provenance_id: "prov:ev:1".into(),
+                verified_version: Some("1.10".into()),
+                stale_dependencies: true,
+            }],
+            removal_notices: vec![crate::knowledge::client::ApprovedRemovalNotice {
+                id: 2,
+                entity_key: "canal".into(),
+                entity_type: "building".into(),
+                aliases: vec!["canal antigo".into()],
+                last_present_version: "1.10".into(),
+                removed_in_version: "1.15".into(),
+                replacement_entity_key: Some("rail".into()),
+                body: "Removido na 1.15.".into(),
+                provenance_id: "prov:rem:1".into(),
+            }],
         };
 
         let items = encode_analysis_input_with_evidence(&req, Some(&evidence));
@@ -690,5 +708,9 @@ mod tests {
             kb["versionNotice"],
             "Version fallback: indexed 1.15.3 vs campaign 1.15.4."
         );
+        assert_eq!(kb["notes"][0]["verifiedVersion"], "1.10");
+        assert_eq!(kb["notes"][0]["staleDependencies"], true);
+        assert_eq!(kb["removalNotices"][0]["entityKey"], "canal");
+        assert_eq!(kb["removalNotices"][0]["removedInVersion"], "1.15");
     }
 }

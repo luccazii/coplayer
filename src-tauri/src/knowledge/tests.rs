@@ -651,3 +651,76 @@ async fn retrieval_handles_labeled_version_fallback_and_rejects_unlabeled_mismat
         }
     );
 }
+
+#[tokio::test]
+async fn retrieval_preserves_evergreen_provenance_and_filters_removal_notices() {
+    let (url, _) = spawn_mock_server(
+        "200 OK",
+        json!({
+            "game_id": "victoria_3",
+            "requested_version": "1.15",
+            "version": "1.15",
+            "version_match": "exact",
+            "build": "",
+            "snapshot_id": 20,
+            "dlc_status": "confirmed",
+            "facts": [],
+            "notes": [{
+                "id": 1,
+                "topic": "ferrovia_eterna",
+                "body": "Nota evergreen verificada na 1.10.",
+                "provenance_id": "prov:ev:1",
+                "verified_version": "1.10",
+                "stale_dependencies": true
+            }],
+            "removal_notices": [
+                {
+                    "id": 2,
+                    "entity_key": "old_rail",
+                    "entity_type": "building",
+                    "aliases": ["ferrovia"],
+                    "last_present_version": "1.10",
+                    "removed_in_version": "1.15",
+                    "replacement_entity_key": "rail",
+                    "body": "Removida na versão 1.15.",
+                    "provenance_id": "prov:rem:2"
+                },
+                {
+                    "id": 3,
+                    "entity_key": "leaked_notice",
+                    "entity_type": "building",
+                    "aliases": ["ferrovia"],
+                    "last_present_version": "1.10",
+                    "removed_in_version": "1.15",
+                    "body": "Extraído de /Users/owner/game.txt",
+                    "provenance_id": "prov:rem:3"
+                }
+            ]
+        }),
+        Duration::ZERO,
+    )
+    .await;
+
+    let plan = sample_plan(Some("victoria_3"), "1.15", "Quanto custa a ferrovia?", &url);
+    let RetrievalOutcome::Attached {
+        evidence,
+        evidence_count,
+        ..
+    } = retrieve_with_timeout(&plan, Some("token"), Duration::from_secs(2)).await
+    else {
+        panic!("expected attached evidence with evergreen note and removal notice");
+    };
+
+    assert_eq!(evidence_count, 2);
+    assert_eq!(evidence.notes.len(), 1);
+    assert_eq!(evidence.notes[0].verified_version.as_deref(), Some("1.10"));
+    assert!(evidence.notes[0].stale_dependencies);
+    assert_eq!(evidence.removal_notices.len(), 1);
+    assert_eq!(evidence.removal_notices[0].entity_key, "old_rail");
+    assert_eq!(
+        evidence.removal_notices[0]
+            .replacement_entity_key
+            .as_deref(),
+        Some("rail")
+    );
+}
