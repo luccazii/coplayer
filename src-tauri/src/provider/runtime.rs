@@ -370,9 +370,11 @@ mod tests {
 
         let destination = linux_runtime_directory(Path::new("/usr/lib/Coplayer"), "Coplayer")
             .unwrap()
-            .join("runtime/codex");
+            .join("runtime/codex")
+            .to_string_lossy()
+            .replace('\\', "/");
         assert_eq!(
-            config["bundle"]["linux"]["appimage"]["files"][destination.to_str().unwrap()],
+            config["bundle"]["linux"]["appimage"]["files"][&destination],
             "runtime/codex"
         );
         assert_eq!(
