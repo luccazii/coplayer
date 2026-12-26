@@ -1,8 +1,8 @@
 {
-  "version": "0.159.3",
+  "version": "0.180.0",
   "platform": "darwin",
   "architecture": "arm64",
   "artifact": "codex-aarch64-apple-darwin.tar.gz",
-  "archiveSha256": "51de50a39ea592b5b0a64ae0474548c282181cb6b96d9bd08965a682ae12774c",
-  "executableSha256": "4d210f7c5a18fd0386434df23b5bdbb8c0e7257d3e8a2b30b0769c8bbe99a878"
+  "archiveSha256": "831d567bcae971710c6f8ea876dc25c386d25b1f4c9149fad421e506ab5ade8a",
+  "executableSha256": "80203a1d83c9e8ec14ae4089f33adc3cd0d9df1007498cb129f14b2fe811316c"
 }

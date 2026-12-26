@@ -158,7 +158,7 @@ async function copyLoginLink() {
     </template>
 
     <p class="muted">
-      Runtime {{ provider?.runtimeVersion ?? "0.159.3" }} · credenciais isoladas · sem troca silenciosa para API paga.
+      Runtime {{ provider?.runtimeVersion ?? "0.180.0" }} · credenciais isoladas · sem troca silenciosa para API paga.
     </p>
   </section>
 </template>

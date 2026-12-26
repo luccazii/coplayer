@@ -132,7 +132,7 @@ onUnmounted(() => { disposed = true; if (pollTimer) clearTimeout(pollTimer); });
         <button type="button" @click="copyLoginLink">Copiar link</button>
         <p class="proof-meta" role="status">{{ copyNotice || "Se o navegador não abrir, copie este link e cole no navegador deste dispositivo." }}</p>
       </div>
-      <p class="proof-meta">Runtime {{ status?.runtimeVersion ?? "0.159.3" }} · credenciais isoladas · sem troca automática para API paga</p>
+      <p class="proof-meta">Runtime {{ status?.runtimeVersion ?? "0.180.0" }} · credenciais isoladas · sem troca automática para API paga</p>
       <form @submit.prevent="run(() => providerAnalyze(prompt, model, images.map((image) => image.id)))">
         <label for="proof-model">Modelo visual</label>
         <select id="proof-model" v-model="model" :disabled="!ready || busy || active">

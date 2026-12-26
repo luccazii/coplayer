@@ -63,4 +63,4 @@ Evidência de impedimento deve identificar capacidade, ambiente e erro; não dev
 - [Tauri: AppImage e base Linux](https://v2.tauri.app/distribute/appimage/)
 - [Tauri: dependências Linux](https://v2.tauri.app/start/prerequisites/)
 - [Tauri: GitHub Actions](https://v2.tauri.app/distribute/pipelines/github/)
-- [Runtime oficial fixado em 0.159.3](https://github.com/openai/codex/releases/tag/rust-v0.159.3)
+- [Runtime oficial fixado em 0.180.0](https://github.com/openai/codex/releases/tag/rust-v0.180.0)

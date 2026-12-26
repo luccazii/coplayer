@@ -24,12 +24,12 @@ A prova aceita PNG/JPEG, até quatro imagens, 8 MiB por imagem e 24 MiB somados.
 
 | Campo | Valor |
 | --- | --- |
-| Versão | Codex CLI 0.159.3 |
+| Versão | Codex CLI 0.180.0 |
 | Alvo desta prova | macOS ARM64 |
-| Release publicada | [rust-v0.159.3](https://github.com/openai/codex/releases/tag/rust-v0.159.3), 2026-09-30 |
+| Release publicada | [rust-v0.180.0](https://github.com/openai/codex/releases/tag/rust-v0.180.0), 2026-12-23 |
 | Artefato | `codex-aarch64-apple-darwin.tar.gz` |
-| SHA-256 do arquivo | `51de50a39ea592b5b0a64ae0474548c282181cb6b96d9bd08965a682ae12774c` |
-| SHA-256 do executável | `4d210f7c5a18fd0386434df23b5bdbb8c0e7257d3e8a2b30b0769c8bbe99a878` |
+| SHA-256 do arquivo | `831d567bcae971710c6f8ea876dc25c386d25b1f4c9149fad421e506ab5ade8a` |
+| SHA-256 do executável | `80203a1d83c9e8ec14ae4089f33adc3cd0d9df1007498cb129f14b2fe811316c` |
 | Destino de desenvolvimento | `src-tauri/runtime/codex`, ignorado pelo Git |
 | Destino no bundle | recurso `runtime/codex` |
 
