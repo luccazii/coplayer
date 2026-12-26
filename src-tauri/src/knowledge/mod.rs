@@ -58,7 +58,7 @@ pub struct RetrievalPlan {
 #[derive(Clone, Debug, PartialEq)]
 pub enum RetrievalOutcome {
     Attached {
-        evidence: ApprovedEvidence,
+        evidence: Box<ApprovedEvidence>,
         snapshot_id: i64,
         evidence_count: u32,
         detail: String,

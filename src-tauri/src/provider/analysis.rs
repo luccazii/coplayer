@@ -416,7 +416,7 @@ pub(super) async fn resolve_retrieval_with_token(
             evidence_count,
             detail,
         } => (
-            Some(evidence),
+            Some(*evidence),
             RetrievalRecord {
                 status: "attached".into(),
                 detail,
