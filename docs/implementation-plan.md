@@ -351,6 +351,23 @@ Testes automatizados focam regras e contratos; simuladores servem a cenários de
   - Added `scripts/verify-windows-bundle.mjs`, `build:desktop:windows` in `package.json`, `.github/workflows/windows.yml` (triggered by `/ci` or `workflow_dispatch`), and the on-device verification checklist in `docs/windows-proof.md`.
 - **Status:** Automated macOS checks (`npm run lint`, `npm run build`, `npm run test:overlay`, `npm run check:rust`, `npm run test:rust`) verified locally; Windows CI build (`windows-latest`) and on-device Windows 10/11 verification (install, OAuth, capture, overlay, Victoria 3 focus, multi-monitor/DPI) remain pending.
 
+### First-Arrival Onboarding Flow (2026-12-26)
+
+- **Scope:** Implemented the 4-step animated Vue 3 / TypeScript onboarding experience for new desktop players (`workspace.campaigns.length === 0`) without introducing database migrations or backend abstractions:
+  - Added typed step/provider catalog (`src/lib/onboarding.ts`) with `OpenAI / ChatGPT` active and upcoming provider preview slots (`OpenCode`, `Custom (BYOK)`) marked `aria-disabled="true"` / `"Em breve"`, each with its own SVG icon.
+  - Added `OnboardingFlow.vue`, `WelcomeStep.vue`, `ProviderSelectStep.vue`, `ProviderAuthStep.vue`, and `GameSelectStep.vue` under `src/components/onboarding/`, plus inline SVG icons in `OverlayIcons.vue`.
+  - Wired Step 3 directly to `provider_start`, `provider_login`, `provider_cancel_login`, manual login URL copy fallback, mandatory authentication gating, and auto-advance on `authenticated` transition (`600ms` delay, instant under `prefers-reduced-motion: reduce`).
+  - Wired Step 4 to `game_catalog`, `CampaignDlcs.vue`, and `campaign_create` for both `Victoria 3` and custom games, focusing `MessageComposer` upon transitioning into the ready overlay.
+  - Updated `CompactOverlay.vue` to avoid flashing overlay panels before initial workspace bootstrap completes, hide overlay chrome while onboarding is active, and provide a discreet `"Sair"` (`app_quit`) action; updated `useOverlayNavigation.ts` to ignore `F1`, `F2`, `Escape`, and backdrop clicks during onboarding.
+- **Verification:**
+  - `npm run check` (`eslint --max-warnings=0`, `vue-tsc --noEmit`, `tsc --noEmit -p tsconfig.node.json`, `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`): passed.
+  - `npm run build`: passed.
+  - `npm run test:overlay`: 47/47 passed (including updated empty-workspace onboarding test, shortcut/backdrop safety, provider selection, auth gate + manual login link + auto-advance, reduced-motion auto-advance, and custom game creation).
+  - `npm run test:rust`: 92/92 passed.
+  - `node --test scripts/test-markdown.mjs`: 7/7 passed.
+  - `npm run build:desktop`: passed (`Coplayer.app` 299.72 MiB, `verify:bundle` passed for macOS 14+ ARM64 with runtime `0.180.0`).
+- **Pending:** Interactive native macOS app inspection with an empty profile to visually confirm transparent backdrop rendering, step animations, and live OAuth auto-advance end-to-end.
+
 ### Chat clipboard paste on macOS, Windows and Linux
 
 - **Objective:** let the player paste clipboard text or images into the campaign chat composer with `Ctrl+V`/`Cmd+V` or the right-click `Colar` menu on all three desktop platforms.
