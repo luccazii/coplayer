@@ -1,8 +1,8 @@
 {
-  "version": "0.159.3",
+  "version": "0.180.0",
   "platform": "linux",
   "architecture": "x64",
   "artifact": "codex-x86_64-unknown-linux-musl.tar.gz",
-  "archiveSha256": "b48ca1b2d6b1bf42b944e02c3d937c898e24651916684cdc35fdedf31b291bcb",
-  "executableSha256": "8bf204b36a2f6dd0dab73aa2f639892e67ef9ac8befccb4a05b1496ebf25c479"
+  "archiveSha256": "5e71d014a798f154f0bf569f7b3b580b6506ddc3981fadbe8c7947c9bb8ea008",
+  "executableSha256": "046cfe6da4cb02263537141873d63f8a7b457062aabc4a47d99a08c37ccec51b"
 }

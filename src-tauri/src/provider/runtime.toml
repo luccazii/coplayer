@@ -15,6 +15,9 @@ persistence = "none"
 [analytics]
 enabled = false
 
+[agents]
+enabled = false
+
 [features]
 shell_tool = false
 unified_exec = false
@@ -29,7 +32,6 @@ browser_use_external = false
 computer_use = false
 image_generation = false
 view_image = false
-multi_agent = false
 multi_agent_v2 = false
 hooks = false
 memories = false

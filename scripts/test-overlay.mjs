@@ -911,3 +911,41 @@ test("knowledge settings save loopback url and test connection", async (t) => {
   await ui.click(".knowledge-card .action-row .secondary-btn");
   assert.match(ui.get(".test-message").textContent, /Conexão validada/);
 });
+
+test("clicking the floating icon invokes capture-and-open for the open chat", async (t) => {
+  const { window } = new JSDOM('<div id="app"></div>', { runScripts: "outside-only" });
+  const calls = [];
+  window.ipc = {
+    async invoke(name) {
+      calls.push(name);
+    },
+  };
+  const stop = window.eval(code + "\nOverlay.mountFloatingIcon")();
+  t.after(() => { stop(); window.close(); });
+  await flush();
+
+  const button = window.document.querySelector("button");
+  assert.ok(button);
+  assert.match(button.getAttribute("aria-label"), /Capturar tela/);
+  button.click();
+  await flush();
+  assert.deepEqual(calls, ["platform_open_panel_with_capture"]);
+});
+
+test("chat-capture clears a previous capture error and adds the screenshot to the open chat", async (t) => {
+  const listeners = new Map();
+  const ui = await overlay(t, {}, async (name, handler) => {
+    listeners.set(name, handler);
+
+    return () => listeners.delete(name);
+  });
+
+  listeners.get("chat-capture-error")({ payload: "Permita Gravação da Tela." });
+  await flush();
+  assert.equal(ui.get('[role="alert"]').textContent, "Permita Gravação da Tela.");
+
+  listeners.get("chat-capture")({ payload: { target: draftTarget, attachment } });
+  await flush();
+  assert.equal(ui.get(".capture-chip img").alt, attachment.name);
+  assert.match(ui.get(".response-card-notice").textContent, /Captura adicionada ao rascunho/);
+});
