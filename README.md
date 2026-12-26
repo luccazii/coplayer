@@ -1,4 +1,4 @@
-<img src="public/coplayer.png" alt="" width="96" height="96" />
+<img src="public/coplayer.png" alt="Coplayer owl mascot" width="96" height="96" />
 
 # Coplayer
 
