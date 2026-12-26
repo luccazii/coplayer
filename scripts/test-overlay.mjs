@@ -203,12 +203,31 @@ for (const reason of ["stale revision", "disk failure"]) {
 }
 
 test("the first campaign needs no prior draft", async (t) => {
+  let created;
   const ui = await overlay(t, {
     campaign_workspace: () => ({ campaigns: [], chats: [], messages: [], attachments: [] }),
-    campaign_create: () => workspace(),
+    provider_status: () => connected,
+    campaign_create({ input }) {
+      created = input;
+
+      return workspace();
+    },
   });
-  await ui.create();
+  await ui.click(".welcome-step .ob-primary-btn");
+  await settleTransition(ui);
+  await ui.click(".provider-step .ob-primary-btn");
+  await settleTransition(ui);
+  await ui.click(".auth-step .step-actions .ob-primary-btn");
+  await settleTransition(ui);
+  await ui.input("#ob-campaign-name", "Brasil 1836");
+  await ui.input("#ob-game-version", "1.15.0");
+  await ui.click(".game-step .confirm-row input");
+  await ui.click(".game-step .confirm-row:last-of-type input");
+  await ui.click('.game-step button[type="submit"]');
+  await settleTransition(ui);
   assert.equal(ui.get(".campaign-name").textContent, "A");
+  assert.equal(ui.get(composer).ownerDocument.activeElement, ui.get(composer));
+  assert.equal(created.name, "Brasil 1836");
   assert.ok(!ui.calls.includes("chat_save_draft"));
 });
 
@@ -1294,4 +1313,181 @@ test("reduced motion reveals appended streaming text immediately without animati
   await ui.tick();
   assert.equal(ui.frames.size, 0);
   assert.equal(ui.get(".response-card-body").textContent.trim(), full);
+});
+
+const emptyWorkspace = () => ({ campaigns: [], chats: [], messages: [], attachments: [] });
+
+async function settleTransition(ui) {
+  for (let step = 0; step < 6 && ui.frames.size > 0; step += 1) {
+    await ui.stepFrame();
+  }
+}
+
+async function runTimerWithDelay(ui, expectedDelay) {
+  const entry = [...ui.timers.entries()].find(([, timer]) => timer.delay === expectedDelay);
+  assert.ok(entry, `expected timer with delay ${expectedDelay}`);
+  const [id, { fn }] = entry;
+  ui.timers.delete(id);
+  fn();
+  await flush();
+}
+
+test("onboarding gates navigation shortcuts, backdrop dismissal, and provider selection", async (t) => {
+  const ui = await overlay(t, {
+    campaign_workspace: emptyWorkspace,
+    platform_hide_overlay: () => {},
+    app_quit: () => {},
+  });
+
+  const stage = ui.get(".overlay-stage");
+  assert.equal(stage.ownerDocument.querySelector(".bottom-dock"), null);
+  assert.equal(stage.ownerDocument.querySelector(".left-panel"), null);
+  assert.equal(stage.ownerDocument.querySelector(".right-panel"), null);
+
+  await pressKey(ui, "Escape");
+  await pressKey(ui, "F1");
+  await pressKey(ui, "F2");
+  stage.click();
+  await flush();
+  assert.ok(!ui.calls.includes("platform_hide_overlay"));
+
+  await ui.click(".welcome-step .ob-primary-btn");
+  await settleTransition(ui);
+  const cards = [...stage.ownerDocument.querySelectorAll(".provider-card")];
+  assert.equal(cards.length, 3);
+  assert.match(cards[0].textContent, /OpenAI \/ ChatGPT/);
+  assert.match(cards[1].textContent, /OpenCode/);
+  assert.match(cards[2].textContent, /Custom \(BYOK\)/);
+  assert.equal(cards[0].getAttribute("aria-pressed"), "true");
+  assert.equal(cards[1].getAttribute("aria-disabled"), "true");
+  cards[1].click();
+  await flush();
+  assert.equal(cards[0].getAttribute("aria-pressed"), "true");
+  assert.equal(cards[1].getAttribute("aria-pressed"), "false");
+
+  await ui.click(".onboarding-shell .exit-btn");
+  assert.ok(ui.calls.includes("app_quit"));
+});
+
+test("onboarding enforces auth gate, supports manual login link, and auto-advances on authentication", async (t) => {
+  const listeners = new Map();
+  let status = { ...provider, runtime: "stopped", authenticated: false, loginPending: false, loginUrl: null };
+  const ui = await overlay(
+    t,
+    {
+      campaign_workspace: emptyWorkspace,
+      provider_status: () => status,
+      provider_start: () => {
+        status = { ...status, runtime: "ready", message: "Runtime pronto" };
+
+        return status;
+      },
+      provider_login: () => {
+        status = {
+          ...status,
+          loginPending: true,
+          loginUrl: "https://auth.openai.example/login",
+        };
+      },
+      provider_cancel_login: () => {
+        status = { ...status, loginPending: false, loginUrl: null };
+      },
+    },
+    async (name, handler) => {
+      listeners.set(name, handler);
+
+      return () => listeners.delete(name);
+    },
+  );
+
+  await ui.click(".welcome-step .ob-primary-btn");
+  await settleTransition(ui);
+  await ui.click(".provider-step .ob-primary-btn");
+  await settleTransition(ui);
+
+  const nextBtn = () => ui.get(".auth-step .step-actions .ob-primary-btn");
+  assert.equal(nextBtn().disabled, true);
+
+  await ui.click(".auth-card .ob-primary-btn");
+  assert.ok(ui.calls.includes("provider_start"));
+  assert.equal(nextBtn().disabled, true);
+
+  await ui.click(".auth-card .ob-primary-btn");
+  assert.ok(ui.calls.includes("provider_login"));
+  assert.equal(ui.get("#ob-login-url").value, "https://auth.openai.example/login");
+  assert.equal(nextBtn().disabled, true);
+
+  await ui.click(".login-link-actions .ob-ghost-btn");
+  assert.ok(ui.calls.includes("provider_cancel_login"));
+  assert.equal(ui.get(".overlay-stage").ownerDocument.querySelector("#ob-login-url"), null);
+
+  status = { ...connected, plan: "Plus" };
+  listeners.get("provider-updated")();
+  await flush();
+  assert.match(ui.get(".auth-card.connected").textContent, /Assinatura conectada/);
+  assert.match(ui.get(".auth-card.connected").textContent, /Plus/);
+
+  await runTimerWithDelay(ui, 600);
+  await settleTransition(ui);
+  assert.ok(ui.get(".game-step"));
+});
+
+test("onboarding auto-advances immediately under reduced motion and creates a custom game campaign", async (t) => {
+  const listeners = new Map();
+  let status = { ...provider, runtime: "ready", authenticated: false };
+  let created;
+  const createdWorkspace = workspace("b");
+  createdWorkspace.campaigns[1].game = { ...custom, displayName: "Stellaris" };
+  const ui = await overlay(
+    t,
+    {
+      campaign_workspace: emptyWorkspace,
+      provider_status: () => status,
+      campaign_create({ input }) {
+        created = input;
+
+        return createdWorkspace;
+      },
+    },
+    async (name, handler) => {
+      listeners.set(name, handler);
+
+      return () => listeners.delete(name);
+    },
+    { reducedMotion: true },
+  );
+
+  await ui.click(".welcome-step .ob-primary-btn");
+  await settleTransition(ui);
+  await ui.click(".provider-step .ob-primary-btn");
+  await settleTransition(ui);
+
+  status = { ...connected };
+  listeners.get("provider-updated")();
+  await flush();
+  await settleTransition(ui);
+  assert.ok(ui.get(".game-step"));
+
+  const gameCards = [...ui.get(".overlay-stage").ownerDocument.querySelectorAll(".game-card")];
+  assert.equal(gameCards.length, 2);
+  gameCards[1].click();
+  await flush();
+
+  await ui.input("#ob-game-name", "Stellaris");
+  await ui.input("#ob-game-app", "stellaris");
+  await ui.input("#ob-campaign-name", "Império Terrestre");
+  await ui.click('.game-step button[type="submit"]');
+  await settleTransition(ui);
+
+  assert.deepEqual(structuredClone(created), {
+    name: "Império Terrestre",
+    game: { kind: "custom", customName: "Stellaris", processHint: "stellaris" },
+    gameVersion: "",
+    activeDlcs: [],
+    dlcsConfirmed: false,
+    noDlcsConfirmed: false,
+  });
+  assert.equal(ui.get(".overlay-stage").ownerDocument.querySelector(".onboarding-shell"), null);
+  assert.equal(ui.get(".campaign-name").textContent, "B");
+  assert.equal(ui.get(composer).ownerDocument.activeElement, ui.get(composer));
 });

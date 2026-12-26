@@ -12,7 +12,16 @@ export type IconName =
   | "collapse"
   | "warning"
   | "check"
-  | "image";
+  | "image"
+  | "arrow-right"
+  | "arrow-left"
+  | "shield"
+  | "gamepad"
+  | "sparkles"
+  | "copy"
+  | "provider-openai"
+  | "provider-opencode"
+  | "provider-custom";
 
 withDefaults(defineProps<{ name: IconName; size?: number }>(), { size: 16 });
 </script>
@@ -73,6 +82,39 @@ withDefaults(defineProps<{ name: IconName; size?: number }>(), { size: 16 });
       <rect x="3.5" y="5" width="17" height="14" rx="2.5" />
       <circle cx="9" cy="10" r="1.4" />
       <path d="M20.5 16l-4.5-4.5L9 18.5" />
+    </template>
+    <template v-else-if="name === 'arrow-right'">
+      <path d="M5 12h14M13 6l6 6-6 6" />
+    </template>
+    <template v-else-if="name === 'arrow-left'">
+      <path d="M19 12H5M11 6l-6 6 6 6" />
+    </template>
+    <template v-else-if="name === 'shield'">
+      <path d="M12 3l7 3v5.5c0 4.4-3 7.8-7 9.5-4-1.7-7-5.1-7-9.5V6l7-3z" />
+    </template>
+    <template v-else-if="name === 'gamepad'">
+      <rect x="3" y="7" width="18" height="10" rx="5" />
+      <path d="M8 10v4M6 12h4M15.5 11h.01M17.5 13h.01" />
+    </template>
+    <template v-else-if="name === 'sparkles'">
+      <path d="M12 3l1.7 4.3L18 9l-4.3 1.7L12 15l-1.7-4.3L6 9l4.3-1.7L12 3z" />
+      <path d="M18.5 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2z" />
+    </template>
+    <template v-else-if="name === 'copy'">
+      <rect x="9" y="9" width="11" height="11" rx="2" />
+      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+    </template>
+    <template v-else-if="name === 'provider-openai'">
+      <path d="M12 3.2a4.3 4.3 0 0 1 4.1 3l.4 1.1 1.1.3a4.3 4.3 0 0 1 2.2 6.8l-.8.9.2 1.1a4.3 4.3 0 0 1-5.6 4.9l-1.1-.4-1 .5a4.3 4.3 0 0 1-6.1-3.1l-.1-1.1-1-.6a4.3 4.3 0 0 1-.4-7.1l.9-.7v-1.2A4.3 4.3 0 0 1 12 3.2z" />
+      <polygon points="12,8.5 15,10.25 15,13.75 12,15.5 9,13.75 9,10.25" />
+    </template>
+    <template v-else-if="name === 'provider-opencode'">
+      <rect x="3" y="4" width="18" height="16" rx="3.5" />
+      <path d="M8.5 9.5L6 12l2.5 2.5M15.5 9.5L18 12l-2.5 2.5M13 8.5l-2 7" />
+    </template>
+    <template v-else-if="name === 'provider-custom'">
+      <circle cx="8" cy="14.5" r="3.5" />
+      <path d="M10.8 12.2L19 4M16 7l2.2 2.2M13.5 9.5l2 2" />
     </template>
   </svg>
 </template>

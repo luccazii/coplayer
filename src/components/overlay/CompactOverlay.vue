@@ -34,6 +34,7 @@ import { gameCatalog, type GameCatalogEntry } from "../../lib/games";
 import { knowledgeStatus, type KnowledgeStatus } from "../../lib/knowledge";
 import CampaignMemoryDialog from "../campaigns/CampaignMemoryDialog.vue";
 import CreateCampaignDialog from "../campaigns/CreateCampaignDialog.vue";
+import OnboardingFlow from "../onboarding/OnboardingFlow.vue";
 import OverlaySettingsDialog from "../settings/OverlaySettingsDialog.vue";
 import ConversationsPanel from "./ConversationsPanel.vue";
 import CampaignPanel from "./CampaignPanel.vue";
@@ -49,11 +50,21 @@ const { workspace, draft, activeChat, target, dirty, applyWorkspace, saveDraft, 
 const busy = ref(false);
 const error = ref("");
 const notice = ref("");
+const workspaceReady = ref(!props.desktop);
+
+const onboardingActive = computed(
+  () =>
+    props.desktop &&
+    workspaceReady.value &&
+    workspace.value !== null &&
+    workspace.value.campaigns.length === 0,
+);
+const showOverlayChrome = computed(() => workspaceReady.value && !onboardingActive.value);
 
 const {
   leftOpen, rightOpen, threadOpen, campaignMenuOpen,
   onBackdropClick,
-} = useOverlayNavigation(props, error);
+} = useOverlayNavigation(props, error, onboardingActive);
 
 const {
   provider, model, canSend, activeModelName, activeAnalysisMessage,
@@ -167,6 +178,8 @@ async function openNewChat() {
 async function createCampaign(input: NewCampaign) {
   if (busy.value) throw new Error("Aguarde o término da operação em andamento.");
 
+  const completingOnboarding = onboardingActive.value;
+
   busy.value = true;
   error.value = "";
 
@@ -176,6 +189,11 @@ async function createCampaign(input: NewCampaign) {
   } finally {
     busy.value = false;
   }
+
+  if (!completingOnboarding) return;
+
+  await nextTick();
+  composer.value?.focus();
 }
 
 async function handleCameraClick() {
@@ -341,8 +359,10 @@ async function initializeOverlay() {
     policy.value = loadedPolicy;
     knowledge.value = loadedKnowledge;
     applyWorkspace(loadedWorkspace);
+    workspaceReady.value = true;
     void refreshProvider();
   } catch (cause) {
+    if (!disposed) workspaceReady.value = true;
     releaseSubscriptions();
     releaseProviderSubscriptions();
     throw cause;
@@ -364,104 +384,117 @@ onUnmounted(() => {
     :class="{ 'opaque-stage': !info?.overlayTransparent }"
     @click="onBackdropClick"
   >
-    <ConversationsPanel
-      v-model:open="leftOpen"
-      :chats="workspace?.chats ?? []"
-      :active-chat-id="activeChat?.id"
-      :desktop="desktop"
-      :busy="busy"
-      :analyzing="!!activeAnalysisMessage"
-      :thread-open="threadOpen"
-      :message-count="workspace?.messages.length ?? 0"
-      @create-chat="openNewChat"
-      @select-chat="(id) => run(() => switchChat(id))"
-      @toggle-history="threadOpen = !threadOpen"
-    />
-    <CampaignPanel
-      v-model:open="rightOpen"
-      v-model:menu-open="campaignMenuOpen"
-      :campaigns="workspace?.campaigns ?? []"
-      :active-campaign="activeCampaign"
-      :configuration="workspace?.configuration"
-      :memory="workspace?.memory"
-      :desktop="desktop"
-      :busy="busy"
-      :capture-status-ready="captureStatusReady"
-      :capture-status-label="captureStatusLabel"
-      :camera-tooltip="cameraTooltip"
-      :provider="provider"
-      :active-model-name="activeModelName"
-      @open-settings="settingsDialog?.open()"
-      @open-memory="memoryDialog?.open('summary')"
-      @edit-configuration="memoryDialog?.open('config')"
-      @create-campaign="openCampaignForm"
-      @select-campaign="(id) => run(() => switchCampaign(id))"
-    />
-
-    <!-- Bottom Floating Chat Dock (PR #23) -->
-    <section class="bottom-dock" aria-label="Chat compacto do Coplayer">
-      <ConversationHistory
-        v-if="threadOpen && activeChat && workspace"
-        :campaign-name="activeCampaign?.name"
-        :chat-id="activeChat.id"
-        :chat-title="activeChat.title"
-        :messages="workspace.messages"
-        :pending-confirmations="activeChatConfirmations"
-        :featured-message="featuredAnalysisMessage"
-        :history-message-id="historyMessageId"
-        :history-images="historyImages"
-        :busy="busy"
-        :can-send="canSend"
-        :error="error"
-        :notice="notice"
-        @collapse="threadOpen = false"
-        @dismiss="dismissBanner"
-        @toggle-attachments="(id) => run(() => loadHistoryImages(id))"
-        @send-saved="(message) => run(() => sendSavedMessage(message))"
-        @preview="previewDialog?.openPreview($event)"
-        @cancel="cancelAnalysis"
-        @resolve-confirmation="(id, ok) => run(() => resolveConfirmation(id, ok))"
-      />
-      <ResponseCard
-        v-else-if="showResponseCard"
-        :chat-title="activeChat?.title"
-        :has-history="!!activeChat && !!workspace?.messages.length"
-        :first-campaign="!!workspace && !workspace.campaigns.length"
-        :message="featuredAnalysisMessage"
-        :pending-confirmations="activeChatConfirmations"
+    <template v-if="showOverlayChrome">
+      <ConversationsPanel
+        v-model:open="leftOpen"
+        :chats="workspace?.chats ?? []"
+        :active-chat-id="activeChat?.id"
         :desktop="desktop"
         :busy="busy"
-        :error="error"
-        :notice="notice"
-        @expand="threadOpen = true"
-        @dismiss="dismissBanner"
-        @cancel="cancelAnalysis"
-        @create-campaign="openCampaignForm"
-        @resolve-confirmation="(id, ok) => run(() => resolveConfirmation(id, ok))"
+        :analyzing="!!activeAnalysisMessage"
+        :thread-open="threadOpen"
+        :message-count="workspace?.messages.length ?? 0"
+        @create-chat="openNewChat"
+        @select-chat="(id) => run(() => switchChat(id))"
+        @toggle-history="threadOpen = !threadOpen"
       />
-
-      <MessageComposer
-        ref="composer"
-        v-model:draft="draft"
-        :attachments="workspace?.attachments ?? []"
-        :max-attachments="policy?.maxAttachments"
+      <CampaignPanel
+        v-model:open="rightOpen"
+        v-model:menu-open="campaignMenuOpen"
+        :campaigns="workspace?.campaigns ?? []"
+        :active-campaign="activeCampaign"
+        :configuration="workspace?.configuration"
+        :memory="workspace?.memory"
+        :desktop="desktop"
+        :busy="busy"
+        :capture-status-ready="captureStatusReady"
+        :capture-status-label="captureStatusLabel"
         :camera-tooltip="cameraTooltip"
-        :desktop="desktop"
-        :active-chat="!!activeChat"
-        :busy="busy"
-        :dirty="dirty"
-        :can-submit="canSubmit"
-        :can-send="canSend"
-        :provider-starting="provider?.runtime === 'starting'"
-        @capture="handleCameraClick"
-        @paste-image="pasteClipboardImage"
-        @preview="previewDialog?.openPreview($event)"
-        @remove="(id) => run(() => removeAttachment(id))"
-        @save="run(saveDraftWithNotice)"
-        @submit-local="run(() => submitMessage(false))"
-        @send="run(() => submitMessage(true))"
+        :provider="provider"
+        :active-model-name="activeModelName"
+        @open-settings="settingsDialog?.open()"
+        @open-memory="memoryDialog?.open('summary')"
+        @edit-configuration="memoryDialog?.open('config')"
+        @create-campaign="openCampaignForm"
+        @select-campaign="(id) => run(() => switchCampaign(id))"
       />
-    </section>
+
+      <!-- Bottom Floating Chat Dock (PR #23) -->
+      <section class="bottom-dock" aria-label="Chat compacto do Coplayer">
+        <ConversationHistory
+          v-if="threadOpen && activeChat && workspace"
+          :campaign-name="activeCampaign?.name"
+          :chat-id="activeChat.id"
+          :chat-title="activeChat.title"
+          :messages="workspace.messages"
+          :pending-confirmations="activeChatConfirmations"
+          :featured-message="featuredAnalysisMessage"
+          :history-message-id="historyMessageId"
+          :history-images="historyImages"
+          :busy="busy"
+          :can-send="canSend"
+          :error="error"
+          :notice="notice"
+          @collapse="threadOpen = false"
+          @dismiss="dismissBanner"
+          @toggle-attachments="(id) => run(() => loadHistoryImages(id))"
+          @send-saved="(message) => run(() => sendSavedMessage(message))"
+          @preview="previewDialog?.openPreview($event)"
+          @cancel="cancelAnalysis"
+          @resolve-confirmation="(id, ok) => run(() => resolveConfirmation(id, ok))"
+        />
+        <ResponseCard
+          v-else-if="showResponseCard"
+          :chat-title="activeChat?.title"
+          :has-history="!!activeChat && !!workspace?.messages.length"
+          :first-campaign="!!workspace && !workspace.campaigns.length"
+          :message="featuredAnalysisMessage"
+          :pending-confirmations="activeChatConfirmations"
+          :desktop="desktop"
+          :busy="busy"
+          :error="error"
+          :notice="notice"
+          @expand="threadOpen = true"
+          @dismiss="dismissBanner"
+          @cancel="cancelAnalysis"
+          @create-campaign="openCampaignForm"
+          @resolve-confirmation="(id, ok) => run(() => resolveConfirmation(id, ok))"
+        />
+
+        <MessageComposer
+          ref="composer"
+          v-model:draft="draft"
+          :attachments="workspace?.attachments ?? []"
+          :max-attachments="policy?.maxAttachments"
+          :camera-tooltip="cameraTooltip"
+          :desktop="desktop"
+          :active-chat="!!activeChat"
+          :busy="busy"
+          :dirty="dirty"
+          :can-submit="canSubmit"
+          :can-send="canSend"
+          :provider-starting="provider?.runtime === 'starting'"
+          @capture="handleCameraClick"
+          @paste-image="pasteClipboardImage"
+          @preview="previewDialog?.openPreview($event)"
+          @remove="(id) => run(() => removeAttachment(id))"
+          @save="run(saveDraftWithNotice)"
+          @submit-local="run(() => submitMessage(false))"
+          @send="run(() => submitMessage(true))"
+        />
+      </section>
+    </template>
+
+    <Transition name="onboarding-exit">
+      <OnboardingFlow
+        v-if="onboardingActive"
+        :desktop="desktop"
+        :provider="provider"
+        :catalog="catalog"
+        :create-campaign="createCampaign"
+        @refresh-provider="refreshProvider"
+      />
+    </Transition>
 
     <!-- Modals -->
     <CreateCampaignDialog v-if="catalog.length" :catalog="catalog" ref="createCampaignDialog" :create="createCampaign" />
@@ -521,5 +554,24 @@ onUnmounted(() => {
   flex-direction: column;
   gap: 8px;
   z-index: 5;
+}
+
+.onboarding-exit-leave-active {
+  transition: opacity 260ms cubic-bezier(0.22, 1, 0.36, 1), transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.onboarding-exit-leave-to {
+  opacity: 0;
+  transform: scale(0.98);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .onboarding-exit-leave-active {
+    transition: none;
+  }
+
+  .onboarding-exit-leave-to {
+    transform: none;
+  }
 }
 </style>
