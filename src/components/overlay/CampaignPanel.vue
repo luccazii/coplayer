@@ -1,7 +1,11 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import type { Campaign, CampaignMemoryView, Configuration } from "../../lib/campaigns";
-import type { ProviderStatus } from "../../lib/provider";
+import type {
+  ActiveProviderKind,
+  OpenCodeGoStatus,
+  ProviderStatus,
+} from "../../lib/provider";
 import OverlayIcons from "./OverlayIcons.vue";
 
 interface Props {
@@ -14,7 +18,9 @@ interface Props {
   captureStatusReady: boolean;
   captureStatusLabel: string;
   cameraTooltip: string;
+  activeProvider?: ActiveProviderKind;
   provider: ProviderStatus | null;
+  opencodeGo?: OpenCodeGoStatus | null;
   activeModelName: string;
 }
 
@@ -43,14 +49,37 @@ const multipleGames = computed(() => new Set(
 const summary = computed(() => props.memory?.summary ?? null);
 const compactIndicators = computed(() => summary.value?.knownSituation.slice(0, 4) ?? []);
 const pendingCount = computed(() => props.memory?.pendingConfirmations.length ?? 0);
-const providerStarting = computed(() => props.provider?.runtime === "starting");
-const providerFailed = computed(() => props.provider?.runtime === "failed");
+const isOpenCode = computed(() => props.activeProvider === "opencode_go");
+const providerStarting = computed(() =>
+  isOpenCode.value ? props.opencodeGo?.state === "loading" : props.provider?.runtime === "starting",
+);
+const providerFailed = computed(() =>
+  isOpenCode.value ? props.opencodeGo?.state === "failed" : props.provider?.runtime === "failed",
+);
+const providerAuthenticated = computed(() =>
+  isOpenCode.value ? !!props.opencodeGo?.authenticated : !!props.provider?.authenticated,
+);
+const providerTooltip = computed(() => {
+  if (isOpenCode.value) return props.opencodeGo?.message || "Configurar OpenCode Go (⚙)";
+
+  return props.provider?.message || "Configurar assinatura ChatGPT (⚙)";
+});
 const providerLabel = computed(() => {
+  if (isOpenCode.value) {
+    if (providerStarting.value) return "Carregando…";
+
+    if (providerFailed.value) return "Falha ao conectar";
+
+    if (providerAuthenticated.value) return props.activeModelName;
+
+    return "Configurar OpenCode Go";
+  }
+
   if (providerStarting.value) return "Conectando…";
 
   if (providerFailed.value) return "Falha ao conectar";
 
-  if (props.provider?.authenticated) return props.activeModelName;
+  if (providerAuthenticated.value) return props.activeModelName;
 
   return "Conectar assinatura";
 });
@@ -263,12 +292,12 @@ function formatIndex(index: number): string {
       <button
         type="button"
         class="status-link"
-        :title="provider?.message || 'Configurar assinatura ChatGPT (⚙)'"
+        :title="providerTooltip"
         @click="emit('openSettings')"
       >
         <span
           class="status-dot"
-          :class="{ ok: provider?.authenticated, connecting: providerStarting, failed: providerFailed }"
+          :class="{ ok: providerAuthenticated, connecting: providerStarting, failed: providerFailed }"
         ></span>
         <span class="status-text">{{ providerLabel }}</span>
       </button>

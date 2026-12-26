@@ -627,17 +627,17 @@ fn validate_and_filter_response(
 
     let detail = match version_match {
         VersionMatch::Exact => format!(
-            "{evidence_count} evidência(s) da base (snapshot #{snapshot_id}, v{wire_version}) enviadas ao ChatGPT."
+            "{evidence_count} evidência(s) da base (snapshot #{snapshot_id}, v{wire_version}) enviadas ao provedor de IA."
         ),
         VersionMatch::MinorFallback => format!(
-            "{evidence_count} evidência(s) da base (v{wire_version} — versão mais próxima disponível; campanha em v{requested}) enviadas ao ChatGPT."
+            "{evidence_count} evidência(s) da base (v{wire_version} — versão mais próxima disponível; campanha em v{requested}) enviadas ao provedor de IA."
         ),
         VersionMatch::LatestFallback => match requested_opt.as_deref() {
             Some(req) => format!(
-                "{evidence_count} evidência(s) da base (v{wire_version} — última disponível; campanha em v{req}) enviadas ao ChatGPT."
+                "{evidence_count} evidência(s) da base (v{wire_version} — última disponível; campanha em v{req}) enviadas ao provedor de IA."
             ),
             None => format!(
-                "{evidence_count} evidência(s) da base (v{wire_version} — última disponível; versão da campanha não informada) enviadas ao ChatGPT."
+                "{evidence_count} evidência(s) da base (v{wire_version} — última disponível; versão da campanha não informada) enviadas ao provedor de IA."
             ),
         },
     };

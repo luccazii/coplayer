@@ -2,6 +2,7 @@ import type { Attachment } from "./attachments";
 import { invoke } from "@tauri-apps/api/core";
 
 import type { CampaignGameView, GameSelection } from "./games";
+import type { ActiveProviderKind } from "./provider";
 
 export interface Campaign {
   game: CampaignGameView;
@@ -175,6 +176,7 @@ export interface LocalMessage {
 
 export interface ChatAnalysis {
   status: "pending" | "starting" | "running" | "cancelling" | "completed" | "cancelled" | "failed";
+  provider?: ActiveProviderKind;
   model: string;
   text: string;
   detail: string;
