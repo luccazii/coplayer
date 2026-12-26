@@ -328,6 +328,17 @@ Testes automatizados focam regras e contratos; simuladores servem a cenários de
 - **Limites:** CI apenas preparada, sem execução remota; nenhum critério de produto é declarado aprovado por este scaffold. Instalação limpa, assinatura/notarização Apple, IA, overlay/captura e Gaming Mode não foram validados.
 - **Próximo passo:** 0.2, prova de runtime e assinatura; interação de login será feita pelo jogador quando necessária.
 
+### Windows x86_64 — Implementation & Packaging Preparation (2026-12-26)
+
+- **Scope:** Implemented Milestone 1 and Milestone 2 of the Windows 10/11 (`x86_64`) release plan:
+  - Pinned `openai/codex` `0.180.0` (`codex-x86_64-pc-windows-msvc.exe.tar.gz`) in `src-tauri/runtime-manifest.win32-x64.json`, registered `win32/x64` in `scripts/runtime-manifest.mjs`, and updated `scripts/prepare-runtime.mjs` for cross-platform extraction (`codex.exe` on Windows).
+  - Added `src-tauri/tauri.windows.conf.json` (NSIS per-user installer with `runtime/codex.exe` mapped and `runtime/codex` cleared), updated `src-tauri/src/provider/runtime.rs` to load and SHA-256 verify `runtime/codex.exe` on Windows x86_64, and added unit test coverage verifying the merged Windows Tauri bundle config.
+  - Updated `src-tauri/src/provider/rpc.rs` to preserve isolated `env_clear()` with minimal Win32/Winsock/TLS OS variables and `CREATE_NO_WINDOW` (`0x08000000`) on Windows, and `src-tauri/src/platform/browser.rs` to validate `http://`/`https://` URLs and launch the default browser via `ShellExecuteW`.
+  - Implemented the native Windows platform bridge (`src-tauri/src/platform/windows.rs` via `windows-sys`) supporting `status`, `permission`, `observe`, `windows`, `frontmost`, `resolveTarget`, `screen`, `activate`, `capture` (`PrintWindow` with `PW_RENDERFULLCONTENT` + `BitBlt` fallback and `WDA_EXCLUDEFROMCAPTURE` exclusion), and non-activating floating icon (`WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`).
+  - Unified macOS/Windows overlay, focus restoration, auto-detection, and global shortcuts (`Ctrl+Shift+Space` and `Ctrl+Shift+9` on Windows), exposed platform shortcut labels to the Vue UI, and added Windows Credential Manager support (`CredReadW` / `CredWriteW` / `CredDeleteW`) for optional `COPLAYER_SEARCH_TOKEN` storage.
+  - Added `scripts/verify-windows-bundle.mjs`, `build:desktop:windows` in `package.json`, `.github/workflows/windows.yml` (triggered by `/ci` or `workflow_dispatch`), and the on-device verification checklist in `docs/windows-proof.md`.
+- **Status:** Automated macOS checks (`npm run lint`, `npm run build`, `npm run test:overlay`, `npm run check:rust`, `npm run test:rust`) verified locally; Windows CI build (`windows-latest`) and on-device Windows 10/11 verification (install, OAuth, capture, overlay, Victoria 3 focus, multi-monitor/DPI) remain pending.
+
 ## Evolução após o MVP
 
 1. Ramificações e retenção dinâmica conforme [roadmap](roadmap.md), fechando relevância e exclusão antes de implementar.

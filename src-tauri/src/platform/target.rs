@@ -1,10 +1,10 @@
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 use super::overlay::fit_overlay_to_screen;
 use super::{
     CaptureMode, PlatformState, TargetState, WindowTarget, begin, emit_platform_updated, native,
     worker,
 };
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 use serde_json::Value;
 use serde_json::json;
 use tauri::{AppHandle, Manager};
@@ -22,7 +22,7 @@ pub(super) fn target_snapshot(app: &AppHandle) -> Result<TargetState, String> {
         .map(|guard| guard.clone())
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 fn matches_game_process(app_name: &str, matchers: &[String]) -> bool {
     let name = app_name.trim().to_lowercase();
 
@@ -36,7 +36,7 @@ fn matches_game_process(app_name: &str, matchers: &[String]) -> bool {
     })
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 fn process_matchers(game: Option<&crate::game::ResolvedGame>) -> Vec<String> {
     if let Some(game) = game {
         if game.view.game_id.is_none() {
@@ -62,7 +62,7 @@ fn invalidate_auto_target(target: &mut TargetState) {
     if target.auto_detected {
         target.selected = None;
         target.auto_detected = false;
-        #[cfg(any(target_os = "macos", test))]
+        #[cfg(any(target_os = "macos", target_os = "windows", test))]
         {
             target.previous_pid = None;
         }
@@ -77,7 +77,7 @@ pub(crate) fn campaign_changed(app: &AppHandle) {
     emit_platform_updated(app);
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 fn pick_largest_window<'a>(
     windows: impl Iterator<Item = &'a WindowTarget>,
 ) -> Option<WindowTarget> {
@@ -90,7 +90,7 @@ fn pick_largest_window<'a>(
         .cloned()
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 fn pick_auto_target(
     matchers: &[String],
     windows: &[WindowTarget],
@@ -121,12 +121,12 @@ fn pick_auto_target(
     None
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 pub(super) fn should_auto_detect(state: &TargetState, force: bool) -> bool {
     force || state.selected.is_none() || state.auto_detected
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(super) fn refresh_auto_target_locked(
     app: &AppHandle,
     force: bool,
@@ -232,7 +232,7 @@ pub async fn platform_select_window(
             target.auto_detected = false;
         }
 
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         fit_overlay_to_screen(&app, Some(&selected));
         emit_platform_updated(&app);
 
@@ -253,7 +253,7 @@ pub fn platform_set_capture_mode(app: AppHandle, mode: CaptureMode) -> Result<Ca
 #[tauri::command]
 pub async fn platform_auto_detect_target(app: AppHandle) -> Result<Option<WindowTarget>, String> {
     worker(move || {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         {
             let state = app.state::<PlatformState>();
             let _guard = begin(&state)?;
@@ -265,7 +265,7 @@ pub async fn platform_auto_detect_target(app: AppHandle) -> Result<Option<Window
 
             Ok(resolved)
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
             let _ = app;
             native::request(json!({"action": "resolveTarget"})).map(|_| None)

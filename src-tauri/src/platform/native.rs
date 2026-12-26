@@ -1,5 +1,5 @@
 use serde_json::Value;
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 use serde_json::json;
 
 #[cfg(target_os = "macos")]
@@ -29,12 +29,17 @@ pub(super) fn request(request: Value) -> Result<Value, String> {
     Ok(value)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
+pub(super) fn request(request: Value) -> Result<Value, String> {
+    super::windows::request(request)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub(super) fn request(request: Value) -> Result<Value, String> {
     if request["action"] == "status" {
         Ok(json!({"supported": false, "permissionGranted": false}))
     } else {
-        Err("A prova de plataforma 0.3 está disponível somente no macOS.".into())
+        Err("Captura, overlay e foco nativos ainda não estão disponíveis neste sistema.".into())
     }
 }
 
@@ -50,4 +55,12 @@ pub(super) fn configure_icon(
     // SAFETY: setup runs on the main thread and both windows are live.
     unsafe { coplayer_configure_icon(icon.ns_window()?, panel.ns_window()?) };
     Ok(())
+}
+
+#[cfg(target_os = "windows")]
+pub(super) fn configure_icon(
+    icon: &tauri::WebviewWindow,
+    panel: &tauri::WebviewWindow,
+) -> tauri::Result<()> {
+    super::windows::configure_icon(icon, panel)
 }

@@ -1,15 +1,15 @@
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 use super::TargetState;
 use super::{
     PlatformState, WindowTarget, begin, capture::capture_locked, emit_platform_updated, worker,
 };
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 use super::{
     native,
     target::{refresh_auto_target_locked, target_snapshot},
 };
 use crate::storage::StorageState;
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -19,14 +19,14 @@ enum FocusReturnIntent {
     TogglePanel,
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FocusReturnAction {
     Activate { pid: i32, strict: bool },
     HideApp,
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 fn resolve_focus_return(state: &TargetState, intent: FocusReturnIntent) -> FocusReturnAction {
     match intent {
         FocusReturnIntent::HideOverlay => {
@@ -63,7 +63,7 @@ fn resolve_focus_return(state: &TargetState, intent: FocusReturnIntent) -> Focus
     }
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct ScreenBounds {
     x: f64,
@@ -72,7 +72,7 @@ struct ScreenBounds {
     height: f64,
 }
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 fn parse_screen_bounds(value: &Value) -> Option<ScreenBounds> {
     let x = value.get("x")?.as_f64()?;
     let y = value.get("y")?.as_f64()?;
@@ -92,7 +92,7 @@ fn parse_screen_bounds(value: &Value) -> Option<ScreenBounds> {
     })
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn query_screen_bounds(target: Option<&WindowTarget>) -> Option<ScreenBounds> {
     let request = match target {
         Some(target) => json!({"action": "screen", "windowId": target.id, "pid": target.pid}),
@@ -103,7 +103,7 @@ fn query_screen_bounds(target: Option<&WindowTarget>) -> Option<ScreenBounds> {
         .and_then(|value| parse_screen_bounds(&value))
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(super) fn fit_overlay_to_screen(app: &AppHandle, target: Option<&WindowTarget>) {
     let Some(panel) = app.get_webview_window("main") else {
         return;
@@ -111,8 +111,22 @@ pub(super) fn fit_overlay_to_screen(app: &AppHandle, target: Option<&WindowTarge
     let Some(bounds) = query_screen_bounds(target) else {
         return;
     };
-    let _ = panel.set_position(tauri::LogicalPosition::new(bounds.x, bounds.y));
-    let _ = panel.set_size(tauri::LogicalSize::new(bounds.width, bounds.height));
+    #[cfg(target_os = "windows")]
+    {
+        let _ = panel.set_position(tauri::PhysicalPosition::new(
+            bounds.x.round() as i32,
+            bounds.y.round() as i32,
+        ));
+        let _ = panel.set_size(tauri::PhysicalSize::new(
+            bounds.width.round() as u32,
+            bounds.height.round() as u32,
+        ));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = panel.set_position(tauri::LogicalPosition::new(bounds.x, bounds.y));
+        let _ = panel.set_size(tauri::LogicalSize::new(bounds.width, bounds.height));
+    }
 }
 
 fn hide_panel_surface(
@@ -120,7 +134,7 @@ fn hide_panel_surface(
     panel: &tauri::WebviewWindow,
     intent: FocusReturnIntent,
 ) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     {
         let snapshot = target_snapshot(app)?;
         let action = resolve_focus_return(&snapshot, intent);
@@ -149,7 +163,7 @@ fn hide_panel_surface(
 
         Ok(())
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = (app, intent);
         panel.minimize().map_err(|e| e.to_string())?;
@@ -171,12 +185,12 @@ fn show_panel_surface(
     panel: &tauri::WebviewWindow,
     target: Option<&WindowTarget>,
 ) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     {
         let _ = native::request(json!({"action": "unhide"}));
         fit_overlay_to_screen(app, target);
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = target;
     }
@@ -199,10 +213,10 @@ pub(super) fn toggle_panel(app: &AppHandle) -> Result<(), String> {
         return hide_panel_surface(app, &panel, FocusReturnIntent::TogglePanel);
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     // Capture frontmost application BEFORE activating Coplayer.
     let resolved = refresh_auto_target_locked(app, false).ok().flatten();
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let resolved: Option<WindowTarget> = None;
 
     show_panel_surface(app, &panel, resolved.as_ref())
@@ -215,10 +229,10 @@ fn open_panel_with_capture(app: &AppHandle) -> Result<(), String> {
         .get_webview_window("main")
         .ok_or("Painel indisponível.")?;
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     // Capture frontmost application BEFORE activating Coplayer.
     let resolved = refresh_auto_target_locked(app, false).ok().flatten();
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let resolved: Option<WindowTarget> = None;
 
     let draft = app
@@ -292,7 +306,7 @@ pub fn platform_set_icon_visible(app: AppHandle, visible: bool) -> Result<(), St
     let _guard = begin(&state)?;
     let icon = app
         .get_webview_window("coplayer-icon")
-        .ok_or("Ícone disponível apenas no macOS.")?;
+        .ok_or("Ícone flutuante indisponível neste sistema.")?;
     if visible { icon.show() } else { icon.hide() }.map_err(|e| e.to_string())?;
 
     if let Some(panel) = app.get_webview_window("main") {
@@ -325,7 +339,7 @@ pub fn close_to_overlay(app: &AppHandle) -> bool {
 }
 
 pub(super) fn create_windows(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     {
         let _ = native::request(json!({"action": "observe"}));
         let bounds = query_screen_bounds(None).unwrap_or(ScreenBounds {
@@ -351,6 +365,9 @@ pub(super) fn create_windows(app: &AppHandle) -> Result<(), Box<dyn std::error::
         .visible(true)
         .focused(true)
         .build()?;
+
+        #[cfg(target_os = "windows")]
+        fit_overlay_to_screen(app, None);
 
         let icon = tauri::WebviewWindowBuilder::new(
             app,
@@ -387,7 +404,7 @@ pub(super) fn create_windows(app: &AppHandle) -> Result<(), Box<dyn std::error::
         });
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
             .title("Coplayer")

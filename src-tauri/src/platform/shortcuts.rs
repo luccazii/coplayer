@@ -4,9 +4,31 @@ use std::sync::atomic::Ordering;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
+#[cfg(target_os = "macos")]
+pub(super) const PANEL_SHORTCUT_LABEL: &str = "⌘⇧Espaço";
+#[cfg(target_os = "macos")]
+pub(super) const CAPTURE_SHORTCUT_LABEL: &str = "⌘⇧9";
+
+#[cfg(target_os = "windows")]
+pub(super) const PANEL_SHORTCUT_LABEL: &str = "Ctrl+Shift+Espaço";
+#[cfg(target_os = "windows")]
+pub(super) const CAPTURE_SHORTCUT_LABEL: &str = "Ctrl+Shift+9";
+
+fn default_modifiers() -> Modifiers {
+    #[cfg(target_os = "macos")]
+    {
+        Modifiers::SUPER | Modifiers::SHIFT
+    }
+    #[cfg(target_os = "windows")]
+    {
+        Modifiers::CONTROL | Modifiers::SHIFT
+    }
+}
+
 pub(super) fn register(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
-    let panel_shortcut = Shortcut::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::Space);
-    let capture_shortcut = Shortcut::new(Some(Modifiers::SUPER | Modifiers::SHIFT), Code::Digit9);
+    let modifiers = default_modifiers();
+    let panel_shortcut = Shortcut::new(Some(modifiers), Code::Space);
+    let capture_shortcut = Shortcut::new(Some(modifiers), Code::Digit9);
 
     app.plugin(
         tauri_plugin_global_shortcut::Builder::new()
@@ -27,7 +49,10 @@ pub(super) fn register(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>
     )?;
 
     let mut errors = Vec::new();
-    for (shortcut, label) in [(panel_shortcut, "⌘⇧Espaço"), (capture_shortcut, "⌘⇧9")] {
+    for (shortcut, label) in [
+        (panel_shortcut, PANEL_SHORTCUT_LABEL),
+        (capture_shortcut, CAPTURE_SHORTCUT_LABEL),
+    ] {
         if let Err(error) = app.global_shortcut().register(shortcut) {
             errors.push(format!("{label}: {error}"));
         }

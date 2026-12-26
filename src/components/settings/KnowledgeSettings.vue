@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import type { AppInfo } from "../../lib/desktop";
 import {
   knowledgeClearToken,
   knowledgeSaveSettings,
@@ -10,6 +11,7 @@ import {
 } from "../../lib/knowledge";
 
 interface Props {
+  info?: AppInfo | null;
   desktop: boolean;
   busy: boolean;
   run: (action: () => Promise<unknown>) => Promise<void>;
@@ -38,11 +40,15 @@ watch(
   { immediate: true },
 );
 
+const credentialStoreLabel = computed(() =>
+  props.info?.platform === "windows" ? "Credenciais do Windows" : "Keychain",
+);
+
 const tokenStatusLabel = computed(() => {
   const source = props.knowledge?.tokenSource ?? "none";
   if (source === "env") return "Token via COPLAYER_SEARCH_TOKEN";
 
-  if (source === "keychain") return "Token salvo no Keychain";
+  if (source === "keychain") return `Token salvo em ${credentialStoreLabel.value}`;
 
   return "Token não configurado";
 });
@@ -68,7 +74,7 @@ function saveToken() {
     await knowledgeSaveToken(trimmed);
     tokenInput.value = "";
     emit("refreshKnowledge");
-    localNotice.value = "Token salvo com segurança no Keychain do macOS.";
+    localNotice.value = `Token salvo com segurança em ${credentialStoreLabel.value}.`;
   });
 }
 
@@ -78,7 +84,7 @@ function clearToken() {
   return props.run(async () => {
     await knowledgeClearToken();
     emit("refreshKnowledge");
-    localNotice.value = "Token removido do Keychain.";
+    localNotice.value = `Token removido de ${credentialStoreLabel.value}.`;
   });
 }
 
@@ -164,7 +170,7 @@ function runConnectionTest() {
           :disabled="busy || !desktop || !tokenInput.trim()"
           @click="saveToken"
         >
-          Salvar no Keychain
+          Salvar em {{ credentialStoreLabel }}
         </button>
         <button
           v-if="knowledge?.tokenSource === 'keychain'"

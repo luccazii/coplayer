@@ -37,7 +37,7 @@ pub fn get_app_info() -> AppInfo {
         version: env!("CARGO_PKG_VERSION"),
         platform: std::env::consts::OS,
         architecture: std::env::consts::ARCH,
-        overlay_transparent: cfg!(target_os = "macos"),
+        overlay_transparent: cfg!(any(target_os = "macos", target_os = "windows")),
     }
 }
 
@@ -407,7 +407,8 @@ pub async fn knowledge_test_connection(
     let Some((token, _)) = knowledge::resolve_search_token() else {
         return Ok(ConnectionTestResult {
             ok: false,
-            message: "Configure o token de busca no Keychain ou em COPLAYER_SEARCH_TOKEN.".into(),
+            message: "Configure o token de busca no cofre do sistema ou em COPLAYER_SEARCH_TOKEN."
+                .into(),
             games: Vec::new(),
         });
     };

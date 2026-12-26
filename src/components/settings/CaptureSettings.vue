@@ -33,12 +33,20 @@ const selectedKey = ref("");
 const permissionLabel = computed(() => {
   if (!props.desktop) return "Prévia web";
 
-  if (props.platform && !props.platform.supported) return "Somente macOS";
+  if (props.platform && !props.platform.supported) return "Indisponível neste sistema";
 
   if (props.platform?.permissionGranted) return "Permissão ativa";
 
   return "Sem permissão";
 });
+
+const panelShortcutLabel = computed(
+  () => props.platform?.panelShortcut ?? (props.info?.platform === "windows" ? "Ctrl+Shift+Espaço" : "⌘⇧Espaço"),
+);
+
+const captureShortcutLabel = computed(
+  () => props.platform?.captureShortcut ?? (props.info?.platform === "windows" ? "Ctrl+Shift+9" : "⌘⇧9"),
+);
 
 function windowKey(target: WindowTarget) {
   return `${target.id}:${target.pid}`;
@@ -203,7 +211,7 @@ async function detectTarget() {
         {{ platform.autoDetected ? "detectado automaticamente" : "selecionado manualmente" }}
       </p>
       <p v-else class="muted">
-        Abra o overlay com <kbd>⌘⇧Espaço</kbd> sobre o jogo para detectar o alvo automaticamente ou escolha uma janela acima.
+        Abra o overlay com <kbd>{{ panelShortcutLabel }}</kbd> sobre o jogo para detectar o alvo automaticamente ou escolha uma janela acima.
       </p>
 
       <div class="action-row">
@@ -226,7 +234,7 @@ async function detectTarget() {
       </div>
 
       <p class="muted shortcuts-line">
-        Globais: <kbd>⌘⇧Espaço</kbd> alterna overlay · <kbd>⌘⇧9</kbd> captura para o chat.<br />
+        Globais: <kbd>{{ panelShortcutLabel }}</kbd> alterna overlay · <kbd>{{ captureShortcutLabel }}</kbd> captura para o chat.<br />
         No overlay: <kbd>F1</kbd> Conversas · <kbd>F2</kbd> Campanha · <kbd>Esc</kbd> fecha camada aberta ou oculta o overlay.
       </p>
       <p v-if="platform.shortcutError" role="alert" class="dialog-error">
