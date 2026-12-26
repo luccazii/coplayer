@@ -8,7 +8,7 @@ This is a planning track across [Coplayer](../../README.md) and [coplayer-conten
 
 Follow the phases in order. The desktop owns campaigns, capture, memory and provider context. The host project owns the importer, source policy, release management and search. Each phase describes the work on both sides or the boundary that must remain unchanged.
 
-- [ ] 01 · [Audit Victoria 3](01-audit.md)
+- [x] 01 · [Audit Victoria 3](01-audit.md)
 - [ ] 02 · [Define shared contracts and isolate game rules](02-contracts.md)
 - [ ] 03 · [Define support levels and automated tests](03-quality.md)
 - [ ] 04 · [Verify Victoria 3 parity](04-parity.md)
