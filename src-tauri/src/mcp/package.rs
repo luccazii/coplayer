@@ -32,7 +32,7 @@ pub(super) fn prepare(client: Client, root: &Path, socket: &Path) -> io::Result<
                 dir.join("manifest.json"),
                 json!({
                     "manifest_version":"0.3","name":"coplayer","version":env!("CARGO_PKG_VERSION"),
-                    "description":"Read local Coplayer campaigns and saved captures.","author":{"name":"Coplayer"},
+                    "description":"Read local campaigns and propose memory updates from saved captures.","author":{"name":"Coplayer"},
                     "compatibility":{"platforms":["darwin"]},
                     "server":{"type":"binary","entry_point":"connect","mcp_config":{
                         "command":"${__dirname}/connect","args":[socket]}}
@@ -61,7 +61,7 @@ pub(super) fn prepare(client: Client, root: &Path, socket: &Path) -> io::Result<
                 plugin.join("plugin.json"),
                 json!({
                     "$schema":"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
-                    "name":"coplayer","version":env!("CARGO_PKG_VERSION"),"description":"Read local Coplayer campaigns and saved captures."
+                    "name":"coplayer","version":env!("CARGO_PKG_VERSION"),"description":"Read local campaigns and propose memory updates from saved captures."
                 }),
             )?;
             write_json(

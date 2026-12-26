@@ -45,7 +45,7 @@ pub struct MemoryRecordView {
 pub struct PendingConfirmationView {
     pub id: String,
     pub chat_id: String,
-    pub message_id: String,
+    pub message_id: Option<String>,
     pub concept: String,
     pub key: String,
     pub label: String,

@@ -493,7 +493,7 @@ fn v1_migration_preserves_attachment_files_and_is_atomic() {
             .connection
             .pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))
             .unwrap(),
-        8
+        9
     );
 }
 
@@ -1005,7 +1005,8 @@ fn v4_migration_preserves_local_messages_without_creating_analysis_jobs() {
     store
         .connection
         .execute_batch(
-            "DROP TABLE campaign_summaries;
+            "DROP TABLE capture_memory_commits;
+             DROP TABLE campaign_summaries;
              DROP TABLE campaign_pending_confirmations;
              DROP TABLE campaign_observations;
              DROP TABLE campaign_items;
@@ -1947,7 +1948,7 @@ fn v8_capture_shortcut_setting_persists_and_migration_preserves_v7_data() {
             .connection
             .pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))
             .unwrap(),
-        8
+        9
     );
     drop(store);
 
@@ -1970,4 +1971,49 @@ fn v8_capture_shortcut_setting_persists_and_migration_preserves_v7_data() {
 
     let store = directory.open();
     assert_eq!(store.capture_shortcut().unwrap(), None);
+}
+
+#[test]
+fn v9_keeps_the_message_origin_of_existing_pending_confirmations() {
+    let directory = TestDirectory::new();
+    private_directory(&directory.0).unwrap();
+    {
+        let db = Connection::open(directory.0.join("coplayer.sqlite3")).unwrap();
+        for schema in [
+            include_str!("schema.sql"),
+            include_str!("campaigns.sql"),
+            include_str!("messages.sql"),
+            include_str!("analyses.sql"),
+            include_str!("memory.sql"),
+            include_str!("games.sql"),
+            include_str!("knowledge.sql"),
+            include_str!("settings.sql"),
+        ] {
+            db.execute_batch(schema).unwrap();
+        }
+        db.execute_batch(r#"
+            INSERT INTO campaigns VALUES ('c','Synthetic',1,'builtin','victoria3',NULL,NULL);
+            INSERT INTO campaign_configurations VALUES ('cfg','c','1','[]',1,1,'player',1);
+            INSERT INTO chats(id,campaign_id,configuration_id,title,created_at_ms) VALUES ('chat','c','cfg','Test',1);
+            INSERT INTO messages VALUES ('m','c','chat','cfg',0,'Historical question','local_only',2);
+            INSERT INTO campaign_pending_confirmations
+                (id,campaign_id,chat_id,message_id,configuration_id,target_table,concept,canonical_key,
+                 label,proposal_kind,certainty,reason,value_type,value_json,evidence_source,
+                 evidence_id,observed_at_ms,rationale,status,created_at_ms)
+            VALUES ('p','c','chat','m','cfg','item','country','country','Country','observation',
+                    'uncertain','uncertain_reading','text','"Brazil"','current_message','m',2,'Test','pending',3);
+        "#).unwrap();
+    }
+
+    let mut db = directory.open();
+    let memory = db.campaign_memory("c").unwrap();
+    assert_eq!(
+        memory.pending_confirmations[0].message_id.as_deref(),
+        Some("m")
+    );
+    db.resolve_confirmation("c", "p", true).unwrap();
+    let origin: String = db.connection.query_row(
+        "SELECT origin_message_id FROM campaign_items WHERE campaign_id='c' AND canonical_key='country'",
+        [],|row|row.get(0)).unwrap();
+    assert_eq!(origin, "m");
 }

@@ -21,7 +21,7 @@ The first personal release targets macOS. Early SteamOS evaluation targets the L
 
 Open Coplayer and select **Configurações do overlay → MCP local**. Copy the setup prompt to your desktop agent. The prompt includes the local ChatGPT plugin catalog, Claude Desktop extension and stdio connection settings. You can edit it and restore the default in the same tab. If you installed the session-based pilot, replace its temporary catalog or extension with the one shown here.
 
-While Coplayer runs, local clients under your macOS account can read all campaigns, their recorded memory and saved captures, including new captures. Clients can use the active campaign or choose one by ID. The receiving agent may process this information according to its own data handling settings. Quitting Coplayer closes connections. The same configuration works after restarting the app.
+While Coplayer runs, local clients under your macOS account can read all campaigns, their recorded memory and saved captures, including new captures. After reading a capture, the agent is instructed to call `propose_capture_memory` on the same connection. Coplayer applies the chat validation rules, records supported observations, and sends uncertain or conflicting proposals to the existing in-app confirmation queue. Reading the image alone does not change memory. Clients can use the active campaign or choose one by ID. The receiving agent may process this information according to its own data handling settings. Quitting Coplayer closes connections. The same configuration works after restarting the app.
 
 ## Development
 

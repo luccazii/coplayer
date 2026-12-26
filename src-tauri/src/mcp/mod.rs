@@ -8,7 +8,7 @@ use std::{
     os::unix::fs::FileTypeExt,
     path::{Path, PathBuf},
 };
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::net::UnixListener;
 
 #[derive(Clone, Serialize)]
@@ -50,7 +50,13 @@ fn listen(app: AppHandle, directory: &Path) -> Result<Settings, String> {
                 Ok((stream, _)) => {
                     let app = app.clone();
                     tauri::async_runtime::spawn(async move {
-                        let _ = protocol::serve(stream, &app.state::<StorageState>()).await;
+                        let _ = protocol::serve(stream, &app.state::<StorageState>(), |campaign| {
+                            let _ = app.emit(
+                                "campaign-memory-updated",
+                                serde_json::json!({"campaignId":campaign}),
+                            );
+                        })
+                        .await;
                     });
                 }
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,

@@ -17,6 +17,7 @@ onMounted(async () => {
       `No ChatGPT Desktop, registre o catálogo local em ${JSON.stringify(catalog)} e habilite o plugin coplayer@coplayer-local. Se já houver uma instalação temporária do piloto, atualize-a para este catálogo.`,
       `No Claude Desktop, instale a extensão em ${JSON.stringify(extension)}.`,
       `Em outros clientes compatíveis com MCP por stdio, registre o servidor coplayer com esta configuração: ${JSON.stringify({ command: "/usr/bin/nc", args: ["-U", socket] })}.`,
+      "Após ler uma captura, use propose_capture_memory para propor apenas o que a imagem sustenta. Identifique leituras incertas para confirmação pelo jogador no Coplayer.",
       "Use o procedimento do cliente atual e preserve os outros servidores configurados. Verifique a conexão com list_campaigns. Se houver uma campanha ativa, use campaign_context e confirme o nome do jogo.",
     ].join("\n\n");
     prompt.value = localStorage.getItem(storageKey) ?? defaultPrompt.value;
@@ -51,7 +52,7 @@ async function copyPrompt() {
     <h2>MCP local</h2>
     <p v-if="error" role="alert">Falha ao iniciar o MCP local. {{ error }}</p>
     <template v-else-if="defaultPrompt">
-      <p>Ativo enquanto o Coplayer estiver aberto. Agentes locais podem consultar todas as campanhas, suas memórias e capturas em modo de leitura.</p>
+      <p>Ativo enquanto o Coplayer estiver aberto. Agentes locais podem consultar todas as campanhas, suas memórias e capturas. Ao ler uma captura, o agente pode propor atualizações. Você revisa as pendências na memória da campanha.</p>
       <label for="mcp-prompt">Prompt para configurar o agente</label>
       <textarea id="mcp-prompt" v-model="prompt" rows="9" spellcheck="false" @input="savePrompt"></textarea>
       <div class="action-row">
