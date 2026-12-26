@@ -2,6 +2,8 @@
 mod campaigns;
 mod memory;
 mod messages;
+#[cfg(target_os = "macos")]
+mod sharing;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use image::{ImageFormat, ImageReader, Limits};
 pub(crate) use messages::PreparedAnalysis;

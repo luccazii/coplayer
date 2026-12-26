@@ -46,7 +46,7 @@ function workspace(id = "a", draft = "", analysis = null) {
 }
 
 async function overlay(t, handlers = {}, listen = async () => () => {}, options = {}) {
-  const { window } = new JSDOM('<div id="app"></div>', { runScripts: "outside-only" });
+  const { window } = new JSDOM('<div id="app"></div>', { runScripts: "outside-only", url: "http://localhost" });
   const { document } = window;
   const timers = new Map();
   let timerId = 0;
@@ -99,7 +99,7 @@ async function overlay(t, handlers = {}, listen = async () => () => {}, options 
     },
   };
   const mount = window.eval(code + "\nOverlay.mount");
-  let stop = mount();
+  let stop = mount(options.info);
   function unmount() {
     stop?.();
     stop = undefined;
@@ -148,7 +148,7 @@ async function overlay(t, handlers = {}, listen = async () => () => {}, options 
   await flush();
 
   return { get, click, input, create, calls, timers, frames, tick, stepFrame, unmount,
-    async remount() { unmount(); stop = mount(); await flush(); } };
+    async remount() { unmount(); stop = mount(options.info); await flush(); } };
 }
 
 const composer = ".input-bar textarea";
@@ -1294,4 +1294,26 @@ test("reduced motion reveals appended streaming text immediately without animati
   await ui.tick();
   assert.equal(ui.frames.size, 0);
   assert.equal(ui.get(".response-card-body").textContent.trim(), full);
+});
+
+test("MCP settings copy the local configuration and remember prompt edits", async (t) => {
+  const paths = { catalog: "/catalog", extension: "/Coplayer.mcpb", socket: "/mcp.sock" };
+  const ui = await overlay(t, { mcp_settings: () => paths }, undefined, { info: { platform: "macos" } });
+  await ui.click('[aria-label="Configurações do overlay"]');
+  await ui.click(".settings-tabs button:last-child");
+  const prompt = ui.get("#mcp-prompt");
+  for (const path of Object.values(paths)) assert.ok(prompt.value.includes(path));
+
+  let copied;
+  Object.defineProperty(prompt.ownerDocument.defaultView.navigator, "clipboard", {
+    value: { writeText: async (text) => { copied = text; } },
+  });
+  await ui.input("#mcp-prompt", "Configuração personalizada");
+  await ui.click(".settings-tabs button:first-child");
+  await ui.click(".settings-tabs button:last-child");
+  assert.equal(ui.get("#mcp-prompt").value, "Configuração personalizada");
+  await ui.click(".settings-card .action-row button:first-child");
+  assert.equal(copied, "Configuração personalizada");
+  await ui.click(".settings-card .action-row button:last-child");
+  assert.ok(ui.get("#mcp-prompt").value.includes(paths.socket));
 });

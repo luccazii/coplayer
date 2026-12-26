@@ -2,8 +2,8 @@ import { createApp } from "vue";
 import CompactOverlay from "../../src/components/overlay/CompactOverlay.vue";
 import FloatingIcon from "../../src/components/overlay/FloatingIcon.vue";
 
-export function mount() {
-  const app = createApp(CompactOverlay, { desktop: true, info: null });
+export function mount(info = null) {
+  const app = createApp(CompactOverlay, { desktop: true, info });
   app.mount("#app");
 
   return () => app.unmount();

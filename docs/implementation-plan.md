@@ -86,6 +86,12 @@ Testes automatizados focam regras e contratos; simuladores servem a cenários de
 
 ## Registro de execução
 
+### Local MCP for desktop agents on macOS
+
+- The player requested automatic sharing while Coplayer is running. The app starts a read-only Unix socket alongside the existing exclusive SQLite connection. Each call uses current local data. Clients can list campaigns, select one by ID, read its memory and all its saved captures, or use optional Content Host retrieval.
+- The local catalog and extension have stable paths in the private app data directory. Settings exposes an editable setup prompt and remembers edits locally.
+- A native macOS test launched an isolated bundle twice. On each launch the generated catalog connected over stdio, listed the active synthetic campaign and read both saved images without manual authorization. The frontend test covers editing, copying, restoring and reopening the prompt. Validation inside conversations in the installed ChatGPT Desktop and Claude Desktop clients remains pending.
+
 ### Custom capture shortcut (2026-12-26)
 
 - **Scope:** Settings → Captura e overlay now lets the player record a custom global shortcut for taking screenshots, cancel with Esc, validate the combination, and restore the default (`⌘⇧9` on macOS, `Ctrl+Shift+9` on Windows). The panel shortcut and combinations without Ctrl/⌘/Alt remain rejected.
