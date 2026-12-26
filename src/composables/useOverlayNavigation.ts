@@ -5,7 +5,11 @@ function hasOpenModal(): boolean {
   return !!document.querySelector("dialog[open]");
 }
 
-export function useOverlayNavigation(props: { desktop: boolean }, error: Ref<string>) {
+export function useOverlayNavigation(
+  props: { desktop: boolean },
+  error: Ref<string>,
+  onboardingActive?: Ref<boolean>,
+) {
   const leftOpen = ref(true);
   const rightOpen = ref(true);
   const threadOpen = ref(false);
@@ -36,12 +40,16 @@ export function useOverlayNavigation(props: { desktop: boolean }, error: Ref<str
   }
 
   function onBackdropClick(event: MouseEvent) {
+    if (onboardingActive?.value) return;
+
     if (event.target !== event.currentTarget || hasOpenModal()) return;
 
     dismissLayer();
   }
 
   function onWindowKeydown(event: KeyboardEvent) {
+    if (onboardingActive?.value) return;
+
     if (event.key === "F1") {
       event.preventDefault();
       leftOpen.value = !leftOpen.value;
