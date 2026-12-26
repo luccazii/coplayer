@@ -45,7 +45,7 @@ function workspace(id = "a", draft = "", analysis = null) {
   };
 }
 
-async function overlay(t, handlers = {}, listen = async () => () => {}) {
+async function overlay(t, handlers = {}, listen = async () => () => {}, options = {}) {
   const { window } = new JSDOM('<div id="app"></div>', { runScripts: "outside-only" });
   const { document } = window;
   const timers = new Map();
@@ -56,6 +56,18 @@ async function overlay(t, handlers = {}, listen = async () => () => {}) {
     return timerId;
   };
   window.clearTimeout = (id) => timers.delete(id);
+  const frames = new Map();
+  let frameId = 0;
+  let frameNow = 0;
+  window.requestAnimationFrame = (fn) => {
+    frames.set(++frameId, fn);
+
+    return frameId;
+  };
+  window.cancelAnimationFrame = (id) => frames.delete(id);
+  if (options.reducedMotion) {
+    window.matchMedia = () => ({ matches: true });
+  }
   window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
   window.HTMLDialogElement.prototype.close = function () { this.open = false; };
   const calls = [];
@@ -117,9 +129,16 @@ async function overlay(t, handlers = {}, listen = async () => () => {}) {
     fn();
     await flush();
   }
+  async function stepFrame(deltaMs = 16) {
+    frameNow += deltaMs;
+    const queued = [...frames.entries()];
+    frames.clear();
+    for (const [, fn] of queued) fn(frameNow);
+    await flush();
+  }
   await flush();
 
-  return { get, click, input, create, calls, timers, tick, unmount,
+  return { get, click, input, create, calls, timers, frames, tick, stepFrame, unmount,
     async remount() { unmount(); stop = mount(); await flush(); } };
 }
 
@@ -883,4 +902,58 @@ test("chat-capture clears a previous capture error and adds the screenshot to th
   await flush();
   assert.equal(ui.get(".capture-chip img").alt, attachment.name);
   assert.match(ui.get(".response-card-notice").textContent, /Captura adicionada ao rascunho/);
+});
+
+test("streaming response animates appended characters progressively and snaps on cancel", async (t) => {
+  const full = "Construa minas de ferro na província principal para equilibrar o orçamento.";
+  let currentAnalysis = { status: "running", text: "", model: "test" };
+  let poll = 0;
+  const ui = await overlay(t, {
+    campaign_workspace: () => workspace("a", "", currentAnalysis),
+    chat_analysis_status: () => {
+      poll += 1;
+      if (poll === 1) currentAnalysis = { status: "running", text: "", model: "test" };
+      else if (poll === 2) currentAnalysis = { status: "running", text: full, model: "test" };
+      else currentAnalysis = { status: "cancelled", text: full, model: "test" };
+
+      return currentAnalysis;
+    },
+  });
+
+  await ui.tick();
+  assert.ok(ui.frames.size > 0);
+  const before = ui.get(".response-card-body").textContent.trim();
+  assert.ok(!before.includes(full));
+
+  await ui.stepFrame(16);
+  await ui.stepFrame(50);
+  const mid = ui.get(".response-card-body").textContent.trim();
+  assert.ok(mid.length > 0 && mid.length < full.length);
+  assert.ok(full.startsWith(mid));
+
+  await ui.tick();
+  assert.equal(ui.frames.size, 0);
+  assert.equal(ui.get(".response-card-body").textContent.trim(), full);
+});
+
+test("reduced motion reveals appended streaming text immediately without animation frames", async (t) => {
+  const full = "Priorize ferro e ferramentas antes de expandir a construção.";
+  let poll = 0;
+  const ui = await overlay(
+    t,
+    {
+      campaign_workspace: () => workspace("a", "", { status: "running", text: "", model: "test" }),
+      chat_analysis_status: () => {
+        poll += 1;
+
+        return { status: "running", text: poll === 1 ? "" : full, model: "test" };
+      },
+    },
+    async () => () => {},
+    { reducedMotion: true },
+  );
+
+  await ui.tick();
+  assert.equal(ui.frames.size, 0);
+  assert.equal(ui.get(".response-card-body").textContent.trim(), full);
 });
