@@ -1,7 +1,13 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import type { Attachment } from "../../lib/attachments";
+import { readClipboardText } from "../../lib/clipboard";
+import { insertComposerText, MAX_COMPOSER_LENGTH } from "../../lib/composerText";
 import OverlayIcons from "./OverlayIcons.vue";
+
+const CONTEXT_MENU_WIDTH = 128;
+const CONTEXT_MENU_HEIGHT = 38;
+const CONTEXT_MENU_MARGIN = 8;
 
 interface Props {
   attachments: Attachment[];
@@ -20,6 +26,7 @@ const props = defineProps<Props>();
 const draft = defineModel<string>("draft", { required: true });
 const emit = defineEmits<{
   capture: [];
+  pasteImage: [];
   preview: [image: Attachment];
   remove: [id: string];
   save: [];
@@ -28,6 +35,10 @@ const emit = defineEmits<{
 }>();
 
 const input = ref<HTMLTextAreaElement | null>(null);
+const contextMenu = ref<{ x: number; y: number } | null>(null);
+const contextMenuEl = ref<HTMLElement | null>(null);
+let pastePending = false;
+
 defineExpose({ focus: () => input.value?.focus() });
 
 const sendTooltip = computed(() => {
@@ -38,12 +49,147 @@ const sendTooltip = computed(() => {
   return "Conecte sua assinatura ChatGPT nas configurações (⚙)";
 });
 
+function isPasteShortcut(event: KeyboardEvent): boolean {
+  if ((!event.ctrlKey && !event.metaKey) || event.altKey) return false;
+
+  return event.key.toLowerCase() === "v";
+}
+
+function applyPasteText(text: string): boolean {
+  const field = input.value;
+  if (!field || field.disabled) return false;
+
+  const start = field.selectionStart ?? field.value.length;
+  const end = field.selectionEnd ?? start;
+  const result = insertComposerText(draft.value, start, end, text);
+  if (!result) return false;
+
+  draft.value = result.value;
+  void nextTick(() => {
+    const updated = input.value;
+    if (!updated) return;
+
+    updated.focus();
+    updated.setSelectionRange(result.caret, result.caret);
+  });
+
+  return true;
+}
+
+async function pasteFromClipboard() {
+  if (pastePending) return;
+
+  const field = input.value;
+  if (!field || field.disabled) return;
+
+  pastePending = true;
+  let text: string;
+  try {
+    text = await readClipboardText();
+  } catch {
+    text = "";
+  } finally {
+    pastePending = false;
+  }
+
+  if (text) {
+    applyPasteText(text);
+    return;
+  }
+
+  emit("pasteImage");
+}
+
+function clampMenuPosition(position: number, maximum: number): number {
+  return Math.max(CONTEXT_MENU_MARGIN, Math.min(position, maximum - CONTEXT_MENU_MARGIN));
+}
+
+function openContextMenu(event: MouseEvent) {
+  if (!props.desktop || props.busy || !props.activeChat) return;
+
+  event.preventDefault();
+  if (document.activeElement !== input.value) input.value?.focus();
+
+  contextMenu.value = {
+    x: clampMenuPosition(event.clientX, window.innerWidth - CONTEXT_MENU_WIDTH),
+    y: clampMenuPosition(event.clientY, window.innerHeight - CONTEXT_MENU_HEIGHT),
+  };
+}
+
+function closeContextMenu() {
+  contextMenu.value = null;
+}
+
+function pasteFromMenu() {
+  closeContextMenu();
+  void pasteFromClipboard();
+}
+
+function hasClipboardImage(data: DataTransfer | null | undefined): boolean {
+  if (!data) return false;
+
+  const items = Array.from(data.items);
+  const hasItem = items.some((item) => item.kind === "file" && item.type.startsWith("image/"));
+  if (hasItem) return true;
+
+  return Array.from(data.files).some((file) => file.type.startsWith("image/"));
+}
+
+function onComposerPaste(event: ClipboardEvent) {
+  const data = event.clipboardData;
+  const text = data?.getData("text/plain") ?? "";
+  if (text && applyPasteText(text)) {
+    event.preventDefault();
+    return;
+  }
+
+  if (!text && hasClipboardImage(data)) {
+    event.preventDefault();
+    emit("pasteImage");
+  }
+}
+
+function onWindowPointerDown(event: PointerEvent) {
+  if (!contextMenu.value) return;
+
+  const target = event.target;
+  if (target instanceof Node && contextMenuEl.value?.contains(target)) return;
+
+  closeContextMenu();
+}
+
+function onWindowKeydown(event: KeyboardEvent) {
+  if (!contextMenu.value || event.key !== "Escape") return;
+
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  closeContextMenu();
+}
+
 function onComposerKeydown(event: KeyboardEvent) {
+  if (event.isComposing) return;
+
+  if (isPasteShortcut(event)) {
+    event.preventDefault();
+    void pasteFromClipboard();
+    return;
+  }
+
   if (event.key !== "Enter" || event.shiftKey) return;
 
   event.preventDefault();
   if (!props.busy && props.canSubmit && props.canSend) emit("send");
 }
+
+onMounted(() => {
+  window.addEventListener("pointerdown", onWindowPointerDown, true);
+  window.addEventListener("keydown", onWindowKeydown, true);
+});
+
+onUnmounted(() => {
+  window.removeEventListener("pointerdown", onWindowPointerDown, true);
+  window.removeEventListener("keydown", onWindowKeydown, true);
+});
 </script>
 
 <template>
@@ -103,11 +249,13 @@ function onComposerKeydown(event: KeyboardEvent) {
       ref="input"
       v-model="draft"
       rows="1"
-      maxlength="16000"
+      :maxlength="MAX_COMPOSER_LENGTH"
       :disabled="busy || !desktop || !activeChat"
       placeholder="Pergunte ao Coplayer ou compare caminhos..."
       aria-label="Pergunte ao Coplayer ou compare caminhos"
       @keydown="onComposerKeydown"
+      @paste="onComposerPaste"
+      @contextmenu="openContextMenu"
     ></textarea>
 
     <button
@@ -144,6 +292,22 @@ function onComposerKeydown(event: KeyboardEvent) {
       <OverlayIcons name="send" :size="16" />
     </button>
   </div>
+
+  <Teleport to="body">
+    <div
+      v-if="contextMenu"
+      ref="contextMenuEl"
+      class="composer-context-menu"
+      role="menu"
+      aria-label="Menu do chat"
+      :style="{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }"
+      @contextmenu.prevent
+    >
+      <button type="button" role="menuitem" class="context-menu-item" @click="pasteFromMenu">
+        Colar
+      </button>
+    </div>
+  </Teleport>
 </template>
 
 <style scoped>
@@ -299,5 +463,32 @@ function onComposerKeydown(event: KeyboardEvent) {
 }
 .bar-send-btn:active:not(:disabled) {
   scale: 0.95;
+}
+.composer-context-menu {
+  position: fixed;
+  z-index: 1000;
+  min-width: 120px;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(14, 20, 23, 0.96);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+}
+.context-menu-item {
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #e6eef2;
+  font-size: 12px;
+  text-align: left;
+}
+.context-menu-item:hover,
+.context-menu-item:focus-visible {
+  background: rgba(56, 189, 248, 0.18);
+  color: #ffffff;
 }
 </style>

@@ -60,6 +60,8 @@ pub fn run() {
             commands::campaign_update_configuration,
             commands::campaign_branch_from_save,
             platform::capture::chat_capture,
+            platform::clipboard::clipboard_read_text,
+            platform::clipboard::chat_paste_clipboard_image,
             commands::get_attachment_policy,
             platform::platform_status,
             platform::platform_request_permission,
