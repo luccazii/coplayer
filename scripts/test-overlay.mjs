@@ -83,6 +83,7 @@ async function overlay(t, handlers = {}, listen = async () => () => {}, options 
       knownGames: [],
     }),
     platform_status: () => ({ supported: true, permissionGranted: false, captureMode: "window" }),
+    clipboard_read_text: () => "",
     provider_status: () => provider,
     provider_start: () => provider,
     platform_list_windows: () => [],
@@ -150,6 +151,20 @@ async function overlay(t, handlers = {}, listen = async () => () => {}, options 
 }
 
 const composer = ".input-bar textarea";
+function keydown(node, init) {
+  const view = node.ownerDocument.defaultView;
+  const event = new view.KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+  node.dispatchEvent(event);
+
+  return event;
+}
+function contextmenu(node, init) {
+  const view = node.ownerDocument.defaultView;
+  const event = new view.MouseEvent("contextmenu", { bubbles: true, cancelable: true, ...init });
+  node.dispatchEvent(event);
+
+  return event;
+}
 test("creation waits for the original chat revision and restores its text on return", async (t) => {
   const save = Promise.withResolvers();
   let payload;
@@ -999,6 +1014,86 @@ test("streaming response animates appended characters progressively and snaps on
   await ui.tick();
   assert.equal(ui.frames.size, 0);
   assert.equal(ui.get(".response-card-body").textContent.trim(), full);
+});
+
+test("Ctrl+V and Cmd+V paste clipboard text at the caret and respect the draft limit", async (t) => {
+  let clipboard = "Pegado ";
+  const ui = await overlay(t, { clipboard_read_text: () => clipboard });
+  const field = ui.get(composer);
+  await ui.input(composer, "antes depois");
+  field.setSelectionRange(6, 6);
+  const first = keydown(field, { key: "v", ctrlKey: true });
+  assert.equal(first.defaultPrevented, true);
+  await flush();
+  assert.equal(field.value, "antes Pegado depois");
+  assert.equal(field.selectionStart, 13);
+  assert.equal(field.selectionEnd, 13);
+
+  clipboard = "fim\nlinha";
+  field.setSelectionRange(field.value.length, field.value.length);
+  keydown(field, { key: "v", metaKey: true });
+  await flush();
+  assert.equal(field.value, "antes Pegado depoisfim\nlinha");
+  assert.equal(
+    ui.calls.filter((name) => name === "clipboard_read_text").length,
+    2,
+  );
+
+  clipboard = "123456";
+  await ui.input(composer, "x".repeat(15998));
+  field.setSelectionRange(15998, 15998);
+  keydown(field, { key: "v", ctrlKey: true });
+  await flush();
+  assert.equal(field.value.length, 16000);
+  assert.ok(field.value.endsWith("12"));
+});
+
+test("right-click opens the paste menu and Colar inserts clipboard text", async (t) => {
+  const ui = await overlay(t, { clipboard_read_text: () => "colado" });
+  const field = ui.get(composer);
+  await ui.input(composer, "texto ");
+  field.setSelectionRange(6, 6);
+  const event = contextmenu(field, { clientX: 1010, clientY: 760, button: 2 });
+  assert.equal(event.defaultPrevented, true);
+  await flush();
+  const menu = ui.get(".composer-context-menu");
+  assert.equal(menu.getAttribute("role"), "menu");
+  assert.equal(menu.textContent.trim(), "Colar");
+  assert.equal(menu.style.left, "888px");
+  assert.equal(menu.style.top, "722px");
+  await ui.click(".composer-context-menu .context-menu-item");
+  await flush();
+  assert.equal(field.value, "texto colado");
+  assert.equal(field.ownerDocument.querySelector(".composer-context-menu"), null);
+});
+
+test("native paste events replace the selected text through the composer path", async (t) => {
+  const ui = await overlay(t);
+  const field = ui.get(composer);
+  await ui.input(composer, "abc");
+  field.setSelectionRange(1, 2);
+  const view = field.ownerDocument.defaultView;
+  const event = new view.Event("paste", { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "clipboardData", {
+    value: { getData: (type) => (type === "text/plain" ? "X" : "") },
+  });
+  field.dispatchEvent(event);
+  await flush();
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(field.value, "aXc");
+  assert.equal(field.selectionStart, 2);
+});
+
+test("Escape closes the paste menu without hiding the overlay", async (t) => {
+  const ui = await overlay(t, { platform_hide_overlay: () => undefined });
+  const field = ui.get(composer);
+  contextmenu(field, { clientX: 100, clientY: 100, button: 2 });
+  await flush();
+  assert.ok(field.ownerDocument.querySelector(".composer-context-menu"));
+  keydown(field, { key: "Escape" });
+  await flush();
+  assert.equal(field.ownerDocument.querySelector(".composer-context-menu"), null);
+  assert.ok(!ui.calls.includes("platform_hide_overlay"));
 });
 
 test("reduced motion reveals appended streaming text immediately without animation frames", async (t) => {

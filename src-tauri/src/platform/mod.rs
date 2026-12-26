@@ -1,5 +1,6 @@
 pub(crate) mod browser;
 pub(crate) mod capture;
+pub(crate) mod clipboard;
 mod native;
 pub(crate) mod overlay;
 #[cfg(any(target_os = "macos", target_os = "windows"))]

@@ -339,6 +339,13 @@ Testes automatizados focam regras e contratos; simuladores servem a cenários de
   - Added `scripts/verify-windows-bundle.mjs`, `build:desktop:windows` in `package.json`, `.github/workflows/windows.yml` (triggered by `/ci` or `workflow_dispatch`), and the on-device verification checklist in `docs/windows-proof.md`.
 - **Status:** Automated macOS checks (`npm run lint`, `npm run build`, `npm run test:overlay`, `npm run check:rust`, `npm run test:rust`) verified locally; Windows CI build (`windows-latest`) and on-device Windows 10/11 verification (install, OAuth, capture, overlay, Victoria 3 focus, multi-monitor/DPI) remain pending.
 
+### Chat clipboard paste on macOS, Windows and Linux
+
+- **Objective:** let the player paste clipboard text into the campaign chat composer with `Ctrl+V`/`Cmd+V` or the right-click `Colar` menu on all three desktop platforms.
+- **Implementation:** added the `clipboard_read_text` platform command (`src-tauri/src/platform/clipboard.rs`) backed by `tauri-plugin-clipboard-manager` 2.5 on a blocking worker, without exposing the plugin ACL directly to the webview. `MessageComposer` now handles the paste shortcut and native paste events through `insertComposerText` (`src/lib/composerText.ts`), preserving the caret/selection, normalizing line endings and enforcing the 16,000-character draft limit. Right-click opens a localized `Colar` menu; `Escape` closes only the menu without hiding the overlay.
+- **Verification:** `npm run check` (ESLint, Vue/TypeScript checks, Rust formatting and Clippy), `npm run build`, `npm run test:rust` (92 tests), `npm run test:overlay` (44 tests, including shortcut paste, Cmd/Ctrl modifiers, draft limit, paste event, right-click menu and Escape handling), `node --test scripts/test-markdown.mjs` (7 tests) and `npm run build:desktop` passed. The bundle contains runtime `0.180.0` and verified ad hoc signature.
+- **Remaining:** interactive native verification of clipboard paste on macOS, Windows and Linux remains pending because this environment has no accessibility permission for automated keystrokes; no platform-specific limitation is claimed beyond the shared clipboard plugin and UI flow.
+
 ## Evolução após o MVP
 
 1. Ramificações e retenção dinâmica conforme [roadmap](roadmap.md), fechando relevância e exclusão antes de implementar.

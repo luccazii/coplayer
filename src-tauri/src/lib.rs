@@ -10,6 +10,7 @@ use tauri::Manager;
 
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_clipboard_manager::init())
         .manage(platform::PlatformState::default())
         .manage(provider::ProviderState::default())
         .setup(|app| {
@@ -60,6 +61,7 @@ pub fn run() {
             commands::campaign_update_configuration,
             commands::campaign_branch_from_save,
             platform::capture::chat_capture,
+            platform::clipboard::clipboard_read_text,
             commands::get_attachment_policy,
             platform::platform_status,
             platform::platform_request_permission,
