@@ -79,7 +79,7 @@ impl Store {
             .map_err(failure)
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     pub fn active_game(&self) -> Result<Option<crate::game::ResolvedGame>, String> {
         self.connection
             .query_row(

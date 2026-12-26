@@ -43,7 +43,7 @@ const PW_RENDERFULLCONTENT: u32 = 0x0000_0002;
 
 static LAST_EXTERNAL_PID: AtomicI32 = AtomicI32::new(0);
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 struct EnumeratedWindow {
     hwnd: HWND,
     id: u32,
@@ -497,7 +497,7 @@ fn capture_dib_pixels(
     let pixels = if ok {
         let slice = unsafe { std::slice::from_raw_parts(bits.cast::<u8>(), byte_len) };
         let mut rgba = Vec::with_capacity(byte_len);
-        for chunk in slice.chunks_exact(4) {
+        for chunk in slice.as_chunks::<4>().0 {
             rgba.push(chunk[2]);
             rgba.push(chunk[1]);
             rgba.push(chunk[0]);
@@ -539,7 +539,9 @@ fn capture_screen_rect(rect: RECT) -> Result<Vec<u8>, String> {
 }
 
 fn is_all_black(rgba: &[u8]) -> bool {
-    rgba.chunks_exact(4)
+    rgba.as_chunks::<4>()
+        .0
+        .iter()
         .all(|pixel| pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0)
 }
 
