@@ -41,6 +41,7 @@ See [AGENTS.md](AGENTS.md) for repository instructions, including the English-la
 | [Interface references](docs/interface-reference.md) | Active compact overlay reference ([PR #23](docs/referencias/overlay-compacto/overlay-releitura.jpg) / [PR #5](docs/referencias/overlay-compacto/overlay.png)) and the preserved fullscreen exploration |
 | [Local development](docs/development.md) | Environment, commands, and component boundaries |
 | [Subscription proof](docs/runtime-proof.md) | Pinned runtime, isolated authentication, images, and terminal states |
+| [ChatGPT plan usage study](docs/chatgpt-plan-usage-study.md) | Recommended migration for the standalone desktop app and proposed native validation |
 | [Local core contracts](docs/core-contracts.md) | Persistent attachments, IPC, limits, recovery, and the runtime manifest |
 | [macOS proof](docs/platform-proof.md) | Capture, overlay panel, focus, permissions, and validation steps |
 | [Product and MVP](docs/product-decisions.md) | Canonical source for approved decisions and first-release workflows |
