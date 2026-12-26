@@ -5,6 +5,7 @@ use super::{
 #[cfg(target_os = "macos")]
 use super::{
     emit_platform_updated,
+    overlay::fit_overlay_to_screen,
     target::{refresh_auto_target_locked, should_auto_detect},
 };
 use crate::campaign::DraftTarget;
@@ -70,6 +71,13 @@ pub(super) fn capture(
         }
     }
 
+    capture_locked(app, destination)
+}
+
+pub(super) fn capture_locked(
+    app: &AppHandle,
+    destination: Option<DraftTarget>,
+) -> Result<CaptureArtifact, String> {
     let snapshot = target_snapshot(app)?;
     let plan = resolve_capture_request(snapshot.capture_mode, snapshot.selected.as_ref())?;
     if let Some(target) = &destination {
@@ -129,7 +137,14 @@ pub(super) fn capture(
     let result = native::request(capture_request);
 
     let mut restoration_error = restore_capture_windows(app, &hidden).err();
-    // Both button and shortcut return to the panel so the new attachment is visible.
+
+    #[cfg(target_os = "macos")]
+    {
+        let _ = native::request(json!({"action": "unhide"}));
+        fit_overlay_to_screen(app, snapshot.selected.as_ref());
+    }
+
+    // Button, shortcut, and floating icon all return to the panel so the new attachment is visible.
     if let Some(panel) = app.get_webview_window("main")
         && let Err(error) = panel.show().and_then(|_| panel.set_focus())
     {

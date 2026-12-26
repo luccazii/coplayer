@@ -1,11 +1,14 @@
 #[cfg(any(target_os = "macos", test))]
 use super::TargetState;
-use super::{PlatformState, begin, emit_platform_updated, worker};
+use super::{
+    PlatformState, WindowTarget, begin, capture::capture_locked, emit_platform_updated, worker,
+};
 #[cfg(target_os = "macos")]
 use super::{
-    WindowTarget, native,
+    native,
     target::{refresh_auto_target_locked, target_snapshot},
 };
+use crate::storage::StorageState;
 #[cfg(any(target_os = "macos", test))]
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager};
@@ -163,33 +166,81 @@ fn hide_overlay(app: &AppHandle) -> Result<(), String> {
     hide_panel_surface(app, &panel, FocusReturnIntent::HideOverlay)
 }
 
-pub(super) fn toggle_panel(app: &AppHandle) -> Result<(), String> {
-    update_panel(app, true)
+fn show_panel_surface(
+    app: &AppHandle,
+    panel: &tauri::WebviewWindow,
+    target: Option<&WindowTarget>,
+) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = native::request(json!({"action": "unhide"}));
+        fit_overlay_to_screen(app, target);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = target;
+    }
+
+    panel.show().map_err(|e| e.to_string())?;
+    panel.set_focus().map_err(|e| e.to_string())?;
+    emit_platform_updated(app);
+
+    Ok(())
 }
 
-fn update_panel(app: &AppHandle, toggle: bool) -> Result<(), String> {
+pub(super) fn toggle_panel(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<PlatformState>();
     let _guard = begin(&state)?;
     let panel = app
         .get_webview_window("main")
         .ok_or("Painel indisponível.")?;
 
-    if toggle && panel.is_visible().map_err(|e| e.to_string())? {
-        hide_panel_surface(app, &panel, FocusReturnIntent::TogglePanel)?;
-    } else {
-        #[cfg(target_os = "macos")]
-        {
-            // Capture frontmost application BEFORE activating Coplayer.
-            let resolved = refresh_auto_target_locked(app, false).ok().flatten();
-            let _ = native::request(json!({"action": "unhide"}));
-            fit_overlay_to_screen(app, resolved.as_ref());
-        }
-        panel.show().map_err(|e| e.to_string())?;
-        panel.set_focus().map_err(|e| e.to_string())?;
-        emit_platform_updated(app);
+    if panel.is_visible().map_err(|e| e.to_string())? {
+        return hide_panel_surface(app, &panel, FocusReturnIntent::TogglePanel);
     }
 
-    Ok(())
+    #[cfg(target_os = "macos")]
+    // Capture frontmost application BEFORE activating Coplayer.
+    let resolved = refresh_auto_target_locked(app, false).ok().flatten();
+    #[cfg(not(target_os = "macos"))]
+    let resolved: Option<WindowTarget> = None;
+
+    show_panel_surface(app, &panel, resolved.as_ref())
+}
+
+fn open_panel_with_capture(app: &AppHandle) -> Result<(), String> {
+    let state = app.state::<PlatformState>();
+    let _guard = begin(&state)?;
+    let panel = app
+        .get_webview_window("main")
+        .ok_or("Painel indisponível.")?;
+
+    #[cfg(target_os = "macos")]
+    // Capture frontmost application BEFORE activating Coplayer.
+    let resolved = refresh_auto_target_locked(app, false).ok().flatten();
+    #[cfg(not(target_os = "macos"))]
+    let resolved: Option<WindowTarget> = None;
+
+    let draft = app
+        .state::<StorageState>()
+        .0
+        .lock()
+        .map_err(|e| e.to_string())
+        .and_then(|store| store.selected_draft());
+
+    match draft.and_then(|target| capture_locked(app, Some(target))) {
+        Ok(_) => {
+            emit_platform_updated(app);
+
+            Ok(())
+        }
+        Err(error) => {
+            show_panel_surface(app, &panel, resolved.as_ref())?;
+            let _ = app.emit_to("main", "chat-capture-error", &error);
+
+            Ok(())
+        }
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -223,8 +274,8 @@ pub async fn platform_hide_overlay(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn platform_open_panel(app: AppHandle) -> Result<(), String> {
-    worker(move || update_panel(&app, false)).await
+pub async fn platform_open_panel_with_capture(app: AppHandle) -> Result<(), String> {
+    worker(move || open_panel_with_capture(&app)).await
 }
 
 #[tauri::command]

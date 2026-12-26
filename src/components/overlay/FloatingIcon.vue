@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from "vue";
-import { dragIcon, openPanel } from "../../lib/platform";
+import { dragIcon, openPanelWithCapture } from "../../lib/platform";
 
 const error = ref("");
 let origin: { x: number; y: number } | undefined;
@@ -38,12 +38,12 @@ async function run(action: () => Promise<void>) {
 <template>
   <button
     type="button"
-    aria-label="Abrir overlay do Coplayer"
-    :title="error || 'Coplayer · Clique para abrir ou arraste para mover'"
+    aria-label="Capturar tela e abrir overlay do Coplayer"
+    :title="error || 'Coplayer · Clique para capturar e abrir ou arraste para mover'"
     @pointerdown="press"
     @pointermove="move"
     @lostpointercapture="origin = undefined"
-    @click="($event.detail === 0 || !dragged) && run(openPanel)"
+    @click="($event.detail === 0 || !dragged) && run(openPanelWithCapture)"
   >
     <img src="/coplayer-floating.png" alt="" width="38" height="38" draggable="false" />
     <span v-if="error" role="alert">!</span>

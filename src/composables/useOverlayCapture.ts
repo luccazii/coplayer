@@ -82,6 +82,8 @@ export function useOverlayCapture(
   });
 
   function rememberCapture({ target: origin, attachment }: ChatCaptureEvent) {
+    error.value = "";
+
     const current = target.value;
     if (
       !workspace.value || !current || current.chatId !== origin.chatId ||
