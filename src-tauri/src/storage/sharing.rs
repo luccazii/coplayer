@@ -14,12 +14,36 @@ pub(crate) struct CaptureRead {
 }
 use serde_json::{Value, json};
 
+const CAPTURE_STALE_AFTER_MS: i64 = 30 * 60 * 1000;
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct CaptureChoice {
     pub id: String,
     pub name: String,
     pub created_at_ms: i64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FreshnessAction {
+    code: &'static str,
+    guidance: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ContextFreshness {
+    checked_at_ms: i64,
+    latest_capture_at_ms: Option<i64>,
+    latest_capture_age_ms: Option<i64>,
+    stale_after_ms: i64,
+    has_captures: bool,
+    capture_is_stale: bool,
+    pending_confirmations_count: usize,
+    stale_memory_count: usize,
+    needs_follow_up: bool,
+    suggested_actions: Vec<FreshnessAction>,
 }
 
 impl Store {
@@ -153,7 +177,25 @@ impl Store {
         Ok(outcome)
     }
 
+    fn pending_confirmations_count(&self, campaign: &str) -> Result<usize, String> {
+        let count: i64 = self
+            .connection
+            .query_row(
+                "SELECT COUNT(*) FROM campaign_pending_confirmations
+                 WHERE campaign_id=?1 AND status='pending'",
+                [campaign],
+                |row| row.get(0),
+            )
+            .map_err(failure)?;
+
+        Ok(count.max(0) as usize)
+    }
+
     pub fn shared_context(&self, campaign: &str) -> Result<Value, String> {
+        self.shared_context_at(campaign, super::campaigns::now())
+    }
+
+    pub(crate) fn shared_context_at(&self, campaign: &str, now_ms: i64) -> Result<Value, String> {
         let (name, game): (String, String) = self
             .connection
             .query_row(
@@ -165,11 +207,69 @@ impl Store {
         let config = self.current_campaign_configuration(campaign)?;
         let memory = self.knowledge_snapshot_for_request(campaign, None)?;
         let captures = self.capture_choices(campaign)?;
+        let pending_confirmations_count = self.pending_confirmations_count(campaign)?;
+
+        let stale_memory_count = memory
+            .active_items
+            .iter()
+            .filter(|item| item.provenance.is_stale)
+            .count()
+            + memory
+                .current_observations
+                .iter()
+                .filter(|item| item.provenance.is_stale)
+                .count();
+        let latest_capture_at_ms = captures.first().map(|capture| capture.created_at_ms);
+        let latest_capture_age_ms = latest_capture_at_ms.map(|ts| (now_ms - ts).max(0));
+        let has_captures = !captures.is_empty();
+        let capture_is_stale =
+            latest_capture_age_ms.is_some_and(|age| age >= CAPTURE_STALE_AFTER_MS);
+
+        let mut suggested_actions = Vec::new();
+        if !has_captures {
+            suggested_actions.push(FreshnessAction {
+                code: "missing_capture",
+                guidance: "No captures have been saved for this campaign yet. If the player asks about the current game state, ask them to take a screenshot in Coplayer or describe their current situation.".into(),
+            });
+        } else if capture_is_stale {
+            let age_minutes = latest_capture_age_ms.unwrap_or(0) / 60_000;
+            suggested_actions.push(FreshnessAction {
+                code: "stale_capture",
+                guidance: format!("The latest capture is {age_minutes} minutes old. If the player's question depends on the current game state, ask for a fresh screenshot in Coplayer or confirm recent changes before relying on older observations."),
+            });
+        }
+
+        if pending_confirmations_count > 0 {
+            suggested_actions.push(FreshnessAction {
+                code: "pending_confirmations",
+                guidance: format!("{pending_confirmations_count} memory proposal(s) are awaiting player confirmation in Coplayer. Do not treat unconfirmed changes as settled; remind the player if relevant."),
+            });
+        }
+
+        if stale_memory_count > 0 {
+            suggested_actions.push(FreshnessAction {
+                code: "stale_memory",
+                guidance: format!("{stale_memory_count} saved memory record(s) belong to a previous campaign configuration or need re-evaluation. Confirm whether they still hold before relying on them."),
+            });
+        }
+
+        let freshness = ContextFreshness {
+            checked_at_ms: now_ms,
+            latest_capture_at_ms,
+            latest_capture_age_ms,
+            stale_after_ms: CAPTURE_STALE_AFTER_MS,
+            has_captures,
+            capture_is_stale,
+            pending_confirmations_count,
+            stale_memory_count,
+            needs_follow_up: !suggested_actions.is_empty(),
+            suggested_actions,
+        };
 
         Ok(
             json!({"name":name,"game":game,"configuration":config,"activeItems":memory.active_items,
             "currentObservations":memory.current_observations,"historicalObservations":memory.historical_observations,
-            "captures":captures}),
+            "captures":captures,"freshness":freshness}),
         )
     }
 
