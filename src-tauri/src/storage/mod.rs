@@ -2,7 +2,7 @@
 mod campaigns;
 mod memory;
 mod messages;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 mod sharing;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use image::{ImageFormat, ImageReader, Limits};
@@ -10,7 +10,7 @@ pub(crate) use messages::PreparedAnalysis;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) use sharing::CaptureRead;
 use std::{
     collections::HashSet,

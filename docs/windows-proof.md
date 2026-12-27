@@ -45,6 +45,11 @@ CI verifies compilation, unit tests, PE x86_64 headers, and runtime SHA-256/vers
    - Floating icon can be dragged and toggled without stealing taskbar presence.
    - Multi-monitor and non-100% DPI scaling (e.g. 125% / 150%) positioning check.
 6. **Optional RAG token (if used):** Save and remove `COPLAYER_SEARCH_TOKEN` via Windows Credential Manager and verify `COPLAYER_SEARCH_TOKEN` environment variable precedence.
+7. **Local MCP:** Open **Configurações do overlay → MCP local** and copy the setup prompt.
+   - ChatGPT Desktop: register the local catalog shown in the prompt and enable `coplayer@coplayer-local`.
+   - Claude Desktop: add the `coplayer` entry from the prompt to `claude_desktop_config.json` (*Settings → Developer → Edit Config*) and restart Claude Desktop.
+   - Confirm that no console window appears when the agent launches `coplayer.exe --mcp-stdio`, that `list_campaigns` and `campaign_context` return synthetic campaign data, and that `read_capture` returns a saved image.
+   - Quit Coplayer and confirm that the agent reports that Coplayer is not running. Reopen it and confirm the same configuration reconnects.
 
 ## Code Signing Note
 

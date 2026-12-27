@@ -110,12 +110,12 @@ defineExpose({ open, close });
 
     <p v-if="error" role="alert" class="dialog-error">{{ error }}</p>
 
-    <nav v-if="info?.platform === 'macos'" class="settings-tabs" aria-label="Seções de configuração">
+    <nav v-if="info?.platform === 'macos' || info?.platform === 'windows'" class="settings-tabs" aria-label="Seções de configuração">
       <button type="button" class="secondary-btn" :aria-pressed="tab === 'general'" @click="tab = 'general'">Geral</button>
       <button type="button" class="secondary-btn" :aria-pressed="tab === 'mcp'" @click="tab = 'mcp'">MCP local</button>
     </nav>
     <div v-if="tab === 'mcp'" class="settings-grid">
-      <McpSettings />
+      <McpSettings :platform="info?.platform" />
     </div>
     <div v-else class="settings-grid">
       <SubscriptionSettings

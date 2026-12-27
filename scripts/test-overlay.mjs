@@ -1316,8 +1316,9 @@ test("reduced motion reveals appended streaming text immediately without animati
 });
 
 test("MCP settings copy the local configuration and remember prompt edits", async (t) => {
-  const paths = { catalog: "/catalog", extension: "/Coplayer.mcpb", socket: "/mcp.sock" };
-  const ui = await overlay(t, { mcp_settings: () => paths }, undefined, { info: { platform: "macos" } });
+  const paths = { catalog: "/catalog", extension: "/Coplayer.mcpb", endpoint: "/mcp.sock" };
+  const settings = { ...paths, stdio: { command: "/usr/bin/nc", args: ["-U", paths.endpoint] } };
+  const ui = await overlay(t, { mcp_settings: () => settings }, undefined, { info: { platform: "macos" } });
   await ui.click('[aria-label="Configurações do overlay"]');
   await ui.click(".settings-tabs button:last-child");
   const prompt = ui.get("#mcp-prompt");
@@ -1334,7 +1335,23 @@ test("MCP settings copy the local configuration and remember prompt edits", asyn
   await ui.click(".settings-card .action-row button:first-child");
   assert.equal(copied, "Configuração personalizada");
   await ui.click(".settings-card .action-row button:last-child");
-  assert.ok(ui.get("#mcp-prompt").value.includes(paths.socket));
+  assert.ok(ui.get("#mcp-prompt").value.includes(paths.endpoint));
+});
+
+test("MCP settings on Windows configure Claude Desktop through the stdio bridge", async (t) => {
+  const pipe = "\\\\.\\pipe\\coplayer-mcp-0123456789abcdef0123456789abcdef";
+  const stdio = { command: "C:\\Users\\Player\\AppData\\Local\\Coplayer\\coplayer.exe", args: ["--mcp-stdio", pipe] };
+  const settings = { catalog: "C:\\data\\mcp\\catalog", extension: null, endpoint: pipe, stdio };
+  const ui = await overlay(t, { mcp_settings: () => settings }, undefined, { info: { platform: "windows" } });
+  await ui.click('[aria-label="Configurações do overlay"]');
+  await ui.click(".settings-tabs button:last-child");
+  const prompt = ui.get("#mcp-prompt").value;
+
+  assert.ok(prompt.includes(JSON.stringify(settings.catalog)));
+  assert.ok(prompt.includes("claude_desktop_config.json"));
+  assert.ok(prompt.includes(JSON.stringify(stdio)));
+  assert.ok(!prompt.includes("/usr/bin/nc"));
+  assert.ok(!prompt.includes("null"));
 });
 
 const emptyWorkspace = () => ({ campaigns: [], chats: [], messages: [], attachments: [] });

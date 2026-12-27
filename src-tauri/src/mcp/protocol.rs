@@ -7,8 +7,7 @@ use crate::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::net::UnixStream;
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 
 const MAX_FRAME: u64 = 65536;
 const VERSION: &str = "2025-06-18";
@@ -193,11 +192,11 @@ async fn respond(frame: &[u8], session: &mut Session<'_>, store: &StorageState) 
 }
 
 pub(super) async fn serve(
-    stream: UnixStream,
+    stream: impl AsyncRead + AsyncWrite,
     store: &StorageState,
     notify: impl Fn(&str) + Sync,
 ) -> std::io::Result<()> {
-    let (reader, mut writer) = stream.into_split();
+    let (reader, mut writer) = tokio::io::split(stream);
     let mut reader = BufReader::new(reader);
     let mut session = Session {
         ready: false,
@@ -360,9 +359,9 @@ mod tests {
         assert!(plan.no_dlcs_confirmed);
 
         let state = StorageState(Mutex::new(store));
-        let (server, client) = UnixStream::pair().unwrap();
+        let (server, client) = tokio::io::duplex(1 << 20);
         let task = tokio::spawn(async move { serve(server, &state, |_| {}).await.unwrap() });
-        let (reader, mut writer) = client.into_split();
+        let (reader, mut writer) = tokio::io::split(client);
         let mut lines = BufReader::new(reader).lines();
         let requests = [
             ("initialize", json!({"protocolVersion":VERSION})),
