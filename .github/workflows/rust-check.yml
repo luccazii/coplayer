@@ -1,0 +1,25 @@
+name: Rust checks
+run-name: Rust checks (${{ inputs.platform }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Target platform
+        type: choice
+        required: true
+        default: macos
+        options:
+          - macos
+          - linux
+          - windows
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    uses: ./.github/workflows/desktop-command.yml
+    with:
+      platform: ${{ inputs.platform }}
+      command: check:rust

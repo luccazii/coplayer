@@ -23,57 +23,7 @@ jobs:
     concurrency:
       group: legion-${{ github.event.issue.number || github.ref }}
       cancel-in-progress: true
-    runs-on: ubuntu-22.04
-    timeout-minutes: 60
-    env:
-      CARGO_INCREMENTAL: '0'
-      CARGO_PROFILE_DEV_DEBUG: '0'
-      CARGO_PROFILE_TEST_DEBUG: '0'
-      APPIMAGE_EXTRACT_AND_RUN: '1'
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event_name == 'issue_comment' && format('refs/pull/{0}/head', github.event.issue.number) || '' }}
-          persist-credentials: false
-      - name: Record checked-out commit SHA
-        id: checkout-sha
-        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      - name: Install Linux build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config curl wget file libwebkit2gtk-4.1-dev \
-            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev \
-            patchelf libfuse2 squashfs-tools xdg-utils
-      - name: Install pinned Rust toolchain
-        run: rustup show
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-          cache-on-failure: true
-      - run: npm ci
-      - run: npm run prepare:runtime
-      - run: npm run build
-      - run: npm run check:rust
-      - run: npm run test:rust
-      - run: npm run build:desktop:linux
-      - name: Assemble Legion test package
-        run: |
-          mkdir -p artifacts/legion
-          cp src-tauri/target/release/bundle/appimage/*.AppImage artifacts/legion/Coplayer-Linux-x86_64.AppImage
-          cp scripts/linux/start-coplayer.sh artifacts/legion/
-          cp docs/legion-proof.md artifacts/legion/LEIA-ME.md
-          chmod 755 artifacts/legion/*.AppImage artifacts/legion/start-coplayer.sh
-          cd artifacts/legion
-          sha256sum Coplayer-Linux-x86_64.AppImage start-coplayer.sh LEIA-ME.md > SHA256SUMS
-      - uses: actions/upload-artifact@v4
-        with:
-          name: coplayer-legion-linux-x86_64-${{ steps.checkout-sha.outputs.sha }}
-          path: artifacts/legion/
-          if-no-files-found: error
-          retention-days: 14
-          compression-level: 0
+    uses: ./.github/workflows/desktop-command.yml
+    with:
+      platform: linux
+      command: ci

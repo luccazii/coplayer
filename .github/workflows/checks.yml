@@ -23,21 +23,7 @@ jobs:
     concurrency:
       group: checks-${{ github.event.issue.number || github.ref }}
       cancel-in-progress: true
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event_name == 'issue_comment' && format('refs/pull/{0}/head', github.event.issue.number) || '' }}
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      - name: Install pinned Rust toolchain
-        run: rustup show
-      - run: npm ci
-      - run: npm run prepare:runtime
-      - run: npm run build
-      - run: npm run check:rust
-      - run: npm run test:rust
-      - run: npm run build:desktop
+    uses: ./.github/workflows/desktop-command.yml
+    with:
+      platform: macos
+      command: ci

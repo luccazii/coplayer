@@ -49,7 +49,19 @@ npm run build:desktop
 
 Abrir o aplicativo gerado e verificar `Núcleo conectado` e as abas das provas. Na 0.2, iniciar o runtime, conectar a assinatura e importar imagens; somente envio explícito inicia análise. Na 0.3, conceder a permissão quando solicitado, listar e escolher uma janela e testar captura/painel. Usar uma janela sintética antes do jogo permite validação preliminar sem declarar a 0.3 concluída. Instalação limpa e assinatura/notarização Apple permanecem posteriores.
 
-GitHub Actions workflows (`Checks`, `JavaScript lint`, and `Legion Linux package`) do not run automatically on pushes or pull requests. Trigger them by commenting `/ci` on a pull request (available to repository owners, members, and collaborators) or manually via **Actions → Run workflow** (`workflow_dispatch`). `Checks` repeats build, Rust checks, Rust tests, and the macOS bundle; the existence of a workflow file is not a CI result.
+Comment `/ci` on a pull request to run the macOS, Linux, and Windows suites and JavaScript lint. Repository owners, members, and collaborators can trigger them. Pushes and pull requests do not start CI automatically.
+
+To run a single command, select one of these workflows under **Actions → Run workflow**, then choose the branch and `macos`, `linux`, or `windows`.
+
+| Workflow | npm script |
+| --- | --- |
+| JavaScript lint | `lint` |
+| Frontend build | `build` |
+| Rust checks | `check:rust` |
+| Rust tests | `test:rust` |
+| Desktop build | `build:desktop`, `build:desktop:linux`, or `build:desktop:windows` |
+
+The desktop build uploads a macOS app archive, a Linux AppImage test package, or a Windows NSIS test package. The full platform suites are also available as **Checks**, **Legion Linux package**, and **Windows x86_64 package**.
 
 Na primeira instalação local, a resolução do crates.io parou de avançar com multiplexação HTTP. A execução foi retomada com `CARGO_HTTP_MULTIPLEXING=false` e `CARGO_HTTP_TIMEOUT=30` somente nos comandos afetados, sem alterar configurações globais. Aplicar esse ajuste apenas se o mesmo problema de rede ocorrer.
 
