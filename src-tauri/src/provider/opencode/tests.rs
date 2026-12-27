@@ -300,6 +300,99 @@ async fn catalog_filters_text_only_models_and_parses_limits_and_protocols() {
 }
 
 #[tokio::test]
+async fn catalog_parses_nested_opencode_api_protocol_maps() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let base_url = format!("http://{addr}");
+
+    let server_base = base_url.clone();
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let _ = read_http_request(&mut stream).await;
+
+        let payload = json!({
+            "data": [
+                {
+                    "id": "gemini-4-argon",
+                    "modalities": { "input": ["text", "image"], "output": ["text"] },
+                    "api": {
+                        "generate-content": {
+                            "base_url": format!("{server_base}/google/v1beta"),
+                            "sdk": { "aisdk": "@ai-sdk/google" }
+                        },
+                        "interactions": {
+                            "base_url": format!("{server_base}/google/v1beta")
+                        }
+                    }
+                },
+                {
+                    "id": "claude-haiku-5-5",
+                    "modalities": { "input": ["text", "image"], "output": ["text"] },
+                    "api": {
+                        "messages": {
+                            "base_url": format!("{server_base}/anthropic/v1")
+                        }
+                    }
+                },
+                {
+                    "id": "gpt-6-luna",
+                    "modalities": { "input": ["text", "image"], "output": ["text"] },
+                    "api": {
+                        "responses": {
+                            "base_url": format!("{server_base}/openai/v1")
+                        }
+                    }
+                },
+                {
+                    "id": "kimi-k3",
+                    "modalities": { "input": ["text", "image"], "output": ["text"] },
+                    "api": {
+                        "chat-completions": {
+                            "base_url": format!("{server_base}/openai/v1")
+                        }
+                    }
+                }
+            ]
+        })
+        .to_string();
+
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            payload.len(),
+            payload
+        );
+        stream.write_all(response.as_bytes()).await.unwrap();
+    });
+
+    let models = fetch_vision_models_from(&base_url, "oc_sk_nested", true)
+        .await
+        .unwrap();
+    server.await.unwrap();
+
+    assert_eq!(models.len(), 4);
+    assert_eq!(models[0].protocol, OpenCodeProtocol::Google);
+    assert_eq!(
+        models[0].endpoint_url,
+        format!("{base_url}/google/v1beta/models/gemini-4-argon:streamGenerateContent?alt=sse")
+    );
+    assert_eq!(models[1].protocol, OpenCodeProtocol::Anthropic);
+    assert_eq!(
+        models[1].endpoint_url,
+        format!("{base_url}/anthropic/v1/messages")
+    );
+    assert_eq!(models[2].protocol, OpenCodeProtocol::Responses);
+    assert_eq!(
+        models[2].endpoint_url,
+        format!("{base_url}/openai/v1/responses")
+    );
+    assert_eq!(models[3].protocol, OpenCodeProtocol::ChatCompletions);
+    assert_eq!(
+        models[3].endpoint_url,
+        format!("{base_url}/openai/v1/chat/completions")
+    );
+}
+
+#[tokio::test]
 async fn chat_completions_streams_fenced_json_verifies_headers_images_and_proposals() {
     let dir = TempDir::new("openai");
     let (request, hist_bytes, cur_bytes) = sample_request(&dir);
