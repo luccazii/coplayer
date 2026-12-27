@@ -115,7 +115,7 @@ defineExpose({ open, close });
       <button type="button" class="secondary-btn" :aria-pressed="tab === 'mcp'" @click="tab = 'mcp'">MCP local</button>
     </nav>
     <div v-if="tab === 'mcp'" class="settings-grid">
-      <McpSettings :platform="info?.platform" />
+      <McpSettings :platform="info?.platform" :capture="platform" />
     </div>
     <div v-else class="settings-grid">
       <SubscriptionSettings

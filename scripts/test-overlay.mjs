@@ -1348,7 +1348,7 @@ test("MCP settings show and remember a separate setup prompt for each client", a
   for (const [client, path] of Object.entries(clientPaths)) {
     await selectMcpClient(ui, client);
     assert.deepEqual(Object.values(paths).filter((candidate) => prompt.value.includes(candidate)), [path]);
-    for (const tool of ["list_campaigns", "campaign_context", "propose_capture_memory", "update_campaign_memory", "resolve_campaign_confirmation", "propose_campaign_configuration", "in_game_date", "captureGuidance"]) {
+    for (const tool of ["list_campaigns", "campaign_context", "propose_capture_memory", "update_campaign_memory", "resolve_campaign_confirmation", "propose_campaign_configuration", "in_game_date", "captureGuidance", "capture_game_screen"]) {
       assert.ok(prompt.value.includes(tool));
     }
 
@@ -1948,4 +1948,38 @@ test("MCP automatic updates save immediately and undo targets the displayed camp
   await ui.click(".memory-policy article button");
   assert.equal(undone.campaignId, "brazil");
   assert.equal(undone.id, "entry");
+});
+
+test("MCP capture switch grants only the displayed window and supports revocation", async (t) => {
+  let refresh;
+  let enabled = false;
+  const requests = [];
+  const ui = await overlay(t, {
+    mcp_settings: () => ({ endpoint: "socket", stdio: {} }),
+    platform_status: () => ({
+      supported: true, permissionGranted: true, captureMode: "window", mcpCapture: enabled,
+      selected: { id: 42, pid: 17, appName: "Fixture", title: "Budget" },
+    }),
+    platform_set_mcp_capture(args) {
+      requests.push({ ...args });
+      enabled = args.enabled;
+      refresh();
+    },
+  }, async (name, handler) => {
+    if (name === "platform-updated") refresh = handler;
+
+    return () => {};
+  }, { info: { platform: "macos" } });
+
+  await ui.click('[aria-label="Configurações do overlay"]');
+  await ui.click(".settings-tabs button:last-child");
+  assert.equal(ui.get("#mcp-capture").checked, false);
+  await ui.click("#mcp-capture");
+  assert.equal(ui.get("#mcp-capture").checked, true);
+  await ui.click("#mcp-capture");
+  assert.equal(ui.get("#mcp-capture").checked, false);
+  assert.deepEqual(requests, [
+    { enabled: true, windowId: 42, pid: 17 },
+    { enabled: false, windowId: 42, pid: 17 },
+  ]);
 });

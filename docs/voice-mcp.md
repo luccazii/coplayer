@@ -10,7 +10,7 @@ The implementing LLM owns sequencing, validation timing and the handoff. The pla
 | --- | --- | --- | --- | --- |
 | [01 Desktop voice trial](#01-desktop-voice-trial) | P0 | Existing MCP | [x] macOS trial closed | [ ] deferred |
 | [02 Automatic campaign updates](#02-automatic-campaign-updates) | P0 | Existing memory rules | [x] implemented | [ ] voice trials deferred |
-| [03 On-demand capture](#03-on-demand-capture) | P0 | Existing capture and MCP reads | [ ] | [ ] |
+| [03 On-demand capture](#03-on-demand-capture) | P0 | Existing capture and MCP reads | [x] implemented | [ ] |
 | [04 Sessions and provider handoff](#04-sessions-and-provider-handoff) | P0 | 02, 03 for visual handoff | [ ] | [ ] |
 | [05 Campaign conversations](#05-campaign-conversations) | P0 | 02, 04 for session routing | [ ] | [ ] |
 | [06 External images](#06-external-images) | P1 | 03, 05 | [ ] | [ ] |
@@ -88,8 +88,10 @@ The implementing LLM owns sequencing, validation timing and the handoff. The pla
 
 ## 03 On-demand capture
 
-- [ ] Add `capture_game_screen` using the native capture path. Require an explicit player request or continuation of a pending request, revocable permission and a bound game window. Support a revocable grant before session management exists. Hide the overlay, preserve focus, indicate capture and fail safely when the window is unavailable. Never fall back to the full desktop.
-- [ ] Return the image, ID, source and timestamp together and register the read on that connection. Default to a fresh capture for current-state questions. Label any explicitly reused image. Only propose observable facts. Keep the manual shortcut available.
+- [x] Add `capture_game_screen` using the native capture path. Require an explicit player request or continuation of a pending request, revocable permission and a bound game window. Support a revocable grant before session management exists. Hide the overlay, preserve focus, indicate capture and fail safely when the window is unavailable. Never fall back to the full desktop.
+- [x] Return the image, ID, source and timestamp together and register the read on that connection. Default to a fresh capture for current-state questions. Label any explicitly reused image. Only propose observable facts. Keep the manual shortcut available.
+
+**Trial.** In General settings select the game window, then enable **Permitir captura por voz** under MCP local. Reconnect the client. Ask how much military expansion the budget supports without giving any values. Expect an offer to capture the budget. Open it and say “pronto”. The client should call `capture_game_screen` once with the active campaign ID and `requested_view_ready`. Repeat for the military panel and check for a different capture ID. A direct request uses `player_request`. The client attests intent. The server checks the grant, window and campaign. Switch off capture and request another image. Confirm the client explains the manual options and no image is created.
 
 **Acceptance.** In Victoria 3, verify the two-view “Pronto” flow, clean images, unchanged focus, revocation and missing-window recovery on each supported platform. Confirm a reconnect requires a new read before proposing visual changes. No continuous screen monitoring.
 

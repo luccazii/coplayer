@@ -25,7 +25,7 @@ pub(super) fn extension(root: &Path, socket: &Path) -> io::Result<PathBuf> {
         dir.join("manifest.json"),
         json!({
             "manifest_version":"0.3","name":"coplayer","version":env!("CARGO_PKG_VERSION"),
-            "description":"Read local campaigns and propose memory updates from saved captures.","author":{"name":"Coplayer"},
+            "description":"Read local campaigns, capture an authorized game window on request and propose memory updates.","author":{"name":"Coplayer"},
             "compatibility":{"platforms":["darwin"]},
             "server":{"type":"binary","entry_point":"connect","mcp_config":{
                 "command":"${__dirname}/connect","args":[socket]}}
@@ -58,7 +58,7 @@ pub(super) fn catalog(root: &Path, stdio: &Stdio) -> io::Result<PathBuf> {
         plugin.join("plugin.json"),
         json!({
             "$schema":"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
-            "name":"coplayer","version":env!("CARGO_PKG_VERSION"),"description":"Read local campaigns and propose memory updates from saved captures."
+            "name":"coplayer","version":env!("CARGO_PKG_VERSION"),"description":"Read local campaigns, capture an authorized game window on request and propose memory updates."
         }),
     )?;
     write_json(

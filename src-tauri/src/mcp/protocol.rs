@@ -45,6 +45,7 @@ struct CaptureProposals {
 }
 
 struct Session<'a> {
+    app: Option<&'a tauri::AppHandle>,
     ready: bool,
     reads: VecDeque<CaptureRead>,
     notify: &'a (dyn Fn(&str) + Sync),
@@ -134,12 +135,47 @@ fn text_content(value: Value) -> Value {
     json!([{"type":"text","text":value.to_string()}])
 }
 
+impl Session<'_> {
+    fn register(&mut self, read: CaptureRead) {
+        self.reads.retain(|prior| prior.id != read.id);
+        if self.reads.len() == 32 {
+            self.reads.pop_front();
+        }
+
+        self.reads.push_back(read);
+    }
+}
+
 async fn call(
     store: &StorageState,
     session: &mut Session<'_>,
     params: &Value,
 ) -> Result<Value, String> {
     let lock = || store.0.lock().map_err(|_| "Armazenamento indisponível.");
+
+    if params["name"] == "capture_game_screen" {
+        let request = &params["arguments"];
+        let campaign = request["campaignId"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or("Informe a campanha ativa.")?;
+        if request.as_object().is_none_or(|args| args.len() != 2)
+            || !matches!(
+                request["trigger"].as_str(),
+                Some("player_request" | "requested_view_ready")
+            )
+        {
+            return Err("É necessário um pedido explícito do jogador.".into());
+        }
+
+        let app = session.app.ok_or("Captura nativa indisponível.")?;
+        let (content, read) =
+            crate::platform::game_capture::capture(app.clone(), campaign.into()).await?;
+        session.register(read);
+
+        return Ok(json!({"content":content}));
+    }
+
     if params["name"] == "propose_campaign_configuration" {
         let request: crate::storage::configuration_proposals::ConfigurationProposal =
             serde_json::from_value(params["arguments"].clone())
@@ -230,16 +266,19 @@ async fn call(
     };
     let content = match params["name"].as_str() {
         Some("campaign_context") if args.id.is_none() && args.question.is_none() => {
-            text_content(lock()?.shared_context(&campaign)?)
+            let mut context = lock()?.shared_context(&campaign)?;
+            context["captureGuidance"]["canCapture"] = json!(
+                session
+                    .app
+                    .is_some_and(|app| crate::platform::game_capture::enabled(app, &campaign))
+            );
+
+            text_content(context)
         }
         Some("read_capture") if args.question.is_none() => {
             let id = args.id.ok_or("Informe o identificador da captura.")?;
             let (content, read) = lock()?.shared_capture(&campaign, &id)?;
-            session.reads.retain(|prior| prior.id != id);
-            if session.reads.len() == 32 {
-                session.reads.pop_front();
-            }
-            session.reads.push_back(read);
+            session.register(read);
 
             content
         }
@@ -295,7 +334,8 @@ async fn respond(frame: &[u8], session: &mut Session<'_>, store: &StorageState) 
         "tools/list" => json!({"tools":[
             tool("list_campaigns","List local campaigns and identify the active campaign.",None),
             tool("campaign_context","Read campaign ID, memory revision, configuration, dated memory, freshness, pendingConfirmations, captureGuidance and saved capture identifiers.",None),
-            tool("read_capture","Read a saved campaign capture with its recording time.",Some("id")),
+            tool("read_capture","Reuse a saved image only when requested or manually captured. Explicitly label it as saved and state its timestamp.",Some("id")),
+            json!({"name":"capture_game_screen","description":"Take ONE fresh image of the authorized game window. For current facts, proactively offer to capture a specific view yourself. Wait for the player to explicitly request it or signal readiness (pronto) for that offer. Never poll. Returns the image directly. No additional read_capture needed.","inputSchema":{"type":"object","properties":{"campaignId":{"type":"string","minLength":1},"trigger":{"type":"string","enum":["player_request","requested_view_ready"]}},"required":["campaignId","trigger"],"additionalProperties":false}}),
             tool("search_game_rules","Search the configured Content Host for game mechanics and source references.",Some("question")),
             proposal_tool(), update_tool(), confirmation_tool(), configuration_tool()
         ]}),
@@ -311,12 +351,14 @@ async fn respond(frame: &[u8], session: &mut Session<'_>, store: &StorageState) 
 
 pub(super) async fn serve(
     stream: impl AsyncRead + AsyncWrite,
+    app: Option<&tauri::AppHandle>,
     store: &StorageState,
     notify: impl Fn(&str) + Sync,
 ) -> std::io::Result<()> {
     let (reader, mut writer) = tokio::io::split(stream);
     let mut reader = BufReader::new(reader);
     let mut session = Session {
+        app,
         ready: false,
         reads: VecDeque::new(),
         notify: &notify,
@@ -605,6 +647,7 @@ mod tests {
         let count = Mutex::new(0);
         let notify = |_: &str| *count.lock().unwrap() += 1;
         let mut session = Session {
+            app: None,
             ready: true,
             reads: VecDeque::new(),
             notify: &notify,
@@ -633,6 +676,7 @@ mod tests {
         let changes = Mutex::new(Vec::new());
         let notify = |campaign: &str| changes.lock().unwrap().push(campaign.to_owned());
         let mut session = Session {
+            app: None,
             ready: true,
             reads: VecDeque::new(),
             notify: &notify,
@@ -723,7 +767,7 @@ mod tests {
 
         let state = StorageState(Mutex::new(store));
         let (server, client) = tokio::io::duplex(1 << 20);
-        let task = tokio::spawn(async move { serve(server, &state, |_| {}).await.unwrap() });
+        let task = tokio::spawn(async move { serve(server, None, &state, |_| {}).await.unwrap() });
         let (reader, mut writer) = tokio::io::split(client);
         let mut lines = BufReader::new(reader).lines();
         let requests = [
@@ -772,7 +816,7 @@ mod tests {
                 .unwrap()
                 .contains("freshness")
         );
-        assert_eq!(replies[1]["tools"].as_array().unwrap().len(), 8);
+        assert_eq!(replies[1]["tools"].as_array().unwrap().len(), 9);
         assert_eq!(replies[2]["isError"], true);
         let context: Value =
             serde_json::from_str(replies[3]["content"][0]["text"].as_str().unwrap()).unwrap();
@@ -1019,6 +1063,7 @@ mod tests {
         let notices = Mutex::new(Vec::new());
         let notify = |campaign: &str| notices.lock().unwrap().push(campaign.to_owned());
         let mut session = Session {
+            app: None,
             ready: true,
             reads: VecDeque::new(),
             notify: &notify,
@@ -1139,6 +1184,7 @@ mod tests {
         let store = StorageState(Mutex::new(db));
         let notify = |_: &str| {};
         let mut session = Session {
+            app: None,
             ready: true,
             reads: VecDeque::new(),
             notify: &notify,

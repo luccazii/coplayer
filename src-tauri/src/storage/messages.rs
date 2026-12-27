@@ -70,7 +70,7 @@ impl Store {
         pending: PendingAttachment,
     ) -> Result<Attachment, String> {
         self.validate_draft(target)?;
-        self.add_scoped(Source::Capture, Some(&target.chat_id), vec![pending])?
+        self.add_scoped(Source::Capture, Some(&target.chat_id), vec![pending], false)?
             .pop()
             .ok_or("Nenhuma captura foi armazenada.".into())
     }
@@ -767,7 +767,7 @@ impl Store {
 
         for attachment in &input.attachment_ids {
             tx.execute(
-                "UPDATE attachments SET message_id=?1 WHERE id=?2 AND owner_chat_id=?3 AND message_id IS NULL AND deleted=0",
+                "UPDATE attachments SET message_id=?1 WHERE id=?2 AND owner_chat_id=?3 AND message_id IS NULL AND mcp_capture=0 AND deleted=0",
                 params![id, attachment, target.chat_id],
             )
             .map_err(failure)?;

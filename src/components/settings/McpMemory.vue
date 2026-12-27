@@ -1,6 +1,23 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
+import { setMcpCapture, type PlatformStatus } from "../../lib/platform";
 import { getMcpPreferences, saveMcpPolicy, undoMcpChange, type MemoryChange, type MemoryPolicy } from "../../lib/sharing";
+
+const props = defineProps<{ capture: PlatformStatus | null }>();
+const captureError = ref("");
+
+async function toggleCapture(event: Event) {
+  const input = event.currentTarget as HTMLInputElement;
+  const enabled = input.checked;
+  input.checked = !!props.capture?.mcpCapture;
+  captureError.value = "";
+
+  try {
+    await setMcpCapture(enabled, props.capture?.selected ?? null);
+  } catch (cause) {
+    captureError.value = String(cause);
+  }
+}
 
 const categories: Record<string, string> = {
   objective: "Objetivos", constraint: "Restrições", priority: "Prioridades",
@@ -69,6 +86,21 @@ onMounted(() => refresh());
 
 <template>
   <div class="memory-policy">
+    <template v-if="capture?.supported">
+      <label class="auto-update">
+        Permitir captura por voz
+        <input
+          id="mcp-capture" type="checkbox" role="switch" :checked="capture.mcpCapture"
+          :disabled="!capture.mcpCapture && (!capture.permissionGranted || capture.captureMode !== 'window' || !capture.selected)"
+          @change="toggleCapture"
+        />
+      </label>
+      <p v-if="!capture.permissionGranted">Autorize a captura de tela na aba Geral.</p>
+      <p v-else-if="capture.captureMode !== 'window' || !capture.selected">Selecione a janela do jogo na aba Geral.</p>
+      <p v-else>Janela selecionada: {{ capture.selected.appName }} · {{ capture.selected.title }}</p>
+      <p>Qualquer cliente MCP local poderá solicitar imagens dessa janela por voz ou texto. Elas ficam salvas na campanha. A permissão termina ao mudar de janela ou campanha ou fechar o Coplayer.</p>
+      <p v-if="captureError" role="alert">{{ captureError }}</p>
+    </template>
     <template v-if="policy">
       <label class="auto-update">
         Atualizar campanha automaticamente
@@ -103,10 +135,10 @@ onMounted(() => refresh());
 summary { cursor: pointer; padding-block: 8px; }
 label input[type="checkbox"] { width: auto; min-height: 0; accent-color: #38bdf8; }
 .auto-update { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-weight: 600; }
-#mcp-automatic { appearance: none; flex: none; width: 40px; height: 24px; border: 1px solid #8195a8; border-radius: 20px; background: #253447; padding: 3px; cursor: pointer; }
-#mcp-automatic::before { content: ""; display: block; width: 16px; height: 16px; border-radius: 50%; background: white; }
-#mcp-automatic:checked { background: #0369a1; border-color: #38bdf8; }
-#mcp-automatic:checked::before { transform: translateX(16px); }
-#mcp-automatic:disabled { opacity: 0.6; }
+:is(#mcp-automatic, #mcp-capture) { appearance: none; flex: none; width: 40px; height: 24px; border: 1px solid #8195a8; border-radius: 20px; background: #253447; padding: 3px; cursor: pointer; }
+:is(#mcp-automatic, #mcp-capture)::before { content: ""; display: block; width: 16px; height: 16px; border-radius: 50%; background: white; }
+:is(#mcp-automatic, #mcp-capture):checked { background: #0369a1; border-color: #38bdf8; }
+:is(#mcp-automatic, #mcp-capture):checked::before { transform: translateX(16px); }
+:is(#mcp-automatic, #mcp-capture):disabled { opacity: 0.6; }
 article { border-top: 1px solid currentColor; padding-block: 10px; margin-top: 10px; }
 </style>

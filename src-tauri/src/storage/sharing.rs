@@ -66,8 +66,8 @@ struct SharedConfirmation {
 fn capture_guidance(game: &str, captures: &[CaptureChoice]) -> Value {
     let mut guidance = json!({
         "latestCaptureId":captures.first().map(|c|&c.id),
-        "when":"Only when current observable facts are missing, outdated or contradictory. Ask once for a manual Coplayer capture or a spoken description.",
-        "afterReady":"Refresh campaign_context for the same campaign. Compare capture IDs before calling read_capture. Never substitute an older image.",
+        "when":"Only when current observable facts are missing, outdated or contradictory. Offer to capture one specific view yourself with capture_game_screen if canCapture. Otherwise explain how to enable it in MCP local, or offer manual capture or speech.",
+        "afterReady":"After your capture offer and a readiness reply use capture_game_screen once with requested_view_ready. For a manual screenshot refresh context and read only the new ID. Never substitute an older image.",
         "screen":"Ask for the panel that displays the missing information."
     });
     if game == "victoria3" {

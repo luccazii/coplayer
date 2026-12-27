@@ -19,6 +19,7 @@ export function useOverlayCapture(
 ) {
   const platform = ref<PlatformStatus | null>(null);
   const policy = ref<AttachmentPolicy | null>(null);
+  const capturing = ref(false);
   let platformRevision = 0;
   let disposed = false;
   const subscriptions: UnlistenFn[] = [];
@@ -44,6 +45,8 @@ export function useOverlayCapture(
   });
 
   const captureStatusLabel = computed(() => {
+    if (capturing.value) return "Capturando via MCP…";
+
     if (props.info?.platform === "linux") return "Captura Linux pendente";
 
     if (!platform.value?.supported) return "Selecionar janela";
@@ -132,6 +135,7 @@ export function useOverlayCapture(
       () => webview.listen<ChatCaptureEvent>("chat-capture", (event) => rememberCapture(event.payload)),
       () => webview.listen<string>("chat-capture-error", (event) => { error.value = event.payload; }),
       () => webview.listen<string>("platform-error", (event) => { error.value = event.payload; }),
+      () => webview.listen<boolean>("mcp-capturing", (event) => { capturing.value = event.payload; }),
       () => webview.listen("platform-updated", () => { void refreshPlatform(); }),
     ];
 

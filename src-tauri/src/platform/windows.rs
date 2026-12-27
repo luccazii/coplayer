@@ -545,7 +545,10 @@ fn is_all_black(rgba: &[u8]) -> bool {
         .all(|pixel| pixel[0] == 0 && pixel[1] == 0 && pixel[2] == 0)
 }
 
-fn capture_window_pixels(window: &EnumeratedWindow) -> Result<(u32, u32, Vec<u8>), String> {
+fn capture_window_pixels(
+    window: &EnumeratedWindow,
+    window_only: bool,
+) -> Result<(u32, u32, Vec<u8>), String> {
     let rect = window_rect(window.hwnd).unwrap_or(window.rect);
     let width = rect.right - rect.left;
     let height = rect.bottom - rect.top;
@@ -556,6 +559,7 @@ fn capture_window_pixels(window: &EnumeratedWindow) -> Result<(u32, u32, Vec<u8>
 
     let rgba = match printed {
         Ok(pixels) if !is_all_black(&pixels) => pixels,
+        _ if window_only => return Err("Captura isolada da janela indisponível.".into()),
         _ => capture_screen_rect(rect)?,
     };
 
@@ -597,7 +601,7 @@ fn capture(request: &Value) -> Result<Value, String> {
         let selected = find_window(&windows, request).ok_or(
             "A janela selecionada não está mais disponível. Atualize a lista e selecione novamente.",
         )?;
-        capture_window_pixels(&selected)?
+        capture_window_pixels(&selected, request["windowOnly"] == true)?
     };
 
     let image =

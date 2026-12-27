@@ -132,7 +132,13 @@ The [eight-phase voice and campaign memory plan](voice-mcp.md) covers desktop vo
 
 **Verification.** 127 Rust tests, 59 overlay tests, formatting, Clippy, lint and macOS bundle verification passed. The isolated native app preserved revision 9 and reported the pending country as voice-eligible. Claude Desktop advertised all eight tools. Tests covered country and date, restart, explicit empty DLC lists, single-field changes, dismissal, duplicate proposals, stale revisions and superseded configurations.
 
-**Next step.** Continue the [voice trial](voice-mcp.md#phase-02-voice-follow-up) with the pending country, then verify date, version and DLC readback in Claude and ChatGPT. Windows acceptance remains pending.
+### Phase 03 on-demand game window capture
+
+The MCP tool accepts a client-reported direct request or readiness after a specific offer. Only the local UI can grant access. The grant binds the active campaign, process and window and is checked again before saving. Re-enabling creates a new grant. ScreenCaptureKit and PrintWindow isolate the selected surface to exclude the overlay without hiding and reactivating windows. Windows rejects a failed isolated capture instead of copying screen pixels. The panel and floating icon indicate capture when visible. SQLite v12 keeps saved images outside manual draft limits. Each response includes image data, ID, source and time and registers evidence on the calling connection.
+
+**Verification.** 129 Rust tests and 60 overlay tests passed with formatting, Clippy, lint, frontend build and macOS bundle verification. The native macOS test profile preserved the selected campaign. It rejected an invalid trigger and both valid triggers with the grant off. Claude Desktop announced nine tools after restart. No live screenshot or voice acceptance is inferred from these checks.
+
+**Next step.** Run the [two-view capture trial](voice-mcp.md#03-on-demand-capture) in Claude, then ChatGPT. Verify image isolation and focus in Victoria 3, manual fallback, revocation, reconnect and missing-window behavior on macOS and Windows. Continue the [voice trial](voice-mcp.md#phase-02-voice-follow-up) with the pending country, then verify date, version and DLC readback in Claude and ChatGPT. Windows acceptance remains pending.
 
 ### Custom capture shortcut (2026-12-26)
 

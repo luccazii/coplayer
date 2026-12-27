@@ -20,6 +20,7 @@ export interface PlatformStatus {
   selected: WindowTarget | null;
   autoDetected: boolean;
   captureMode: CaptureMode;
+  mcpCapture: boolean;
   captures: CaptureArtifact[];
   busy: boolean;
   iconVisible: boolean;
@@ -47,3 +48,9 @@ export const hideOverlay = () => invoke<void>("platform_hide_overlay");
 export const dragIcon = () => invoke<void>("platform_drag_icon");
 export const setIconVisible = (visible: boolean) => invoke<void>("platform_set_icon_visible", { visible });
 export const removeCapture = (id: string) => invoke<void>("platform_remove_capture", { id });
+
+export function setMcpCapture(enabled: boolean, selected: WindowTarget | null) {
+  return invoke<void>("platform_set_mcp_capture", {
+    enabled, windowId: selected?.id ?? null, pid: selected?.pid ?? null,
+  });
+}

@@ -493,7 +493,7 @@ fn v1_migration_preserves_attachment_files_and_is_atomic() {
             .connection
             .pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))
             .unwrap(),
-        11
+        12
     );
 }
 
@@ -727,6 +727,41 @@ fn new_capture_requires_review_and_tampered_file_cannot_be_submitted() {
     store
         .submit_message(submission(&target, 0, "", std::slice::from_ref(&first.id)))
         .unwrap();
+}
+
+#[test]
+fn mcp_captures_are_shared_without_occupying_or_replacing_draft_slots() {
+    let directory = TestDirectory::new();
+    let mut store = directory.open();
+    store.create_campaign(campaign_input("A")).unwrap();
+    let a = store.selected_draft().unwrap();
+    for _ in 0..MAX_ATTACHMENTS {
+        store.add_chat_capture(&a, pending("manual.png")).unwrap();
+    }
+
+    for _ in 0..=MAX_ATTACHMENTS {
+        let image = store
+            .add_mcp_capture(&a.campaign_id, pending("game.png"))
+            .unwrap();
+        let (content, read) = store.shared_capture(&a.campaign_id, &image.id).unwrap();
+        assert_eq!(read.id, image.id);
+        assert_eq!(content[1]["type"], "image");
+        assert!(store.remove_chat_attachment(&a, &image.id).is_err());
+    }
+
+    assert_eq!(
+        store
+            .scoped_rows(None, Some(&a.chat_id), None)
+            .unwrap()
+            .len(),
+        MAX_ATTACHMENTS
+    );
+    store.create_campaign(campaign_input("B")).unwrap();
+    assert!(
+        store
+            .add_mcp_capture(&a.campaign_id, pending("wrong.png"))
+            .is_err()
+    );
 }
 
 #[test]
@@ -1005,7 +1040,8 @@ fn v4_migration_preserves_local_messages_without_creating_analysis_jobs() {
     store
         .connection
         .execute_batch(
-            "DROP TABLE mcp_changes;
+            "ALTER TABLE attachments DROP COLUMN mcp_capture;
+             DROP TABLE mcp_changes;
              DROP TABLE mcp_requests;
              DROP TABLE capture_memory_commits;
              DROP TABLE campaign_summaries;
@@ -1983,7 +2019,7 @@ fn v8_capture_shortcut_setting_persists_and_migration_preserves_v7_data() {
             .connection
             .pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))
             .unwrap(),
-        11
+        12
     );
     drop(store);
 
@@ -2050,7 +2086,7 @@ fn sqlite_v8_to_v9_migration_defaults_existing_analyses_and_persists_provider_se
             .connection
             .pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))
             .unwrap(),
-        11
+        12
     );
     let migrated = store.chat_analysis("camp-1", "chat-1", "msg-1").unwrap();
     assert_eq!(migrated.provider, "chatgpt");

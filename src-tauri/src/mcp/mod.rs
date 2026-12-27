@@ -59,12 +59,17 @@ fn listen(app: AppHandle, directory: &Path) -> Result<Settings, String> {
 fn connect(app: &AppHandle, stream: impl AsyncRead + AsyncWrite + Send + 'static) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let _ = protocol::serve(stream, &app.state::<StorageState>(), |campaign| {
-            let _ = app.emit(
-                "campaign-memory-updated",
-                serde_json::json!({"campaignId":campaign}),
-            );
-        })
+        let _ = protocol::serve(
+            stream,
+            Some(&app),
+            &app.state::<StorageState>(),
+            |campaign| {
+                let _ = app.emit(
+                    "campaign-memory-updated",
+                    serde_json::json!({"campaignId":campaign}),
+                );
+            },
+        )
         .await;
     });
 }

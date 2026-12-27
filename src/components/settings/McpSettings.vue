@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
+import type { PlatformStatus } from "../../lib/platform";
 import McpMemory from "./McpMemory.vue";
 import { getMcpSettings } from "../../lib/sharing";
 
 type McpClient = "chatgpt" | "claude" | "generic";
 
-const props = defineProps<{ platform?: string }>();
+const props = defineProps<{ platform?: string; capture: PlatformStatus | null }>();
 
 const client = ref<McpClient>("chatgpt");
 const settings = ref<Awaited<ReturnType<typeof getMcpSettings>>>();
@@ -42,10 +43,10 @@ const defaultPrompt = computed(() => {
   return [
     installation[client.value],
     "Mantenha o Coplayer aberto e preserve os outros servidores configurados. Verifique a conexão com list_campaigns. Se houver uma campanha ativa, use campaign_context e confirme o nome do jogo.",
-    "Durante a partida, consulte memoryPolicy.automatic em campaign_context. Se estiver desativada, faça apenas consultas. Se estiver ativada, use update_campaign_memory a cada declaração relevante sem esperar um pedido para salvar. Diferencie planos, decisões e resultados. Ignore hipóteses e perguntas. Esclareça conflitos. Só confirme gravações aplicadas. Para imagens, quando permitido, use propose_capture_memory para propor apenas o que a imagem sustenta. Identifique leituras incertas.",
+    "Durante a partida, consulte memoryPolicy.automatic em campaign_context. Se estiver desativada, não altere a memória. Se estiver ativada, use update_campaign_memory a cada declaração relevante sem esperar um pedido para salvar. Diferencie planos, decisões e resultados. Ignore hipóteses e perguntas. Esclareça conflitos. Só confirme gravações aplicadas. Para imagens, quando permitido, use propose_capture_memory para propor apenas o que a imagem sustenta. Identifique leituras incertas.",
     "Use country e in_game_date em update_campaign_memory para país e data do jogo. Para versão ou DLCs, use propose_campaign_configuration. Informe apenas os campos alterados. Leia a configuração resultante, incluindo todas as DLCs ativas ou a ausência delas. Não deduza ativação pela compra.",
     "Para pendências em campaign_context.pendingConfirmations com canResolveByVoice, explique a mudança e faça uma pergunta por vez. Espere uma resposta explícita antes de usar resolve_campaign_confirmation. Se houver dúvida, pergunte de novo. Se requiresRefresh estiver ativo, ofereça descartar a proposta antiga antes de refazê-la. Exclusões de dados, privacidade e segurança ficam no Coplayer.",
-    "Se faltar informação visível, use captureGuidance para sugerir uma tela específica ou aceite uma descrição. Após ‘pronto’, consulte a mesma campanha e use read_capture apenas com uma nova captura. Nunca exija imagem para objetivos nem interprete ‘pronto’ como aprovação.",
+    "Se faltar informação visível e captureGuidance.canCapture estiver ativo, ofereça capturar a janela: ‘Abra o orçamento e diga pronto que eu capturo’. Ao ouvir ‘pronto’ para essa tela, use capture_game_screen uma vez com requested_view_ready. Para um pedido direto use player_request. Se desativado, explique a permissão em MCP local e ofereça captura manual ou descrição por voz. Use read_capture para imagens já salvas e informe a data. Nunca exija imagem para objetivos nem interprete ‘pronto’ como aprovação.",
   ].join("\n\n");
 });
 
@@ -96,7 +97,7 @@ async function copyPrompt(text: string) {
     <p v-if="error" role="alert">Falha ao iniciar o MCP local. {{ error }}</p>
     <template v-else-if="defaultPrompt">
       <p>Ativo enquanto o Coplayer estiver aberto. Estas configurações valem para todos os clientes locais.</p>
-      <McpMemory />
+      <McpMemory :capture="capture" />
       <label for="mcp-client">Cliente MCP</label>
       <select id="mcp-client" v-model="client">
         <option value="chatgpt">ChatGPT Desktop</option>
