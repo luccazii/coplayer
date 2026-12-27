@@ -106,6 +106,17 @@ Testes automatizados focam regras e contratos; simuladores servem a cenários de
 - The settings tab offers separate prompts for ChatGPT, Claude, and other stdio clients on macOS and Windows. Each prompt uses the catalog, extension, or stdio command from `mcp_settings` and supports independent editing, copying, and restoration. An existing edit to the original shared prompt remains available through a copy button.
 - The frontend build, lint, Rust checks, 115 Rust tests, 58 overlay tests, and 7 Markdown tests passed on macOS. The overlay tests cover client-specific prompts on both platforms, saved edits, copying, and restoration. A native macOS debug bundle displayed the three prompts with paths from its isolated profile. On-device Windows validation and installation in the external clients remain pending.
 
+### Local MCP capability backlog
+
+**Current behavior.** The campaign trial exposed `list_campaigns`, `campaign_context`, `read_capture`, `search_game_rules`, and `propose_capture_memory`. Memory proposals require a saved Coplayer capture read on the same MCP connection and must cite that capture as evidence. The trial campaign had zero saved captures, and the client could not attach an external PNG through MCP.
+
+**Future capabilities**
+
+- Propose changes to campaign context, including adding or editing objectives, priorities, and other campaign fields based on externally supplied context or player statements.
+- Send a message to a selected campaign conversation, such as an external summary, note, or question.
+- Attach an already captured external screenshot to a campaign and preserve its provenance as an externally supplied image.
+- List existing conversations for a campaign and read the message history of a selected conversation.
+
 ### Custom capture shortcut (2026-12-26)
 
 - **Scope:** Settings → Captura e overlay now lets the player record a custom global shortcut for taking screenshots, cancel with Esc, validate the combination, and restore the default (`⌘⇧9` on macOS, `Ctrl+Shift+9` on Windows). The panel shortcut and combinations without Ctrl/⌘/Alt remain rejected.
