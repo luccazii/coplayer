@@ -22,10 +22,18 @@ pub struct TokenBudget {
 impl TokenBudget {
     /// Conservative context budget for ChatGPT subscription vision models.
     pub fn for_model(_model: &str) -> Self {
+        Self::for_limits(None, None)
+    }
+
+    /// Bounded context budget derived from provider-advertised model limits.
+    pub fn for_limits(context_limit: Option<usize>, output_limit: Option<usize>) -> Self {
+        let total_tokens = context_limit.unwrap_or(128_000).clamp(32_000, 128_000);
+        let reserved_output_tokens = output_limit.unwrap_or(12_000).clamp(4_096, 12_000);
+
         Self {
-            total_tokens: 128_000,
+            total_tokens,
             reserved_instructions_tokens: 2_800,
-            reserved_output_tokens: 12_000,
+            reserved_output_tokens,
             reserved_campaign_context_tokens: 6_000,
         }
     }
@@ -498,5 +506,20 @@ mod tests {
         assert_eq!(assembled.history[1].attachments.len(), 3);
         assert_eq!(assembled.history[0].attachments.len(), 1);
         assert_eq!(assembled.history[0].attachments[0].id, "d");
+    }
+
+    #[test]
+    fn for_limits_clamps_context_and_output_conservatively() {
+        let small = TokenBudget::for_limits(Some(16_000), Some(1_024));
+        assert_eq!(small.total_tokens, 32_000);
+        assert_eq!(small.reserved_output_tokens, 4_096);
+
+        let large = TokenBudget::for_limits(Some(1_000_000), Some(64_000));
+        assert_eq!(large.total_tokens, 128_000);
+        assert_eq!(large.reserved_output_tokens, 12_000);
+
+        let mid = TokenBudget::for_limits(Some(64_000), Some(8_000));
+        assert_eq!(mid.total_tokens, 64_000);
+        assert_eq!(mid.reserved_output_tokens, 8_000);
     }
 }

@@ -61,6 +61,7 @@ pub struct PendingAttachment {
 pub struct StorageState(pub Mutex<Store>);
 pub struct Store {
     connection: Connection,
+    root: PathBuf,
     directory: PathBuf,
 }
 
@@ -171,7 +172,7 @@ impl Store {
         let version: u32 = connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .map_err(failure)?;
-        if version > 9 {
+        if version > 10 {
             return Err("Este banco foi criado por uma versão mais recente do Coplayer.".into());
         }
 
@@ -251,6 +252,13 @@ impl Store {
 
         if version < 9 {
             let tx = connection.transaction().map_err(failure)?;
+            tx.execute_batch(include_str!("providers.sql"))
+                .map_err(failure)?;
+            tx.commit().map_err(failure)?;
+        }
+
+        if version < 10 {
+            let tx = connection.transaction().map_err(failure)?;
             tx.execute_batch(include_str!("capture_memory.sql"))
                 .map_err(failure)?;
             tx.commit().map_err(failure)?;
@@ -265,6 +273,7 @@ impl Store {
 
         let store = Self {
             connection,
+            root: root.to_path_buf(),
             directory,
         };
         store.recover_files()?;
@@ -282,6 +291,10 @@ impl Store {
         }
 
         Ok(store)
+    }
+
+    pub fn root_dir(&self) -> &Path {
+        &self.root
     }
 
     fn path(&self, id: &str, mime: &str) -> Result<PathBuf, String> {

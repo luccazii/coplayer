@@ -12,4 +12,4 @@ CREATE TABLE capture_memory_commits (
     pending_count INTEGER NOT NULL,
     PRIMARY KEY (capture_id, batch_hash)
 );
-PRAGMA user_version = 9;
+PRAGMA user_version = 10;

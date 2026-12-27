@@ -427,4 +427,59 @@ impl Store {
 
         Ok(())
     }
+
+    pub fn provider_settings(&self) -> Result<crate::provider::ProviderSettings, String> {
+        let row = self
+            .connection
+            .query_row(
+                "SELECT active_provider, opencode_go_model FROM provider_settings WHERE singleton = 1",
+                [],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )
+            .optional()
+            .map_err(failure)?;
+
+        let Some((active_raw, opencode_go_model)) = row else {
+            return Ok(crate::provider::ProviderSettings::default());
+        };
+
+        Ok(crate::provider::ProviderSettings {
+            active_provider: crate::provider::ActiveProviderKind::from_db(&active_raw)?,
+            opencode_go_model,
+        })
+    }
+
+    pub fn save_active_provider(
+        &mut self,
+        provider: crate::provider::ActiveProviderKind,
+    ) -> Result<(), String> {
+        self.connection
+            .execute(
+                "INSERT INTO provider_settings (singleton, active_provider, opencode_go_model)
+                 VALUES (1, ?1, '')
+                 ON CONFLICT(singleton) DO UPDATE SET active_provider = excluded.active_provider",
+                [provider.as_str()],
+            )
+            .map_err(failure)?;
+
+        Ok(())
+    }
+
+    pub fn save_opencode_go_model(&mut self, model: &str) -> Result<(), String> {
+        let trimmed = model.trim();
+        if trimmed.len() > 256 || trimmed.chars().any(char::is_control) {
+            return Err("Identificador de modelo inválido.".into());
+        }
+
+        self.connection
+            .execute(
+                "INSERT INTO provider_settings (singleton, active_provider, opencode_go_model)
+                 VALUES (1, 'chatgpt', ?1)
+                 ON CONFLICT(singleton) DO UPDATE SET opencode_go_model = excluded.opencode_go_model",
+                [trimmed],
+            )
+            .map_err(failure)?;
+
+        Ok(())
+    }
 }

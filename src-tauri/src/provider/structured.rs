@@ -144,6 +144,61 @@ pub fn encode_analysis_input(request: &AnalysisRequest) -> Vec<Value> {
     encode_analysis_input_with_evidence(request, None)
 }
 
+pub(crate) fn build_historical_player_block(
+    game: &crate::game::ResolvedGame,
+    exchange: &crate::memory::HistoricalExchange,
+) -> Value {
+    let attached_meta: Vec<Value> = exchange
+        .attachments
+        .iter()
+        .map(|img| json!({ "attachmentId": img.id, "name": img.name }))
+        .collect();
+
+    json!({
+        "role": "historical_exchange_player",
+        "historicalNotice": "Historical turn from earlier in this chat. Values and screenshots reflect that past moment and may no longer be current.",
+        "exchangeId": exchange.message_id,
+        "recordedAtMs": exchange.created_at_ms,
+        "originalConfiguration": configuration_block(game, &exchange.configuration),
+        "attachedImages": attached_meta,
+        "omittedImageCount": exchange.omitted_images,
+        "playerMessage": exchange.player_text,
+    })
+}
+
+pub(crate) fn build_current_request_block(
+    request: &AnalysisRequest,
+    evidence: Option<&ApprovedEvidence>,
+) -> Value {
+    let current_attached_meta: Vec<Value> = request
+        .current
+        .attachments
+        .iter()
+        .map(|img| json!({ "attachmentId": img.id, "name": img.name }))
+        .collect();
+
+    let mut current_block = json!({
+        "role": "current_request",
+        "playerConfirmedConfiguration": configuration_block(&request.game, &request.configuration),
+        "campaignContext": request.campaign_context,
+        "historyWindow": request.history_stats,
+        "currentMessage": {
+            "messageId": request.current.message_id,
+            "recordedAtMs": request.current.created_at_ms,
+            "attachedImages": current_attached_meta,
+            "playerMessage": request.current.text,
+        }
+    });
+    if let Some(evidence) = evidence
+        && let Some(object) = current_block.as_object_mut()
+        && let Ok(encoded) = serde_json::to_value(evidence)
+    {
+        object.insert("knowledgeBaseEvidence".into(), encoded);
+    }
+
+    current_block
+}
+
 /// Encode the structured analysis input with optional approved knowledge-base evidence.
 pub fn encode_analysis_input_with_evidence(
     request: &AnalysisRequest,
@@ -152,22 +207,7 @@ pub fn encode_analysis_input_with_evidence(
     let mut items = Vec::new();
 
     for exchange in &request.history {
-        let attached_meta: Vec<Value> = exchange
-            .attachments
-            .iter()
-            .map(|img| json!({ "attachmentId": img.id, "name": img.name }))
-            .collect();
-
-        let player_block = json!({
-            "role": "historical_exchange_player",
-            "historicalNotice": "Historical turn from earlier in this chat. Values and screenshots reflect that past moment and may no longer be current.",
-            "exchangeId": exchange.message_id,
-            "recordedAtMs": exchange.created_at_ms,
-            "originalConfiguration": configuration_block(&request.game,&exchange.configuration),
-            "attachedImages": attached_meta,
-            "omittedImageCount": exchange.omitted_images,
-            "playerMessage": exchange.player_text,
-        });
+        let player_block = build_historical_player_block(&request.game, exchange);
         items.push(json!({
             "type": "text",
             "text": player_block.to_string(),
@@ -194,31 +234,7 @@ pub fn encode_analysis_input_with_evidence(
         }));
     }
 
-    let current_attached_meta: Vec<Value> = request
-        .current
-        .attachments
-        .iter()
-        .map(|img| json!({ "attachmentId": img.id, "name": img.name }))
-        .collect();
-
-    let mut current_block = json!({
-        "role": "current_request",
-        "playerConfirmedConfiguration": configuration_block(&request.game,&request.configuration),
-        "campaignContext": request.campaign_context,
-        "historyWindow": request.history_stats,
-        "currentMessage": {
-            "messageId": request.current.message_id,
-            "recordedAtMs": request.current.created_at_ms,
-            "attachedImages": current_attached_meta,
-            "playerMessage": request.current.text,
-        }
-    });
-    if let Some(evidence) = evidence
-        && let Some(object) = current_block.as_object_mut()
-        && let Ok(encoded) = serde_json::to_value(evidence)
-    {
-        object.insert("knowledgeBaseEvidence".into(), encoded);
-    }
+    let current_block = build_current_request_block(request, evidence);
     items.push(json!({
         "type": "text",
         "text": current_block.to_string(),
@@ -430,8 +446,31 @@ fn read_hex4(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Option<u16
     Some(value)
 }
 
+fn strip_optional_json_fence(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    let Some(rest) = trimmed.strip_prefix("```") else {
+        return trimmed;
+    };
+
+    let Some(newline) = rest.find('\n') else {
+        return trimmed;
+    };
+    let header = rest[..newline].trim();
+    if !header.is_empty() && !header.eq_ignore_ascii_case("json") {
+        return trimmed;
+    }
+
+    let body = &rest[newline + 1..];
+    let Some(stripped) = body.trim_end().strip_suffix("```") else {
+        return trimmed;
+    };
+
+    stripped.trim()
+}
+
 pub fn parse_structured_output(raw: &str) -> StructuredParseOutcome {
-    let parsed: Value = match serde_json::from_str(raw) {
+    let cleaned = strip_optional_json_fence(raw);
+    let parsed: Value = match serde_json::from_str(cleaned) {
         Ok(value) => value,
         Err(_) => {
             return StructuredParseOutcome::InvalidOutput(
@@ -524,6 +563,25 @@ mod tests {
             }
             other => panic!("expected MalformedProposals, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn parse_structured_output_accepts_optional_json_fences_and_rejects_prose() {
+        let fenced =
+            "```json\n{\"schemaVersion\":1,\"reply\":\"Texto limpo.\",\"proposals\":[]}\n```";
+        match parse_structured_output(fenced) {
+            StructuredParseOutcome::Valid { reply, proposals } => {
+                assert_eq!(reply, "Texto limpo.");
+                assert!(proposals.is_empty());
+            }
+            other => panic!("expected Valid, got {other:?}"),
+        }
+
+        let prose = "Aqui está o JSON:\n{\"schemaVersion\":1,\"reply\":\"Texto\",\"proposals\":[]}";
+        assert!(matches!(
+            parse_structured_output(prose),
+            StructuredParseOutcome::InvalidOutput(_)
+        ));
     }
 
     #[test]
