@@ -1315,43 +1315,81 @@ test("reduced motion reveals appended streaming text immediately without animati
   assert.equal(ui.get(".response-card-body").textContent.trim(), full);
 });
 
-test("MCP settings copy the local configuration and remember prompt edits", async (t) => {
-  const paths = { catalog: "/catalog", extension: "/Coplayer.mcpb", endpoint: "/mcp.sock" };
-  const settings = { ...paths, stdio: { command: "/usr/bin/nc", args: ["-U", paths.endpoint] } };
-  const ui = await overlay(t, { mcp_settings: () => settings }, undefined, { info: { platform: "macos" } });
-  await ui.click('[aria-label="Configurações do overlay"]');
+async function selectMcpClient(ui, client) {
+  const selector = ui.get("#mcp-client");
+  selector.value = client;
+  selector.dispatchEvent(new selector.ownerDocument.defaultView.Event("change", { bubbles: true }));
+  await flush();
+}
+
+test("MCP settings show and remember a separate setup prompt for each client", async (t) => {
+  const root = "/Users/tester/Library/Application Support/dev.coplayer.test/mcp";
+  const paths = { catalog: `${root}/catalog`, extension: `${root}/Coplayer.mcpb`, endpoint: `${root}/mcp.sock` };
+  const stdio = { command: "/usr/bin/nc", args: ["-U", paths.endpoint] };
+  const ui = await overlay(t, { mcp_settings: () => ({ ...paths, stdio }) }, undefined, { info: { platform: "macos" } });
+  const settingsButton = '[aria-label="Configurações do overlay"]';
+  const legacyPrompt = "Configuração personalizada anterior";
+  ui.get(settingsButton).ownerDocument.defaultView.localStorage.setItem(
+    `coplayer.mcp.setup-prompt.v1:${paths.endpoint}`, legacyPrompt,
+  );
+  await ui.click(settingsButton);
   await ui.click(".settings-tabs button:last-child");
   const prompt = ui.get("#mcp-prompt");
-  for (const path of Object.values(paths)) assert.ok(prompt.value.includes(path));
 
   let copied;
   Object.defineProperty(prompt.ownerDocument.defaultView.navigator, "clipboard", {
     value: { writeText: async (text) => { copied = text; } },
   });
-  await ui.input("#mcp-prompt", "Configuração personalizada");
+  const clientPaths = { chatgpt: paths.catalog, claude: paths.extension, generic: paths.endpoint };
+
+  assert.equal(ui.get("#mcp-client").value, "chatgpt");
+  await ui.click(".settings-card .action-row button:last-child");
+  assert.equal(copied, legacyPrompt);
+  for (const [client, path] of Object.entries(clientPaths)) {
+    await selectMcpClient(ui, client);
+    assert.deepEqual(Object.values(paths).filter((candidate) => prompt.value.includes(candidate)), [path]);
+    for (const tool of ["list_campaigns", "campaign_context", "propose_capture_memory"]) {
+      assert.ok(prompt.value.includes(tool));
+    }
+
+    await ui.input("#mcp-prompt", `Configuração personalizada ${client}`);
+    await ui.click(".settings-card .action-row button:first-child");
+    assert.equal(copied, `Configuração personalizada ${client}`);
+  }
+
   await ui.click(".settings-tabs button:first-child");
   await ui.click(".settings-tabs button:last-child");
-  assert.equal(ui.get("#mcp-prompt").value, "Configuração personalizada");
-  await ui.click(".settings-card .action-row button:first-child");
-  assert.equal(copied, "Configuração personalizada");
-  await ui.click(".settings-card .action-row button:last-child");
-  assert.ok(ui.get("#mcp-prompt").value.includes(paths.endpoint));
+  for (const client of Object.keys(clientPaths)) {
+    await selectMcpClient(ui, client);
+    assert.equal(ui.get("#mcp-prompt").value, `Configuração personalizada ${client}`);
+  }
+
+  await ui.click(".settings-card .action-row button:nth-child(2)");
+  assert.ok(ui.get("#mcp-prompt").value.includes(JSON.stringify(stdio)));
+  await selectMcpClient(ui, "claude");
+  assert.equal(ui.get("#mcp-prompt").value, "Configuração personalizada claude");
 });
 
-test("MCP settings on Windows configure Claude Desktop through the stdio bridge", async (t) => {
+test("MCP settings on Windows use the stdio bridge in the Claude and generic prompts", async (t) => {
   const pipe = "\\\\.\\pipe\\coplayer-mcp-0123456789abcdef0123456789abcdef";
   const stdio = { command: "C:\\Users\\Player\\AppData\\Local\\Coplayer\\coplayer.exe", args: ["--mcp-stdio", pipe] };
   const settings = { catalog: "C:\\data\\mcp\\catalog", extension: null, endpoint: pipe, stdio };
   const ui = await overlay(t, { mcp_settings: () => settings }, undefined, { info: { platform: "windows" } });
   await ui.click('[aria-label="Configurações do overlay"]');
   await ui.click(".settings-tabs button:last-child");
-  const prompt = ui.get("#mcp-prompt").value;
+  const prompt = ui.get("#mcp-prompt");
 
-  assert.ok(prompt.includes(JSON.stringify(settings.catalog)));
-  assert.ok(prompt.includes("claude_desktop_config.json"));
-  assert.ok(prompt.includes(JSON.stringify(stdio)));
-  assert.ok(!prompt.includes("/usr/bin/nc"));
-  assert.ok(!prompt.includes("null"));
+  assert.ok(prompt.value.includes(JSON.stringify(settings.catalog)));
+  assert.ok(!prompt.value.includes(JSON.stringify(stdio)));
+
+  await selectMcpClient(ui, "claude");
+  assert.ok(prompt.value.includes("claude_desktop_config.json"));
+  assert.ok(prompt.value.includes(JSON.stringify(stdio)));
+  assert.ok(!prompt.value.includes("null"));
+
+  await selectMcpClient(ui, "generic");
+  assert.ok(prompt.value.includes(JSON.stringify(stdio)));
+  assert.ok(!prompt.value.includes("claude_desktop_config.json"));
 });
 
 const emptyWorkspace = () => ({ campaigns: [], chats: [], messages: [], attachments: [] });

@@ -1,53 +1,87 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { getMcpSettings } from "../../lib/sharing";
+
+type McpClient = "chatgpt" | "claude" | "generic";
 
 const props = defineProps<{ platform?: string }>();
 
+const client = ref<McpClient>("chatgpt");
+const settings = ref<Awaited<ReturnType<typeof getMcpSettings>>>();
 const prompt = ref("");
-const defaultPrompt = ref("");
-let storageKey = "";
 const error = ref("");
 const feedback = ref("");
 
+const storageKey = computed(() => `coplayer.mcp.setup-prompt.v2:${client.value}:${settings.value?.endpoint}`);
+const previousPrompt = computed(() => {
+  if (!settings.value) return null;
+
+  return localStorage.getItem(`coplayer.mcp.setup-prompt.v1:${settings.value.endpoint}`);
+});
+
+function claudeInstallation(extension: string | null, command: string) {
+  if (!extension) {
+    return `Configure o MCP local do Coplayer no Claude Desktop. Abra Configurações → Desenvolvedor → Editar configuração e adicione o servidor coplayer em mcpServers no claude_desktop_config.json com esta configuração: ${command}.`;
+  }
+
+  return `Configure o MCP local do Coplayer no Claude Desktop. Abra as configurações de extensões do aplicativo, escolha a opção de instalar uma extensão nas configurações avançadas e selecione o arquivo ${JSON.stringify(extension)}.`;
+}
+
+const defaultPrompt = computed(() => {
+  if (!settings.value) return "";
+
+  const { catalog, extension, stdio } = settings.value;
+  const command = JSON.stringify(stdio);
+  const installation: Record<McpClient, string> = {
+    chatgpt: `Configure o MCP local do Coplayer no Codex do ChatGPT Desktop. Registre o catálogo local em ${JSON.stringify(catalog)} e instale e habilite o plugin coplayer@coplayer-local. Se já houver uma instalação temporária do piloto, atualize-a para este catálogo.`,
+    claude: claudeInstallation(extension, command),
+    generic: `Configure o MCP local do Coplayer neste cliente compatível com stdio. Registre o servidor coplayer com esta configuração: ${command}.`,
+  };
+
+  return [
+    installation[client.value],
+    "Mantenha o Coplayer aberto e preserve os outros servidores configurados. Verifique a conexão com list_campaigns. Se houver uma campanha ativa, use campaign_context e confirme o nome do jogo.",
+    "Após ler uma captura, use propose_capture_memory para propor apenas o que a imagem sustenta. Identifique leituras incertas para confirmação pelo jogador no Coplayer.",
+  ].join("\n\n");
+});
+
+function loadPrompt() {
+  prompt.value = localStorage.getItem(storageKey.value) ?? defaultPrompt.value;
+  feedback.value = "";
+}
+
 onMounted(async () => {
   try {
-    const { catalog, extension, endpoint, stdio } = await getMcpSettings();
-    const command = JSON.stringify(stdio);
-    storageKey = `coplayer.mcp.setup-prompt.v1:${endpoint}`;
-    defaultPrompt.value = [
-      "Configure o MCP local do Coplayer neste cliente. Mantenha o Coplayer aberto durante a consulta.",
-      `No ChatGPT Desktop, registre o catálogo local em ${JSON.stringify(catalog)} e habilite o plugin coplayer@coplayer-local. Se já houver uma instalação temporária do piloto, atualize-a para este catálogo.`,
-      extension
-        ? `No Claude Desktop, instale a extensão em ${JSON.stringify(extension)}.`
-        : `No Claude Desktop, abra Configurações → Desenvolvedor → Editar configuração e adicione o servidor coplayer em mcpServers no claude_desktop_config.json com esta configuração: ${command}.`,
-      `Em outros clientes compatíveis com MCP por stdio, registre o servidor coplayer com esta configuração: ${command}.`,
-      "Após ler uma captura, use propose_capture_memory para propor apenas o que a imagem sustenta. Identifique leituras incertas para confirmação pelo jogador no Coplayer.",
-      "Use o procedimento do cliente atual e preserve os outros servidores configurados. Verifique a conexão com list_campaigns. Se houver uma campanha ativa, use campaign_context e confirme o nome do jogo.",
-    ].join("\n\n");
-    prompt.value = localStorage.getItem(storageKey) ?? defaultPrompt.value;
+    settings.value = await getMcpSettings();
+    loadPrompt();
   } catch (cause) {
     error.value = String(cause);
   }
 });
+watch(client, loadPrompt);
 
 function savePrompt() {
-  localStorage.setItem(storageKey, prompt.value);
+  localStorage.setItem(storageKey.value, prompt.value);
   feedback.value = "";
 }
 
 function restorePrompt() {
-  localStorage.removeItem(storageKey);
-  prompt.value = defaultPrompt.value;
-  feedback.value = "";
+  localStorage.removeItem(storageKey.value);
+  loadPrompt();
 }
 
-async function copyPrompt() {
+async function copyPrompt(text: string) {
+  const copiedClient = client.value;
+
   try {
-    await navigator.clipboard.writeText(prompt.value);
-    feedback.value = "Prompt copiado.";
+    await navigator.clipboard.writeText(text);
+    if (client.value === copiedClient) feedback.value = "Prompt copiado.";
   } catch {
-    feedback.value = `Selecione o texto e copie com ${props.platform === "windows" ? "Ctrl+C" : "⌘C"}.`;
+    if (client.value !== copiedClient) return;
+
+    let shortcut = "⌘C";
+    if (props.platform === "windows") shortcut = "Ctrl+C";
+    feedback.value = `Selecione o texto e copie com ${shortcut}.`;
   }
 }
 </script>
@@ -58,11 +92,18 @@ async function copyPrompt() {
     <p v-if="error" role="alert">Falha ao iniciar o MCP local. {{ error }}</p>
     <template v-else-if="defaultPrompt">
       <p>Ativo enquanto o Coplayer estiver aberto. Agentes locais podem consultar todas as campanhas, suas memórias e capturas. Ao ler uma captura, o agente pode propor atualizações. Você revisa as pendências na memória da campanha.</p>
+      <label for="mcp-client">Cliente MCP</label>
+      <select id="mcp-client" v-model="client">
+        <option value="chatgpt">ChatGPT Desktop</option>
+        <option value="claude">Claude Desktop</option>
+        <option value="generic">Outro cliente (stdio)</option>
+      </select>
       <label for="mcp-prompt">Prompt para configurar o agente</label>
       <textarea id="mcp-prompt" v-model="prompt" rows="9" spellcheck="false" @input="savePrompt"></textarea>
       <div class="action-row">
-        <button type="button" class="secondary-btn" :disabled="!prompt.trim()" @click="copyPrompt">Copiar prompt</button>
+        <button type="button" class="secondary-btn" :disabled="!prompt.trim()" @click="copyPrompt(prompt)">Copiar prompt</button>
         <button v-if="prompt !== defaultPrompt" type="button" class="secondary-btn" @click="restorePrompt">Restaurar padrão</button>
+        <button v-if="previousPrompt?.trim()" type="button" class="secondary-btn" @click="copyPrompt(previousPrompt)">Copiar prompt anterior</button>
       </div>
       <span role="status">{{ feedback }}</span>
     </template>
