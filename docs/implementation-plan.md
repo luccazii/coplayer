@@ -106,16 +106,13 @@ Testes automatizados focam regras e contratos; simuladores servem a cenários de
 - The settings tab offers separate prompts for ChatGPT, Claude, and other stdio clients on macOS and Windows. Each prompt uses the catalog, extension, or stdio command from `mcp_settings` and supports independent editing, copying, and restoration. An existing edit to the original shared prompt remains available through a copy button.
 - The frontend build, lint, Rust checks, 115 Rust tests, 58 overlay tests, and 7 Markdown tests passed on macOS. The overlay tests cover client-specific prompts on both platforms, saved edits, copying, and restoration. A native macOS debug bundle displayed the three prompts with paths from its isolated profile. On-device Windows validation and installation in the external clients remain pending.
 
-### Local MCP capability backlog
+### Local MCP voice and campaign memory plan
 
 **Current behavior.** The campaign trial exposed `list_campaigns`, `campaign_context`, `read_capture`, `search_game_rules`, and `propose_capture_memory`. Memory proposals require a saved Coplayer capture read on the same MCP connection and must cite that capture as evidence. The trial campaign had zero saved captures, and the client could not attach an external PNG through MCP.
 
-**Future capabilities**
+The [eight-phase voice and campaign memory plan](voice-mcp.md) covers desktop voice trials, automatic updates by the player's LLM, on-demand game capture, resumable sessions, conversation history and messages, external images, comparisons and the strategy overlay. All phases are planned. The implementing LLM chooses when to validate and may group checks across phases.
 
-- Propose changes to campaign context, including adding or editing objectives, priorities, and other campaign fields based on externally supplied context or player statements.
-- Send a message to a selected campaign conversation, such as an external summary, note, or question.
-- Attach an already captured external screenshot to a campaign and preserve its provenance as an externally supplied image.
-- List existing conversations for a campaign and read the message history of a selected conversation.
+**Next step.** Start MCP 01 with isolated campaigns on macOS. Track client-specific results, deferred checks, decisions and handoffs here. Desktop voice acceptance is pending for ChatGPT and Claude on both macOS and Windows.
 
 ### Custom capture shortcut (2026-12-26)
 

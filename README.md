@@ -23,6 +23,23 @@ Open Coplayer and select **Configurações do overlay → MCP local**. Choose **
 
 While Coplayer runs, local clients under your macOS or Windows account can read all campaigns, their recorded memory and saved captures, including new captures. After reading a capture, the agent is instructed to call `propose_capture_memory` on the same connection. Coplayer applies the chat validation rules, records supported observations, and sends uncertain or conflicting proposals to the existing in-app confirmation queue. Reading the image alone does not change memory. Clients can use the active campaign or choose one by ID. The receiving agent may process this information according to its own data handling settings. Quitting Coplayer closes connections. The same configuration works after restarting the app.
 
+### Shared campaign memory (planned)
+
+The [voice-first MCP plan](docs/voice-mcp.md) lets the player's assistant propose updates during play. Each client can resume from the campaign changes Coplayer has accepted. Desktop voice support still needs verification in each client.
+
+```mermaid
+flowchart LR
+    A["ChatGPT Voice"] <-->|MCP| D["Coplayer"]
+    B["Claude Voice"] <-->|MCP| D
+    C["In-app chat"] <--> D
+    D <--> E[("Shared campaign memory")]
+    E --- F["Objectives"]
+    E --- G["Strategies"]
+    E --- H["Decisions"]
+    E --- I["Events"]
+    E --- J["Game state"]
+```
+
 ## Development
 
 The Linux package passed CI and is available as an [experimental prerelease](https://github.com/luccazii/coplayer/releases/tag/v0.1.0-legion.1). The [Legion guide](docs/legion-proof.md) describes how to validate it on a Legion Go S with SteamOS. Linux capture, overlay, and focus integration remain pending, along with on-device validation.
