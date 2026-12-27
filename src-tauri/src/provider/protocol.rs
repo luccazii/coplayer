@@ -21,6 +21,8 @@ pub struct Analysis {
     pub retrieval_snapshot_id: Option<i64>,
     pub retrieval_evidence_count: u32,
     #[serde(skip)]
+    pub backend: super::ActiveProviderKind,
+    #[serde(skip)]
     pub scoped_to_chat: bool,
     #[serde(skip)]
     pub structured: bool,

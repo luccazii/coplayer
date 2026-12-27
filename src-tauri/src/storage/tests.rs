@@ -493,7 +493,7 @@ fn v1_migration_preserves_attachment_files_and_is_atomic() {
             .connection
             .pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))
             .unwrap(),
-        8
+        9
     );
 }
 
@@ -1011,6 +1011,7 @@ fn v4_migration_preserves_local_messages_without_creating_analysis_jobs() {
              DROP TABLE campaign_items;
              DROP TABLE campaign_memory_commits;
              DROP TABLE campaign_memory_state;
+             DROP TABLE provider_settings;
              DROP TABLE app_settings;
              DROP TABLE knowledge_settings;
              DROP TABLE chat_analyses;
@@ -1070,16 +1071,35 @@ fn saved_submission_uses_the_original_message_once_after_selection_changes() {
         chat_id: target.chat_id.clone(),
         message_id: id.clone(),
     };
-    assert!(store.prepare_submission(saved(&other), "model").is_err());
+    assert!(
+        store
+            .prepare_submission(
+                saved(&other),
+                crate::provider::ActiveProviderKind::Chatgpt,
+                "model",
+                crate::memory::TokenBudget::for_model("model"),
+            )
+            .is_err()
+    );
     let job = store
-        .prepare_submission(saved(&origin), "model")
+        .prepare_submission(
+            saved(&origin),
+            crate::provider::ActiveProviderKind::Chatgpt,
+            "model",
+            crate::memory::TokenBudget::for_model("model"),
+        )
         .unwrap()
         .unwrap();
     assert_eq!(&job.request.message_id, id);
     assert_eq!(job.request.current.text, "Saved question");
     assert!(
         store
-            .prepare_submission(saved(&origin), "model")
+            .prepare_submission(
+                saved(&origin),
+                crate::provider::ActiveProviderKind::Chatgpt,
+                "model",
+                crate::memory::TokenBudget::for_model("model"),
+            )
             .unwrap()
             .is_none()
     );
@@ -1088,13 +1108,26 @@ fn saved_submission_uses_the_original_message_once_after_selection_changes() {
         .unwrap();
 
     let draft = || ChatSubmission::Draft(submission(&other, 0, "New question", &[]));
-    let next = store.prepare_submission(draft(), "model").unwrap().unwrap();
+    let next = store
+        .prepare_submission(
+            draft(),
+            crate::provider::ActiveProviderKind::Chatgpt,
+            "model",
+            crate::memory::TokenBudget::for_model("model"),
+        )
+        .unwrap()
+        .unwrap();
     assert_ne!(&next.request.message_id, id);
     assert_eq!(next.request.current.text, "New question");
     assert!(next.request.history.is_empty());
     assert!(
         store
-            .prepare_submission(draft(), "model")
+            .prepare_submission(
+                draft(),
+                crate::provider::ActiveProviderKind::Chatgpt,
+                "model",
+                crate::memory::TokenBudget::for_model("model"),
+            )
             .unwrap()
             .is_none()
     );
@@ -1947,7 +1980,7 @@ fn v8_capture_shortcut_setting_persists_and_migration_preserves_v7_data() {
             .connection
             .pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))
             .unwrap(),
-        8
+        9
     );
     drop(store);
 
@@ -1970,4 +2003,103 @@ fn v8_capture_shortcut_setting_persists_and_migration_preserves_v7_data() {
 
     let store = directory.open();
     assert_eq!(store.capture_shortcut().unwrap(), None);
+}
+
+#[test]
+fn sqlite_v8_to_v9_migration_defaults_existing_analyses_and_persists_provider_settings() {
+    let directory = TestDirectory::new();
+    let database = directory.0.join("coplayer.sqlite3");
+    private_directory(&directory.0).unwrap();
+
+    {
+        let connection = Connection::open(&database).unwrap();
+        for schema in [
+            include_str!("schema.sql"),
+            include_str!("campaigns.sql"),
+            include_str!("messages.sql"),
+            include_str!("analyses.sql"),
+            include_str!("memory.sql"),
+            include_str!("games.sql"),
+            include_str!("knowledge.sql"),
+            include_str!("settings.sql"),
+        ] {
+            connection.execute_batch(schema).unwrap();
+        }
+        connection
+            .execute_batch(
+                "INSERT INTO campaigns (id, name, created_at_ms, game_kind, game_id)
+                 VALUES ('camp-1', 'Brasil', 1, 'builtin', 'victoria3');
+                 INSERT INTO campaign_configurations
+                 VALUES ('cfg-1', 'camp-1', '1.15.0', '[]', 1, 1, 'player', 1);
+                 INSERT INTO chats
+                 VALUES ('chat-1', 'camp-1', 'cfg-1', 'Chat', '', 0, 1, 1);
+                 INSERT INTO messages
+                 VALUES ('msg-1', 'camp-1', 'chat-1', 'cfg-1', 0, 'Pergunta v8', 'local_only', 10);
+                 INSERT INTO chat_analyses (message_id, model, status, response, detail)
+                 VALUES ('msg-1', 'gpt-5', 'completed', 'Resposta v8', 'OK');",
+            )
+            .unwrap();
+    }
+
+    let mut store = directory.open();
+    assert_eq!(
+        store
+            .connection
+            .pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))
+            .unwrap(),
+        9
+    );
+    let migrated = store.chat_analysis("camp-1", "chat-1", "msg-1").unwrap();
+    assert_eq!(migrated.provider, "chatgpt");
+    assert_eq!(
+        store.provider_settings().unwrap(),
+        crate::provider::ProviderSettings::default()
+    );
+
+    assert!(
+        store
+            .connection
+            .execute(
+                "INSERT INTO provider_settings (singleton, active_provider, opencode_go_model)
+                 VALUES (1, 'invalid_provider', '')",
+                [],
+            )
+            .is_err()
+    );
+
+    store
+        .save_active_provider(crate::provider::ActiveProviderKind::OpencodeGo)
+        .unwrap();
+    store.save_opencode_go_model("kimi-k2.5").unwrap();
+    drop(store);
+
+    let mut reopened = directory.open();
+    let settings = reopened.provider_settings().unwrap();
+    assert_eq!(
+        settings.active_provider,
+        crate::provider::ActiveProviderKind::OpencodeGo
+    );
+    assert_eq!(settings.opencode_go_model, "kimi-k2.5");
+
+    reopened.select_chat("camp-1", "chat-1").unwrap();
+    let target = reopened.selected_draft().unwrap();
+    let prepared = reopened
+        .prepare_submission(
+            crate::campaign::ChatSubmission::Draft(submission(
+                &target,
+                0,
+                "Pergunta OpenCode",
+                &[],
+            )),
+            crate::provider::ActiveProviderKind::OpencodeGo,
+            "kimi-k2.5",
+            crate::memory::TokenBudget::for_limits(Some(64_000), Some(8_000)),
+        )
+        .unwrap()
+        .unwrap();
+    let saved = reopened
+        .chat_analysis("camp-1", "chat-1", &prepared.request.message_id)
+        .unwrap();
+    assert_eq!(saved.provider, "opencode_go");
+    assert_eq!(saved.model, "kimi-k2.5");
 }

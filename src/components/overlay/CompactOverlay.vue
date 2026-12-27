@@ -67,7 +67,8 @@ const {
 } = useOverlayNavigation(props, error, onboardingActive);
 
 const {
-  provider, model, canSend, activeModelName, activeAnalysisMessage,
+  activeProvider, provider, opencodeGo, providerBusy, providerStarting, model, selectModel,
+  canSend, activeModelName, activeAnalysisMessage,
   featuredAnalysisMessage, refreshProvider, listenForProviderEvents, releaseProviderSubscriptions,
 } = useOverlayProvider(props, workspace, applyWorkspace);
 
@@ -410,7 +411,9 @@ onUnmounted(() => {
         :capture-status-ready="captureStatusReady"
         :capture-status-label="captureStatusLabel"
         :camera-tooltip="cameraTooltip"
+        :active-provider="activeProvider"
         :provider="provider"
+        :opencode-go="opencodeGo"
         :active-model-name="activeModelName"
         @open-settings="settingsDialog?.open()"
         @open-memory="memoryDialog?.open('summary')"
@@ -473,7 +476,8 @@ onUnmounted(() => {
           :dirty="dirty"
           :can-submit="canSubmit"
           :can-send="canSend"
-          :provider-starting="provider?.runtime === 'starting'"
+          :active-provider="activeProvider"
+          :provider-starting="providerStarting"
           @capture="handleCameraClick"
           @paste-image="pasteClipboardImage"
           @preview="previewDialog?.openPreview($event)"
@@ -489,7 +493,9 @@ onUnmounted(() => {
       <OnboardingFlow
         v-if="onboardingActive"
         :desktop="desktop"
+        :active-provider="activeProvider"
         :provider="provider"
+        :opencode-go="opencodeGo"
         :catalog="catalog"
         :create-campaign="createCampaign"
         @refresh-provider="refreshProvider"
@@ -514,11 +520,14 @@ onUnmounted(() => {
       ref="settingsDialog"
       :info="info"
       :desktop="desktop"
+      :active-provider="activeProvider"
       :provider="provider"
+      :opencode-go="opencodeGo"
+      :provider-busy="providerBusy"
       :platform="platform"
       :knowledge="knowledge"
       :model="model"
-      @update:model="model = $event"
+      @update:model="(value) => run(() => selectModel(value))"
       @refresh-platform="refreshPlatform"
       @refresh-provider="refreshProvider"
       @refresh-knowledge="refreshKnowledge"

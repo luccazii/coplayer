@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import type { NewCampaign } from "../../lib/campaigns";
 import { quitApp } from "../../lib/desktop";
 import type { GameCatalogEntry } from "../../lib/games";
@@ -8,7 +8,12 @@ import {
   type OnboardingProviderId,
   type OnboardingStep,
 } from "../../lib/onboarding";
-import type { ProviderStatus } from "../../lib/provider";
+import {
+  providerSetActive,
+  type ActiveProviderKind,
+  type OpenCodeGoStatus,
+  type ProviderStatus,
+} from "../../lib/provider";
 import GameSelectStep from "./GameSelectStep.vue";
 import ProviderAuthStep from "./ProviderAuthStep.vue";
 import ProviderSelectStep from "./ProviderSelectStep.vue";
@@ -16,19 +21,32 @@ import WelcomeStep from "./WelcomeStep.vue";
 
 interface Props {
   desktop: boolean;
+  activeProvider: ActiveProviderKind;
   provider: ProviderStatus | null;
+  opencodeGo: OpenCodeGoStatus | null;
   catalog: GameCatalogEntry[];
   createCampaign: (input: NewCampaign) => Promise<void>;
 }
 
-defineProps<Props>();
+const props = defineProps<Props>();
 const emit = defineEmits<{
   refreshProvider: [];
 }>();
 
 const step = ref<OnboardingStep>(1);
 const direction = ref<"forward" | "back">("forward");
-const selectedProvider = ref<OnboardingProviderId>("openai-chatgpt");
+const selectedProvider = ref<OnboardingProviderId>(
+  props.activeProvider === "opencode_go" ? "opencode" : "openai-chatgpt",
+);
+
+watch(
+  () => props.activeProvider,
+  (active) => {
+    if (step.value > 2) return;
+
+    selectedProvider.value = active === "opencode_go" ? "opencode" : "openai-chatgpt";
+  },
+);
 
 const transitionName = computed(() => {
   if (direction.value === "back") return "step-back";
@@ -50,6 +68,22 @@ function goTo(targetStep: OnboardingStep) {
   }
 
   step.value = targetStep;
+}
+
+async function confirmProviderAndContinue() {
+  const targetKind: ActiveProviderKind =
+    selectedProvider.value === "opencode" ? "opencode_go" : "chatgpt";
+
+  if (props.desktop && props.activeProvider !== targetKind) {
+    try {
+      await providerSetActive(targetKind);
+      emit("refreshProvider");
+    } catch {
+      // Fallback: Step 3 will surface any provider error on action.
+    }
+  }
+
+  goTo(3);
 }
 
 function exitApp() {
@@ -104,12 +138,14 @@ function exitApp() {
             key="step-2"
             v-model="selectedProvider"
             @back="goTo(1)"
-            @next="goTo(3)"
+            @next="confirmProviderAndContinue"
           />
           <ProviderAuthStep
             v-else-if="step === 3"
             key="step-3"
+            :selected-provider="selectedProvider"
             :provider="provider"
+            :opencode-go="opencodeGo"
             :desktop="desktop"
             @back="goTo(2)"
             @next="goTo(4)"

@@ -8,25 +8,61 @@ import {
   type Workspace,
 } from "../lib/campaigns";
 import { createOverlayRefresh } from "../lib/overlayRefresh";
-import { providerStatus, type ProviderStatus } from "../lib/provider";
+import {
+  chatProviderStatus,
+  opencodeGoSetModel,
+  providerStatus,
+  type ActiveProviderKind,
+  type ChatProviderStatus,
+  type OpenCodeGoStatus,
+  type ProviderStatus,
+} from "../lib/provider";
 import { analysisActive } from "../lib/analysis";
+
+const DEFAULT_OPENCODE_GO: OpenCodeGoStatus = {
+  state: "unconfigured",
+  authenticated: false,
+  keyConfigured: false,
+  keySource: "none",
+  message: "Informe sua chave oc_sk_ do OpenCode Go para carregar os modelos com visão.",
+  models: [],
+  selectedModel: "",
+};
 
 export function useOverlayProvider(
   props: { desktop: boolean },
   workspace: Ref<Workspace | null>,
   applyWorkspace?: (value: Workspace, preserveDraft?: boolean) => void,
 ) {
+  const activeProvider = ref<ActiveProviderKind>("chatgpt");
   const provider = ref<ProviderStatus | null>(null);
+  const opencodeGo = ref<OpenCodeGoStatus | null>(null);
+  const providerBusy = ref(false);
   const model = ref("");
   const subscriptions: UnlistenFn[] = [];
   let disposed = false;
 
-  const ready = computed(() => provider.value?.runtime === "ready");
-  const canSend = computed(
-    () => !!model.value && ready.value && !!provider.value?.authenticated && !provider.value.busy,
+  const activeModels = computed(() =>
+    activeProvider.value === "opencode_go"
+      ? (opencodeGo.value?.models ?? [])
+      : (provider.value?.models ?? []),
   );
+  const providerStarting = computed(() =>
+    activeProvider.value === "opencode_go"
+      ? opencodeGo.value?.state === "loading"
+      : provider.value?.runtime === "starting",
+  );
+  const canSend = computed(() => {
+    if (!model.value || providerBusy.value) return false;
+
+    if (activeProvider.value === "opencode_go") {
+      return opencodeGo.value?.state === "ready" && !!opencodeGo.value.authenticated;
+    }
+
+    return provider.value?.runtime === "ready" && !!provider.value.authenticated;
+  });
   const activeModelName = computed(
-    () => provider.value?.models.find((item) => item.id === model.value)?.name ?? "Modelo pronto",
+    () => activeModels.value.find((item) => item.id === model.value)?.name ?? "Modelo pronto",
   );
 
   const activeAnalysisMessage = computed(
@@ -45,11 +81,37 @@ export function useOverlayProvider(
     () => activeAnalysisMessage.value ?? latestAnalyzedMessage.value,
   );
 
-  function applyProvider(status: ProviderStatus) {
-    provider.value = status;
-    if (status.models.some((option) => option.id === model.value)) return;
+  function applyChatProvider(status: ChatProviderStatus) {
+    activeProvider.value = status.activeProvider;
+    provider.value = status.chatgpt;
+    opencodeGo.value = status.opencodeGo;
+    providerBusy.value = status.busy;
 
-    model.value = status.models.find((option) => option.isDefault)?.id ?? status.models[0]?.id ?? "";
+    if (status.activeProvider === "opencode_go") {
+      const models = status.opencodeGo.models;
+      if (status.opencodeGo.selectedModel && models.some((o) => o.id === status.opencodeGo.selectedModel)) {
+        model.value = status.opencodeGo.selectedModel;
+        return;
+      }
+
+      if (models.some((option) => option.id === model.value)) return;
+
+      model.value = models.find((option) => option.isDefault)?.id ?? models[0]?.id ?? "";
+      return;
+    }
+
+    const models = status.chatgpt.models;
+    if (models.some((option) => option.id === model.value)) return;
+
+    model.value = models.find((option) => option.isDefault)?.id ?? models[0]?.id ?? "";
+  }
+
+  async function selectModel(nextModel: string) {
+    model.value = nextModel;
+    if (activeProvider.value !== "opencode_go" || !props.desktop || !nextModel) return;
+
+    const updated = await opencodeGoSetModel(nextModel);
+    if (!disposed) applyChatProvider(updated);
   }
 
   async function refreshOriginatingCampaign(campaignId: string) {
@@ -84,14 +146,29 @@ export function useOverlayProvider(
     for (const unlisten of subscriptions.splice(0)) unlisten();
   }
 
+  async function fetchChatStatus(): Promise<ChatProviderStatus> {
+    try {
+      return await chatProviderStatus();
+    } catch {
+      const legacy = await providerStatus();
+
+      return {
+        activeProvider: "chatgpt",
+        busy: legacy.busy,
+        chatgpt: legacy,
+        opencodeGo: { ...DEFAULT_OPENCODE_GO },
+      };
+    }
+  }
+
   async function readProviderAndAnalysis(isCurrent: () => boolean) {
     if (!props.desktop) return;
 
     const origin = workspace.value;
-    const status = await providerStatus();
+    const status = await fetchChatStatus();
     if (!isCurrent() || origin !== workspace.value) return;
 
-    applyProvider(status);
+    applyChatProvider(status);
 
     const message = activeAnalysisMessage.value;
     if (!message) return;
@@ -116,8 +193,13 @@ export function useOverlayProvider(
   });
 
   return {
+    activeProvider,
     provider,
+    opencodeGo,
+    providerBusy,
+    providerStarting,
     model,
+    selectModel,
     canSend,
     activeModelName,
     activeAnalysisMessage,

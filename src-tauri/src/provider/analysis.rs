@@ -1,11 +1,18 @@
 use super::{
-    Analysis, Completion, ProviderState, Rpc, auth::update_account, identifier, runtime::root,
-    session, structured::encode_analysis_input_with_evidence,
+    ActiveProviderKind, Analysis, Completion, ProviderState, Rpc,
+    auth::update_account,
+    identifier,
+    opencode::{
+        catalog::OpenCodeModelSpec, client::analyze_opencode_inner, credentials::resolve_api_key,
+    },
+    runtime::root,
+    session,
+    structured::encode_analysis_input_with_evidence,
 };
 use crate::knowledge::{
     self, RetrievalOutcome, RetrievalPlan, RetrievalRecord, client::ApprovedEvidence,
 };
-use crate::memory::AnalysisRequest;
+use crate::memory::{AnalysisRequest, TokenBudget};
 use crate::storage::{Source, StorageState};
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc};
@@ -59,6 +66,24 @@ pub(crate) struct PreparedJob {
     model: String,
 }
 
+enum PreparedChatBackend {
+    Codex {
+        rpc: Arc<Rpc>,
+        model: String,
+    },
+    OpenCodeGo {
+        spec: OpenCodeModelSpec,
+        api_key: String,
+    },
+}
+
+pub(crate) struct PreparedChatJob {
+    _operation: OwnedMutexGuard<()>,
+    backend: PreparedChatBackend,
+    epoch: u64,
+    job: AnalysisJob,
+}
+
 impl ProviderState {
     pub(crate) async fn prepare_job(
         &self,
@@ -102,6 +127,7 @@ impl ProviderState {
             model: model.clone(),
             image_count: job.input.image_count(),
             retrieval_status: "not_used".into(),
+            backend: ActiveProviderKind::Chatgpt,
             scoped_to_chat: job.completion.is_some(),
             structured: job.input.is_structured(),
             ..Analysis::default()
@@ -115,6 +141,127 @@ impl ProviderState {
             job,
             model,
         }))
+    }
+
+    pub(crate) async fn prepare_chat_job(
+        &self,
+        app: &AppHandle,
+        model: String,
+        prepare: impl FnOnce(ActiveProviderKind, TokenBudget) -> Result<Option<AnalysisJob>, String>
+        + Send
+        + 'static,
+    ) -> Result<Option<PreparedChatJob>, String> {
+        let operation = self
+            .operation
+            .clone()
+            .try_lock_owned()
+            .map_err(|_| "Outra operação de análise ou conexão está em andamento.")?;
+        let (data_dir, settings) = super::storage_context(app)?;
+        let mut inner = self.inner.lock().await;
+
+        if inner.status.analysis.as_ref().is_some_and(Analysis::active) {
+            return Err("Já existe uma análise em andamento.".into());
+        }
+
+        let (backend, budget, starting_message) = match settings.active_provider {
+            ActiveProviderKind::Chatgpt => {
+                if inner.status.runtime != "ready" || !inner.status.authenticated {
+                    return Err("Conecte sua assinatura ChatGPT antes de enviar.".into());
+                }
+
+                if !inner.status.models.iter().any(|option| option.id == model) {
+                    return Err("Selecione um modelo visual listado pelo runtime.".into());
+                }
+
+                let rpc = inner.rpc.clone().ok_or("Runtime indisponível.")?;
+                let budget = TokenBudget::for_model(&model);
+                (
+                    PreparedChatBackend::Codex {
+                        rpc,
+                        model: model.clone(),
+                    },
+                    budget,
+                    "Verificando a assinatura…",
+                )
+            }
+            ActiveProviderKind::OpencodeGo => {
+                let (api_key, _) = resolve_api_key(&data_dir).ok_or(
+                    "Configure sua chave do OpenCode Go nas configurações antes de enviar.",
+                )?;
+                let spec = inner
+                    .opencode_go
+                    .specs
+                    .iter()
+                    .find(|item| item.id == model)
+                    .cloned()
+                    .ok_or("Selecione um modelo visual disponível no OpenCode Go.")?;
+                let budget = TokenBudget::for_limits(spec.context_limit, spec.output_limit);
+                (
+                    PreparedChatBackend::OpenCodeGo { spec, api_key },
+                    budget,
+                    "Conectando ao OpenCode Go…",
+                )
+            }
+        };
+
+        let active_provider = settings.active_provider;
+        let Some(mut job) =
+            tauri::async_runtime::spawn_blocking(move || prepare(active_provider, budget))
+                .await
+                .map_err(|_| "Não foi possível preparar a análise.")??
+        else {
+            return Ok(None);
+        };
+
+        inner.status.analysis = Some(Analysis {
+            request_id: job.request_id.clone(),
+            status: "starting".into(),
+            message: starting_message.into(),
+            model,
+            image_count: job.input.image_count(),
+            retrieval_status: "not_used".into(),
+            backend: active_provider,
+            scoped_to_chat: job.completion.is_some(),
+            structured: job.input.is_structured(),
+            ..Analysis::default()
+        });
+        inner.completion = job.completion.take();
+
+        Ok(Some(PreparedChatJob {
+            _operation: operation,
+            backend,
+            epoch: inner.epoch,
+            job,
+        }))
+    }
+
+    pub(crate) async fn run_chat_job(
+        &self,
+        app: &AppHandle,
+        prepared: PreparedChatJob,
+    ) -> Result<(), String> {
+        let PreparedChatJob {
+            _operation,
+            backend,
+            epoch,
+            mut job,
+        } = prepared;
+
+        match backend {
+            PreparedChatBackend::Codex { rpc, model } => {
+                let codex_prepared = PreparedJob {
+                    _operation,
+                    rpc,
+                    epoch,
+                    job,
+                    model,
+                };
+                self.run_job(app, codex_prepared).await
+            }
+            PreparedChatBackend::OpenCodeGo { spec, api_key } => {
+                analyze_opencode_inner(self, epoch, &mut job, &spec, &api_key, false).await
+            }
+        }
     }
 
     pub(crate) async fn run_job(
@@ -326,7 +473,7 @@ async fn analyze_inner(
     Ok(())
 }
 
-async fn wait_for_cancel(state: &ProviderState, epoch: u64) {
+pub(super) async fn wait_for_cancel(state: &ProviderState, epoch: u64) {
     loop {
         let notified = state.cancel_notify.notified();
         {
@@ -483,6 +630,45 @@ pub async fn provider_cancel(state: State<'_, ProviderState>) -> Result<(), Stri
 
 impl ProviderState {
     pub(crate) async fn cancel(&self, chat_message_id: Option<&str>) -> Result<(), String> {
+        let backend = {
+            let inner = self.inner.lock().await;
+            inner
+                .status
+                .analysis
+                .as_ref()
+                .filter(|analysis| match chat_message_id {
+                    Some(id) => analysis.matches_chat_request(id),
+                    None => !analysis.scoped_to_chat,
+                })
+                .map(|analysis| analysis.backend)
+                .ok_or("Não há análise para cancelar.")?
+        };
+
+        if backend == ActiveProviderKind::OpencodeGo {
+            let mut inner = self.inner.lock().await;
+            let analysis = inner
+                .status
+                .analysis
+                .as_mut()
+                .filter(|analysis| match chat_message_id {
+                    Some(id) => analysis.matches_chat_request(id),
+                    None => !analysis.scoped_to_chat,
+                })
+                .ok_or("Não há análise para cancelar.")?;
+
+            if !analysis.active() || analysis.cancel_requested {
+                return Ok(());
+            }
+
+            analysis.cancel_requested = true;
+            analysis.status = "cancelling".into();
+            analysis.message =
+                "Cancelamento solicitado; encerrando conexão com o OpenCode Go.".into();
+            self.cancel_notify.notify_waiters();
+
+            return Ok(());
+        }
+
         let (rpc, epoch) = session(self).await?;
         let target = {
             let mut inner = self.inner.lock().await;

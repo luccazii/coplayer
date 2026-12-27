@@ -40,10 +40,10 @@ export const ONBOARDING_PROVIDERS: readonly OnboardingProviderOption[] = [
   {
     id: "opencode",
     icon: "provider-opencode",
-    name: "OpenCode",
-    subtitle: "Integração via OpenCode",
-    badge: "Em breve",
-    status: "coming_soon",
+    name: "OpenCode Go",
+    subtitle: "Assinatura OpenCode Go · conexão HTTPS direta",
+    badge: "Disponível",
+    status: "available",
   },
   {
     id: "custom-byok",

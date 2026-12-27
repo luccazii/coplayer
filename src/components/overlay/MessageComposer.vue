@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import type { Attachment } from "../../lib/attachments";
+import type { ActiveProviderKind } from "../../lib/provider";
 import { readClipboardText } from "../../lib/clipboard";
 import { insertComposerText, MAX_COMPOSER_LENGTH } from "../../lib/composerText";
 import OverlayIcons from "./OverlayIcons.vue";
@@ -19,6 +20,7 @@ interface Props {
   dirty: boolean;
   canSubmit: boolean;
   canSend: boolean;
+  activeProvider?: ActiveProviderKind;
   providerStarting?: boolean;
 }
 
@@ -41,7 +43,18 @@ let pastePending = false;
 
 defineExpose({ focus: () => input.value?.focus() });
 
+const sendLabel = computed(() =>
+  props.activeProvider === "opencode_go" ? "Enviar ao OpenCode Go" : "Enviar ao ChatGPT",
+);
 const sendTooltip = computed(() => {
+  if (props.activeProvider === "opencode_go") {
+    if (props.canSend) return "Enviar ao OpenCode Go";
+
+    if (props.providerStarting) return "Carregando modelos do OpenCode Go…";
+
+    return "Configurar OpenCode Go nas configurações (⚙)";
+  }
+
   if (props.canSend) return "Enviar ao ChatGPT pela assinatura";
 
   if (props.providerStarting) return "Conectando assinatura ChatGPT em segundo plano…";
@@ -286,7 +299,7 @@ onUnmounted(() => {
       :class="{ ready: canSubmit && canSend }"
       :disabled="busy || !canSubmit || !canSend"
       :title="sendTooltip"
-      aria-label="Enviar ao ChatGPT"
+      :aria-label="sendLabel"
       @click="emit('send')"
     >
       <OverlayIcons name="send" :size="16" />

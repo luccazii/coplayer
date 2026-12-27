@@ -1356,14 +1356,18 @@ test("onboarding gates navigation shortcuts, backdrop dismissal, and provider se
   const cards = [...stage.ownerDocument.querySelectorAll(".provider-card")];
   assert.equal(cards.length, 3);
   assert.match(cards[0].textContent, /OpenAI \/ ChatGPT/);
-  assert.match(cards[1].textContent, /OpenCode/);
+  assert.match(cards[1].textContent, /OpenCode Go/);
   assert.match(cards[2].textContent, /Custom \(BYOK\)/);
   assert.equal(cards[0].getAttribute("aria-pressed"), "true");
-  assert.equal(cards[1].getAttribute("aria-disabled"), "true");
-  cards[1].click();
+  assert.equal(cards[1].getAttribute("aria-disabled"), "false");
+  assert.equal(cards[2].getAttribute("aria-disabled"), "true");
+  cards[2].click();
   await flush();
   assert.equal(cards[0].getAttribute("aria-pressed"), "true");
-  assert.equal(cards[1].getAttribute("aria-pressed"), "false");
+  assert.equal(cards[2].getAttribute("aria-pressed"), "false");
+  cards[1].click();
+  await flush();
+  assert.equal(cards[1].getAttribute("aria-pressed"), "true");
 
   await ui.click(".onboarding-shell .exit-btn");
   assert.ok(ui.calls.includes("app_quit"));
@@ -1490,4 +1494,195 @@ test("onboarding auto-advances immediately under reduced motion and creates a cu
   assert.equal(ui.get(".overlay-stage").ownerDocument.querySelector(".onboarding-shell"), null);
   assert.equal(ui.get(".campaign-name").textContent, "B");
   assert.equal(ui.get(composer).ownerDocument.activeElement, ui.get(composer));
+});
+
+test("settings dialog switches to OpenCode Go, saves/clears key, selects model, and sends/cancels chat", async (t) => {
+  let activeProvider = "chatgpt";
+  let keyConfigured = false;
+  let keySource = "none";
+  let selectedModel = "";
+  let models = [];
+  let sentModel = null;
+  let cancelledId = null;
+
+  const buildChatStatus = () => ({
+    activeProvider,
+    busy: false,
+    chatgpt: {
+      ...provider,
+      runtime: "stopped",
+      authenticated: false,
+      models: [],
+      busy: false,
+    },
+    opencodeGo: {
+      state: keyConfigured ? "ready" : "unconfigured",
+      authenticated: keyConfigured && models.length > 0,
+      keyConfigured,
+      keySource,
+      message: keyConfigured
+        ? "Conectado ao OpenCode Go (2 modelo(s) com visão disponíveis)."
+        : "Informe sua chave oc_sk_ do OpenCode Go para carregar os modelos com visão.",
+      models,
+      selectedModel,
+    },
+  });
+
+  const ui = await overlay(t, {
+    chat_provider_status: () => buildChatStatus(),
+    provider_set_active({ provider: next }) {
+      activeProvider = next;
+
+      return buildChatStatus();
+    },
+    opencode_go_save_key({ apiKey }) {
+      assert.equal(apiKey, "oc_sk_live_test_123");
+      keyConfigured = true;
+      keySource = "keychain";
+      models = [
+        { id: "kimi-k2.5", name: "Kimi K2.5", isDefault: true },
+        { id: "qwen-vl", name: "Qwen VL", isDefault: false },
+      ];
+      selectedModel = "kimi-k2.5";
+
+      return buildChatStatus();
+    },
+    opencode_go_set_model({ model }) {
+      selectedModel = model;
+
+      return buildChatStatus();
+    },
+    opencode_go_clear_key() {
+      keyConfigured = false;
+      keySource = "none";
+      models = [];
+      selectedModel = "";
+
+      return buildChatStatus();
+    },
+    chat_send({ model }) {
+      sentModel = model;
+
+      return workspace("a", "", { status: "running", provider: "opencode_go", model, text: "Parcial", detail: "Rodando" });
+    },
+    chat_analysis_status: () => ({ status: "running", provider: "opencode_go", model: selectedModel, text: "Parcial", detail: "Rodando" }),
+    chat_cancel_analysis({ messageId }) {
+      cancelledId = messageId;
+    },
+  });
+
+  await ui.click('button[aria-label="Configurações do overlay"]');
+  const switcherButtons = [...ui.get(".provider-switcher").querySelectorAll("button")];
+  assert.equal(switcherButtons.length, 2);
+  switcherButtons[1].click();
+  await flush();
+
+  assert.equal(activeProvider, "opencode_go");
+  assert.match(ui.get(".right-panel").textContent, /Configurar OpenCode Go/);
+  assert.equal(ui.get(".bar-send-btn").getAttribute("aria-label"), "Enviar ao OpenCode Go");
+
+  await ui.input("#ov-opencode-key", "oc_sk_live_test_123");
+  const saveButton = [...ui.get(".settings-dialog").querySelectorAll("button")].find(
+    (btn) => btn.textContent.trim() === "Salvar e validar",
+  );
+  assert.ok(saveButton);
+  saveButton.click();
+  await flush();
+
+  assert.match(ui.get(".settings-dialog").textContent, /Chave salva no Keychain/);
+  const select = ui.get("#ov-opencode-model");
+  select.value = "qwen-vl";
+  select.dispatchEvent(new select.ownerDocument.defaultView.Event("change", { bubbles: true }));
+  await flush();
+
+  assert.equal(selectedModel, "qwen-vl");
+  assert.match(ui.get(".right-panel").textContent, /Qwen VL/);
+
+  await ui.click('button[aria-label="Fechar configurações"]');
+  await ui.input(composer, "Analisar mercado de ferro");
+  await ui.click(".bar-send-btn");
+
+  assert.equal(sentModel, "qwen-vl");
+  const cancelBtn = [...ui.get(".response-card").querySelectorAll("button")].find(
+    (btn) => btn.textContent.trim() === "Cancelar",
+  );
+  assert.ok(cancelBtn);
+  cancelBtn.click();
+  await flush();
+  assert.equal(cancelledId, "m");
+
+  await ui.click('button[aria-label="Configurações do overlay"]');
+  const clearButton = [...ui.get(".settings-dialog").querySelectorAll("button")].find(
+    (btn) => btn.textContent.trim() === "Remover chave",
+  );
+  assert.ok(clearButton);
+  clearButton.click();
+  await flush();
+
+  assert.equal(keyConfigured, false);
+  assert.match(ui.get(".settings-dialog").textContent, /Chave não configurada/);
+});
+
+test("onboarding allows choosing OpenCode Go, validating an oc_sk_ key, and auto-advancing to game setup", async (t) => {
+  let activeProvider = "chatgpt";
+  let keyConfigured = false;
+  let models = [];
+  const buildStatus = () => ({
+    activeProvider,
+    busy: false,
+    chatgpt: { ...provider, runtime: "stopped", authenticated: false, models: [], busy: false },
+    opencodeGo: {
+      state: keyConfigured ? "ready" : "unconfigured",
+      authenticated: keyConfigured,
+      keyConfigured,
+      keySource: keyConfigured ? "keychain" : "none",
+      message: keyConfigured
+        ? "Conectado ao OpenCode Go (1 modelo(s) com visão disponíveis)."
+        : "Informe sua chave oc_sk_ do OpenCode Go para carregar os modelos com visão.",
+      models,
+      selectedModel: models[0]?.id ?? "",
+    },
+  });
+
+  const ui = await overlay(
+    t,
+    {
+      campaign_workspace: emptyWorkspace,
+      chat_provider_status: () => buildStatus(),
+      provider_set_active({ provider: next }) {
+        activeProvider = next;
+
+        return buildStatus();
+      },
+      opencode_go_save_key({ apiKey }) {
+        assert.equal(apiKey, "oc_sk_onboarding_123");
+        keyConfigured = true;
+        models = [{ id: "kimi-k2.5", name: "Kimi K2.5", isDefault: true }];
+
+        return buildStatus();
+      },
+    },
+    async () => () => {},
+    { reducedMotion: true },
+  );
+
+  await ui.click(".welcome-step .ob-primary-btn");
+  await settleTransition(ui);
+
+  const cards = [...ui.get(".overlay-stage").ownerDocument.querySelectorAll(".provider-card")];
+  cards[1].click();
+  await flush();
+  assert.equal(cards[1].getAttribute("aria-pressed"), "true");
+
+  await ui.click(".provider-step .ob-primary-btn");
+  await settleTransition(ui);
+  assert.equal(activeProvider, "opencode_go");
+  assert.match(ui.get("#onboarding-auth-title").textContent, /OpenCode Go/);
+  assert.equal(ui.get(".auth-step .step-actions .ob-primary-btn").disabled, true);
+
+  await ui.input("#ob-opencode-key", "oc_sk_onboarding_123");
+  await ui.click(".opencode-actions .ob-primary-btn");
+  await settleTransition(ui);
+
+  assert.ok(ui.get(".game-step"));
 });

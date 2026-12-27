@@ -214,7 +214,7 @@ async fn retrieval_attaches_matching_evidence_and_strips_raw_prompt() {
 
     assert_eq!(snapshot_id, 7);
     assert_eq!(evidence_count, 2);
-    assert!(detail.contains("enviadas ao ChatGPT"));
+    assert!(detail.contains("enviadas ao provedor de IA"));
     assert_eq!(evidence.game_id, "victoria_3");
     assert_eq!(evidence.dlc_status, DlcStatus::Confirmed);
     assert_eq!(evidence.facts[0].value.as_deref(), Some("12"));
@@ -532,7 +532,7 @@ async fn retrieval_handles_labeled_version_fallback_and_rejects_unlabeled_mismat
     );
     assert_eq!(
         detail,
-        "1 evidência(s) da base (v1.15.3 — versão mais próxima disponível; campanha em v1.15.4) enviadas ao ChatGPT."
+        "1 evidência(s) da base (v1.15.3 — versão mais próxima disponível; campanha em v1.15.4) enviadas ao provedor de IA."
     );
 
     let (wrong_game_fallback_url, _) = spawn_mock_server(

@@ -4,7 +4,11 @@ import { quitApp, type AppInfo } from "../../lib/desktop";
 import { bindDialogLightDismiss } from "../../lib/dialog";
 import type { KnowledgeStatus } from "../../lib/knowledge";
 import { listCaptureWindows, type PlatformStatus, type WindowTarget } from "../../lib/platform";
-import type { ProviderStatus } from "../../lib/provider";
+import type {
+  ActiveProviderKind,
+  OpenCodeGoStatus,
+  ProviderStatus,
+} from "../../lib/provider";
 import OverlayIcons from "../overlay/OverlayIcons.vue";
 import CaptureSettings from "./CaptureSettings.vue";
 import KnowledgeSettings from "./KnowledgeSettings.vue";
@@ -14,7 +18,10 @@ import "./settings.css";
 interface Props {
   info: AppInfo | null;
   desktop: boolean;
+  activeProvider: ActiveProviderKind;
   provider: ProviderStatus | null;
+  opencodeGo: OpenCodeGoStatus | null;
+  providerBusy: boolean;
   platform: PlatformStatus | null;
   knowledge: KnowledgeStatus | null;
   model: string;
@@ -106,7 +113,10 @@ defineExpose({ open, close });
         :desktop="desktop"
         :busy="busy"
         :run="run"
+        :active-provider="activeProvider"
         :provider="provider"
+        :opencode-go="opencodeGo"
+        :provider-busy="providerBusy"
         :model="model"
         @update:model="emit('update:model', $event)"
         @refresh-provider="emit('refreshProvider')"
