@@ -11,7 +11,8 @@ use crate::memory::{
 };
 use crate::provider::{
     ActiveProviderKind, AnalysisInput, AnalysisJob, ProviderState, StructuredParseOutcome,
-    protocol::Analysis, structured_analysis_schema,
+    protocol::{Analysis, MAX_REASONING_BYTES},
+    structured_analysis_schema,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use image::ImageFormat;
@@ -675,4 +676,274 @@ async fn http_401_and_429_produce_distinct_failed_diagnostics_without_fallback()
             analysis.message
         );
     }
+}
+
+#[tokio::test]
+async fn chat_completions_extracts_reasoning_content_and_reasoning_deltas() {
+    let dir = TempDir::new("openai-reasoning");
+    let (request, _, _) = sample_request(&dir);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let _ = read_http_request(&mut stream).await;
+
+        let full_json = json!({
+            "schemaVersion": 1,
+            "reply": "Conselho final sobre ferro.",
+            "proposals": []
+        })
+        .to_string();
+
+        let sse = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n\
+             data: {}\n\n\
+             data: {}\n\n\
+             data: {}\n\n\
+             data: {}\n\n\
+             data: [DONE]\n\n",
+            json!({"choices":[{"delta":{"reasoning_content":"Analisando saldo. "}}]}),
+            json!({"choices":[{"delta":{"reasoning":"Verificando ferro."}}]}),
+            json!({"choices":[{"delta":{"content": full_json}}]}),
+            json!({"choices":[{"delta":{},"finish_reason":"stop"}]}),
+        );
+        stream.write_all(sse.as_bytes()).await.unwrap();
+    });
+
+    let state = ProviderState::default();
+    let mut job = AnalysisJob {
+        request_id: "msg-2".into(),
+        input: AnalysisInput::Structured {
+            request: Box::new(request),
+            output_schema: structured_analysis_schema(),
+            image_count: 2,
+        },
+        instructions: "System rules.".into(),
+        retrieval: None,
+        on_retrieval: None,
+        completion: None,
+    };
+
+    {
+        let mut inner = state.inner.lock().await;
+        inner.status.analysis = Some(Analysis {
+            request_id: "msg-2".into(),
+            status: "starting".into(),
+            model: "kimi-k2.5".into(),
+            backend: ActiveProviderKind::OpencodeGo,
+            scoped_to_chat: true,
+            structured: true,
+            ..Analysis::default()
+        });
+    }
+
+    let spec = OpenCodeModelSpec {
+        id: "kimi-k2.5".into(),
+        name: "Kimi".into(),
+        protocol: OpenCodeProtocol::ChatCompletions,
+        endpoint_url: format!("http://{addr}/openai/v1/chat/completions"),
+        context_limit: None,
+        output_limit: None,
+    };
+
+    analyze_opencode_inner(&state, 0, &mut job, &spec, "oc_sk_reason", true)
+        .await
+        .unwrap();
+    server.await.unwrap();
+
+    let inner = state.inner.lock().await;
+    let analysis = inner.status.analysis.as_ref().unwrap();
+    assert_eq!(analysis.status, "completed");
+    assert_eq!(analysis.reasoning, "Analisando saldo. Verificando ferro.");
+    assert_eq!(analysis.text, "Conselho final sobre ferro.");
+}
+
+#[tokio::test]
+async fn anthropic_and_responses_protocols_extract_reasoning_deltas() {
+    let full_json = json!({
+        "schemaVersion": 1,
+        "reply": "Resposta com raciocínio.",
+        "proposals": []
+    })
+    .to_string();
+
+    let cases = [
+        (
+            "anthropic-reasoning",
+            OpenCodeProtocol::Anthropic,
+            "/anthropic/v1/messages",
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n\
+                 event: content_block_delta\n\
+                 data: {}\n\n\
+                 event: content_block_delta\n\
+                 data: {}\n\n\
+                 event: message_stop\n\
+                 data: {}\n\n",
+                json!({"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"Pensando no mercado."}}),
+                json!({"type":"content_block_delta","delta":{"type":"text_delta","text": full_json}}),
+                json!({"type":"message_stop"}),
+            ),
+            "Pensando no mercado.",
+        ),
+        (
+            "responses-reasoning",
+            OpenCodeProtocol::Responses,
+            "/v1/responses",
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n\
+                 data: {}\n\n\
+                 data: {}\n\n\
+                 data: {}\n\n\
+                 data: {}\n\n",
+                json!({"type":"response.reasoning_summary_text.delta","delta":"Resumo do plano. "}),
+                json!({"type":"response.reasoning_text.delta","delta":"Detalhe extra."}),
+                json!({"type":"response.output_text.delta","delta": full_json}),
+                json!({"type":"response.completed"}),
+            ),
+            "Resumo do plano. Detalhe extra.",
+        ),
+    ];
+
+    for (tag, protocol, path, sse, expected_reasoning) in cases {
+        let dir = TempDir::new(tag);
+        let (request, _, _) = sample_request(&dir);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let _ = read_http_request(&mut stream).await;
+            stream.write_all(sse.as_bytes()).await.unwrap();
+        });
+
+        let state = ProviderState::default();
+        let mut job = AnalysisJob {
+            request_id: "msg-2".into(),
+            input: AnalysisInput::Structured {
+                request: Box::new(request),
+                output_schema: structured_analysis_schema(),
+                image_count: 2,
+            },
+            instructions: "System rules.".into(),
+            retrieval: None,
+            on_retrieval: None,
+            completion: None,
+        };
+
+        {
+            let mut inner = state.inner.lock().await;
+            inner.status.analysis = Some(Analysis {
+                request_id: "msg-2".into(),
+                status: "starting".into(),
+                model: "test-model".into(),
+                backend: ActiveProviderKind::OpencodeGo,
+                scoped_to_chat: true,
+                structured: true,
+                ..Analysis::default()
+            });
+        }
+
+        let spec = OpenCodeModelSpec {
+            id: "test-model".into(),
+            name: "Test Model".into(),
+            protocol,
+            endpoint_url: format!("http://{addr}{path}"),
+            context_limit: None,
+            output_limit: None,
+        };
+
+        analyze_opencode_inner(&state, 0, &mut job, &spec, "oc_sk_reason", true)
+            .await
+            .unwrap();
+        server.await.unwrap();
+
+        let inner = state.inner.lock().await;
+        let analysis = inner.status.analysis.as_ref().unwrap();
+        assert_eq!(analysis.status, "completed");
+        assert_eq!(analysis.reasoning, expected_reasoning);
+        assert_eq!(analysis.text, "Resposta com raciocínio.");
+    }
+}
+
+#[tokio::test]
+async fn reasoning_stream_caps_at_max_reasoning_bytes_without_failing_response() {
+    let dir = TempDir::new("reasoning-cap");
+    let (request, _, _) = sample_request(&dir);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let _ = read_http_request(&mut stream).await;
+
+        let oversized_reasoning = "é".repeat(MAX_REASONING_BYTES);
+        let full_json = json!({
+            "schemaVersion": 1,
+            "reply": "Resposta concluída normalmente.",
+            "proposals": []
+        })
+        .to_string();
+
+        let sse = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n\
+             data: {}\n\n\
+             data: {}\n\n\
+             data: {}\n\n\
+             data: [DONE]\n\n",
+            json!({"choices":[{"delta":{"reasoning_content": oversized_reasoning}}]}),
+            json!({"choices":[{"delta":{"content": full_json}}]}),
+            json!({"choices":[{"delta":{},"finish_reason":"stop"}]}),
+        );
+        stream.write_all(sse.as_bytes()).await.unwrap();
+    });
+
+    let state = ProviderState::default();
+    let mut job = AnalysisJob {
+        request_id: "msg-2".into(),
+        input: AnalysisInput::Structured {
+            request: Box::new(request),
+            output_schema: structured_analysis_schema(),
+            image_count: 2,
+        },
+        instructions: "System rules.".into(),
+        retrieval: None,
+        on_retrieval: None,
+        completion: None,
+    };
+
+    {
+        let mut inner = state.inner.lock().await;
+        inner.status.analysis = Some(Analysis {
+            request_id: "msg-2".into(),
+            status: "starting".into(),
+            model: "kimi-k2.5".into(),
+            backend: ActiveProviderKind::OpencodeGo,
+            scoped_to_chat: true,
+            structured: true,
+            ..Analysis::default()
+        });
+    }
+
+    let spec = OpenCodeModelSpec {
+        id: "kimi-k2.5".into(),
+        name: "Kimi".into(),
+        protocol: OpenCodeProtocol::ChatCompletions,
+        endpoint_url: format!("http://{addr}/openai/v1/chat/completions"),
+        context_limit: None,
+        output_limit: None,
+    };
+
+    analyze_opencode_inner(&state, 0, &mut job, &spec, "oc_sk_cap", true)
+        .await
+        .unwrap();
+    server.await.unwrap();
+
+    let inner = state.inner.lock().await;
+    let analysis = inner.status.analysis.as_ref().unwrap();
+    assert_eq!(analysis.status, "completed");
+    assert_eq!(analysis.text, "Resposta concluída normalmente.");
+    assert!(analysis.reasoning.len() <= MAX_REASONING_BYTES);
+    assert!(analysis.reasoning.len() >= MAX_REASONING_BYTES - 2);
 }

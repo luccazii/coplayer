@@ -9,6 +9,7 @@ import { useAnimatedResponseText } from "../../composables/useAnimatedResponseTe
 import { useStreamingScroll } from "../../composables/useStreamingScroll";
 import MarkdownContent from "../markdown/MarkdownContent.vue";
 import OverlayIcons from "./OverlayIcons.vue";
+import ReasoningDisclosure from "./ReasoningDisclosure.vue";
 import { analysisActive, analysisLabels } from "../../lib/analysis";
 
 interface Props {
@@ -160,11 +161,17 @@ const cardCautionNote = computed(() => {
         <span>{{ message.analysis.retrievalDetail }}</span>
       </p>
       <div ref="responseBodyEl" class="response-card-body">
+        <ReasoningDisclosure
+          v-if="message.analysis.reasoning?.trim()"
+          :reasoning="message.analysis.reasoning"
+          :active="!!activeAnalysisMessage"
+          :has-reply="!!displayedText.trim()"
+        />
         <MarkdownContent
           v-if="displayedText.trim()"
           :source="displayedText"
         />
-        <p v-else class="response-card-pending">
+        <p v-else-if="!message.analysis.reasoning?.trim()" class="response-card-pending">
           {{ analysisLabels[message.analysis.status] }} ·
           {{ message.analysis.model }}
         </p>

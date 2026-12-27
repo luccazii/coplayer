@@ -10,6 +10,7 @@ import { useAnimatedResponseText } from "../../composables/useAnimatedResponseTe
 import { useStreamingScroll } from "../../composables/useStreamingScroll";
 import MarkdownContent from "../markdown/MarkdownContent.vue";
 import OverlayIcons from "./OverlayIcons.vue";
+import ReasoningDisclosure from "./ReasoningDisclosure.vue";
 import { analysisActive, analysisLabels } from "../../lib/analysis";
 
 interface Props {
@@ -190,6 +191,12 @@ watch(
           >
             Resposta parcial
           </p>
+          <ReasoningDisclosure
+            v-if="message.analysis.reasoning?.trim()"
+            :reasoning="message.analysis.reasoning"
+            :active="analysisActive(message.analysis)"
+            :has-reply="!!messageResponseText(message).trim()"
+          />
           <MarkdownContent
             v-if="messageResponseText(message).trim()"
             class="assistant-body"

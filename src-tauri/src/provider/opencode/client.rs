@@ -7,7 +7,7 @@ use crate::memory::AnalysisRequest;
 use crate::provider::{
     AnalysisInput, AnalysisJob, ProviderState,
     analysis::{resolve_retrieval_with_token, wait_for_cancel},
-    protocol::MAX_RESPONSE_BYTES,
+    protocol::{MAX_REASONING_BYTES, MAX_RESPONSE_BYTES},
     structured::{
         StructuredParseOutcome, build_current_request_block, build_historical_player_block,
         extract_streaming_reply, parse_structured_output,
@@ -22,7 +22,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const STRUCTURED_JSON_OUTPUT_APPENDIX: &str = "\
 Output format requirement (mandatory):
 Return ONLY a single raw JSON object without markdown code fences or prose outside the JSON.
-The JSON object must have exactly these top-level keys:
+The JSON object must have exactly these top-level keys, emitted in this exact order (\"schemaVersion\", then \"reply\", then \"proposals\") so \"reply\" streams as early as possible:
 - \"schemaVersion\": 1
 - \"reply\": string (your full Brazilian Portuguese advisory response in Markdown)
 - \"proposals\": array of campaign memory proposal objects (may be empty []).
@@ -246,10 +246,21 @@ fn build_responses_body(
 
 enum SseEventOutcome {
     Delta(String),
+    ReasoningDelta(String),
     Done,
     FinishReason,
     Error(String),
     Ignore,
+}
+
+fn append_bounded_reasoning(reasoning: &mut String, delta: &str) {
+    let remaining = MAX_REASONING_BYTES.saturating_sub(reasoning.len());
+    if remaining == 0 {
+        return;
+    }
+
+    let end = delta.floor_char_boundary(remaining.min(delta.len()));
+    reasoning.push_str(&delta[..end]);
 }
 
 fn parse_sse_data(protocol: OpenCodeProtocol, data: &str) -> SseEventOutcome {
@@ -284,6 +295,15 @@ fn parse_sse_data(protocol: OpenCodeProtocol, data: &str) -> SseEventOutcome {
                 return SseEventOutcome::Delta(delta.to_string());
             }
 
+            if let Some(reasoning) = payload
+                .pointer("/choices/0/delta/reasoning_content")
+                .or_else(|| payload.pointer("/choices/0/delta/reasoning"))
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                return SseEventOutcome::ReasoningDelta(reasoning.to_string());
+            }
+
             if payload
                 .pointer("/choices/0/finish_reason")
                 .is_some_and(|v| !v.is_null())
@@ -295,13 +315,23 @@ fn parse_sse_data(protocol: OpenCodeProtocol, data: &str) -> SseEventOutcome {
         }
         OpenCodeProtocol::Anthropic => match payload.get("type").and_then(Value::as_str) {
             Some("content_block_delta") => {
-                if payload.pointer("/delta/type").and_then(Value::as_str) == Some("text_delta")
+                let delta_type = payload.pointer("/delta/type").and_then(Value::as_str);
+                if delta_type == Some("text_delta")
                     && let Some(text) = payload
                         .pointer("/delta/text")
                         .and_then(Value::as_str)
                         .filter(|s| !s.is_empty())
                 {
                     return SseEventOutcome::Delta(text.to_string());
+                }
+
+                if delta_type == Some("thinking_delta")
+                    && let Some(thinking) = payload
+                        .pointer("/delta/thinking")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                {
+                    return SseEventOutcome::ReasoningDelta(thinking.to_string());
                 }
 
                 SseEventOutcome::Ignore
@@ -330,6 +360,17 @@ fn parse_sse_data(protocol: OpenCodeProtocol, data: &str) -> SseEventOutcome {
                     .filter(|s| !s.is_empty())
                 {
                     return SseEventOutcome::Delta(delta.to_string());
+                }
+
+                SseEventOutcome::Ignore
+            }
+            Some("response.reasoning_summary_text.delta" | "response.reasoning_text.delta") => {
+                if let Some(delta) = payload
+                    .get("delta")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                {
+                    return SseEventOutcome::ReasoningDelta(delta.to_string());
                 }
 
                 SseEventOutcome::Ignore
@@ -585,6 +626,23 @@ pub(crate) async fn analyze_opencode_inner(
 
                     analysis.raw_text.push_str(&delta);
                     analysis.text = extract_streaming_reply(&analysis.raw_text);
+                }
+                SseEventOutcome::ReasoningDelta(delta) => {
+                    let mut inner = state.inner.lock().await;
+                    if inner.epoch != epoch {
+                        return Ok(());
+                    }
+
+                    let Some(analysis) = inner
+                        .status
+                        .analysis
+                        .as_mut()
+                        .filter(|analysis| analysis.active())
+                    else {
+                        return Ok(());
+                    };
+
+                    append_bounded_reasoning(&mut analysis.reasoning, &delta);
                 }
                 SseEventOutcome::FinishReason => {
                     saw_finish = true;
