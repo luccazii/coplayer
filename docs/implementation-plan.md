@@ -76,6 +76,13 @@ For an active campaign, open a focused empty chat in one click, preserving the p
 
 Frontend build, lint, 34 overlay tests, Rust formatting, Clippy and 78 Rust tests passed, including title persistence after a follow-up and restart. Native visual verification remains pending.
 
+## 1.3 · Chat commands
+
+- Typing `/` in the composer opens command suggestions. Arrow keys move the selection, Tab completes it, Escape dismisses the suggestions, and Enter or a click executes the selected command. Command execution uses local storage and works with the provider disconnected.
+- `/new` and `/clear` open a blank conversation in the current campaign and preserve the previous conversation and its saved draft.
+- `/fork` opens a copy in the current campaign with its own messages and attachment IDs. It shares campaign memory and copies the full saved transcript when idle. During a pending analysis, it copies through the last completed response and leaves the active request in the original. A pending first response yields an empty copy.
+- The player reported validating the flow. The frontend build, lint and 60 overlay tests passed, including keyboard and click execution with a disconnected provider. The Rust regression tests exercise the copy boundary, attachment ownership and reopening the copied conversation.
+
 ## Como executar cada subfase
 
 Antes de editar, registrar objetivo, pré-requisitos, escopo, contratos afetados, critérios de aceite e comandos de validação. Ao concluir, registrar evidência, limitações e próximo passo. Estados permitidos: **Pendente**, **Em andamento**, **Bloqueada**, **Concluída**.
