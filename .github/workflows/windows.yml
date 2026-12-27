@@ -17,7 +17,9 @@ jobs:
         contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
         (
           github.event.comment.body == '/ci' ||
-          startsWith(github.event.comment.body, '/ci ')
+          startsWith(github.event.comment.body, '/ci ') ||
+          github.event.comment.body == '/ci-windows' ||
+          startsWith(github.event.comment.body, '/ci-windows ')
         )
       )
     concurrency:

@@ -49,9 +49,9 @@ npm run build:desktop
 
 Abrir o aplicativo gerado e verificar `Núcleo conectado` e as abas das provas. Na 0.2, iniciar o runtime, conectar a assinatura e importar imagens; somente envio explícito inicia análise. Na 0.3, conceder a permissão quando solicitado, listar e escolher uma janela e testar captura/painel. Usar uma janela sintética antes do jogo permite validação preliminar sem declarar a 0.3 concluída. Instalação limpa e assinatura/notarização Apple permanecem posteriores.
 
-Comment `/ci` on a pull request to run the macOS, Linux, and Windows suites and JavaScript lint. Repository owners, members, and collaborators can trigger them. Pushes and pull requests do not start CI automatically.
+Comment `/ci` on a pull request to run the macOS, Linux, and Windows suites and JavaScript lint. Use `/ci-macos`, `/ci-linux`, or `/ci-windows` to run one platform suite. Repository owners, members, and collaborators can trigger them. Pushes and pull requests do not start CI automatically.
 
-To run a single command, select one of these workflows under **Actions → Run workflow**, then choose the branch and `macos`, `linux`, or `windows`.
+Once the workflow files are on the default branch, select a command under **Actions → Run workflow**, then choose the branch and `macos`, `linux`, or `windows`.
 
 | Workflow | npm script |
 | --- | --- |

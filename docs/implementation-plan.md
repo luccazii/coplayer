@@ -417,8 +417,9 @@ Testes automatizados focam regras e contratos; simuladores servem a cenários de
 ### Command-specific desktop CI
 
 - Scope credential source variants and shortcut persistence methods to the targets that use them. Keep the shortcut migration and persistence test available on all platforms.
-- Keep `/ci` as the entry point for the full platform suites. Add manual lint, frontend build, Rust checks, Rust tests, and desktop build workflows with a platform selector. The suites and individual workflows share the same runner setup and commands.
-- Verify the frontend build, Clippy, and Rust tests locally. Run the full Windows and Linux suites on the pull request branch and verify the NSIS and AppImage artifacts.
+- Keep `/ci` as the entry point for the full platform suites and add `/ci-macos`, `/ci-linux`, and `/ci-windows` for individual suites. Add manual lint, frontend build, Rust checks, Rust tests, and desktop build workflows with a platform selector. The suites and individual workflows share the same runner setup and commands.
+- Local macOS verification passed actionlint, JavaScript lint, the frontend build, Rust formatting and Clippy, all 115 Rust tests, and desktop bundle verification. The archived app retained its signature after extraction.
+- The [Windows suite](https://github.com/luccazii/coplayer/actions/runs/52042058498) and [Linux suite](https://github.com/luccazii/coplayer/actions/runs/52042057213) ran commit `65bd538` from the pull request branch. Both passed the frontend build, Clippy, and Rust tests. The runs also track the NSIS and AppImage packages.
 
 ## Evolução após o MVP
 
