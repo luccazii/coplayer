@@ -12,6 +12,7 @@ import {
   campaignWorkspace,
   chatCancelAnalysis,
   chatCreate,
+  chatFork,
   chatMessageAttachments,
   chatPasteClipboardImage,
   chatRemoveAttachment,
@@ -24,7 +25,9 @@ import {
   type LocalMessage,
   type SubmitMessage,
   type UpdateCampaignConfiguration,
+  type Workspace,
 } from "../../lib/campaigns";
+import type { ChatCommand } from "../../lib/chatCommands";
 import { useCampaignWorkspace } from "../../composables/useCampaignWorkspace";
 import { useOverlayNavigation } from "../../composables/useOverlayNavigation";
 import { useOverlayProvider } from "../../composables/useOverlayProvider";
@@ -168,14 +171,31 @@ async function openNewChat() {
   const campaignId = workspace.value?.campaignId;
   if (!campaignId) return openCampaignForm();
 
+  await openChat(() => chatCreate(campaignId, "Nova conversa"));
+}
+
+async function openChat(select: () => Promise<Workspace>, showHistory = false) {
   await run(async () => {
-    await changeSelection(() => chatCreate(campaignId, "Nova conversa"));
+    await changeSelection(select);
     campaignMenuOpen.value = false;
-    threadOpen.value = false;
+    threadOpen.value = showHistory;
   });
 
   await nextTick();
   composer.value?.focus();
+}
+
+async function executeChatCommand(command: ChatCommand) {
+  const chat = activeChat.value;
+  if (!chat || busy.value) return;
+
+  draft.value = chat.draft;
+  if (command === "/fork") {
+    await openChat(() => chatFork(chat.campaignId, chat.id), true);
+    return;
+  }
+
+  await openNewChat();
 }
 
 async function createCampaign(input: NewCampaign) {
@@ -508,6 +528,7 @@ onUnmounted(() => {
           @save="run(saveDraftWithNotice)"
           @submit-local="run(() => submitMessage(false))"
           @send="run(() => submitMessage(true))"
+          @execute-command="executeChatCommand"
           @select-provider="chooseProvider"
           @select-provider-model="chooseProviderModel"
           @refresh-models="run(refreshModels)"

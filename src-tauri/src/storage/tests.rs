@@ -994,6 +994,168 @@ fn chat_analysis_keeps_attachments_and_history_in_the_origin_chat() {
 }
 
 #[test]
+fn chat_fork_copies_history_and_attachments_without_moving_an_active_analysis() {
+    let directory = TestDirectory::new();
+    let mut store = directory.open();
+    store.create_campaign(campaign_input("Origem")).unwrap();
+    let origin = store.selected_draft().unwrap();
+    let attached = store
+        .add_chat_capture(&origin, pending("captura.png"))
+        .unwrap();
+    let complete = store
+        .prepare_chat_analysis(
+            submission(
+                &origin,
+                0,
+                "Qual é o saldo?",
+                std::slice::from_ref(&attached.id),
+            ),
+            "model",
+        )
+        .unwrap()
+        .unwrap();
+    store
+        .finish_chat_analysis(&complete.request.message_id, "completed", "Saldo +100", "")
+        .unwrap();
+
+    let next = store.selected_draft().unwrap();
+    let running = store
+        .prepare_chat_analysis(submission(&next, 1, "Como investir?", &[]), "model")
+        .unwrap()
+        .unwrap();
+    let draft = store.selected_draft().unwrap();
+    store
+        .save_draft(&draft.campaign_id, &draft.chat_id, 2, "Rascunho original")
+        .unwrap();
+    store
+        .add_chat_capture(&draft, pending("rascunho.png"))
+        .unwrap();
+    let fork = store
+        .fork_chat(&origin.campaign_id, &origin.chat_id)
+        .unwrap();
+    let fork_id = fork.chat_id.unwrap();
+
+    assert_eq!(
+        fork.campaign_id.as_deref(),
+        Some(origin.campaign_id.as_str())
+    );
+    assert_ne!(fork_id, origin.chat_id);
+    assert_eq!(fork.messages.len(), 1);
+    assert_ne!(fork.messages[0].id, complete.request.message_id);
+    assert_eq!(
+        fork.messages[0].analysis.as_ref().unwrap().text,
+        "Saldo +100"
+    );
+    assert!(fork.attachments.is_empty());
+    let copy = store
+        .message_attachments(&origin.campaign_id, &fork_id, &fork.messages[0].id)
+        .unwrap();
+    assert_ne!(copy[0].id, attached.id);
+    assert_eq!(copy[0].preview_data_url, attached.preview_data_url);
+
+    assert_eq!(
+        store
+            .chat_analysis(
+                &origin.campaign_id,
+                &origin.chat_id,
+                &running.request.message_id
+            )
+            .unwrap()
+            .status,
+        "pending"
+    );
+    store
+        .finish_chat_analysis(
+            &running.request.message_id,
+            "completed",
+            "Resposta original",
+            "",
+        )
+        .unwrap();
+    let fork_target = store.selected_draft().unwrap();
+    let fork_reply = store
+        .submit_message(submission(&fork_target, 0, "Outra estratégia", &[]))
+        .unwrap();
+    assert_eq!(fork_reply.messages.len(), 2);
+    assert_eq!(fork_reply.messages[1].text, "Outra estratégia");
+    drop(store);
+
+    let store = directory.open();
+    assert_eq!(
+        store.workspace().unwrap().chat_id.as_deref(),
+        Some(fork_id.as_str())
+    );
+    assert!(
+        store
+            .message_attachments(&origin.campaign_id, &fork_id, &fork.messages[0].id)
+            .unwrap()[0]
+            .available
+    );
+    let original = store
+        .select_chat(&origin.campaign_id, &origin.chat_id)
+        .unwrap();
+    assert_eq!(
+        original.messages[1].analysis.as_ref().unwrap().text,
+        "Resposta original"
+    );
+    assert_eq!(original.attachments.len(), 1);
+    assert_eq!(
+        original
+            .chats
+            .iter()
+            .find(|chat| chat.id == origin.chat_id)
+            .unwrap()
+            .draft,
+        "Rascunho original"
+    );
+}
+
+#[test]
+fn chat_fork_is_empty_during_the_first_analysis_and_copies_all_idle_messages() {
+    let directory = TestDirectory::new();
+    let mut store = directory.open();
+    store.create_campaign(campaign_input("Origem")).unwrap();
+    let origin = store.selected_draft().unwrap();
+    let first = store
+        .prepare_chat_analysis(submission(&origin, 0, "Primeira pergunta", &[]), "model")
+        .unwrap()
+        .unwrap();
+
+    assert!(
+        store
+            .fork_chat("another-campaign", &origin.chat_id)
+            .is_err()
+    );
+    let empty_fork = store
+        .fork_chat(&origin.campaign_id, &origin.chat_id)
+        .unwrap();
+    assert!(empty_fork.messages.is_empty());
+    assert_eq!(store.selected_draft().unwrap().generation, 0);
+
+    store
+        .finish_chat_analysis(&first.request.message_id, "completed", "Resposta", "")
+        .unwrap();
+    store
+        .select_chat(&origin.campaign_id, &origin.chat_id)
+        .unwrap();
+    let next = store.selected_draft().unwrap();
+    store
+        .submit_message(submission(&next, 1, "Mensagem local", &[]))
+        .unwrap();
+    let fork = store
+        .fork_chat(&origin.campaign_id, &origin.chat_id)
+        .unwrap();
+    assert_eq!(
+        fork.messages
+            .iter()
+            .map(|message| message.text.as_str())
+            .collect::<Vec<_>>(),
+        ["Primeira pergunta", "Mensagem local"]
+    );
+    assert_eq!(store.selected_draft().unwrap().generation, 2);
+}
+
+#[test]
 fn v4_migration_preserves_local_messages_without_creating_analysis_jobs() {
     let directory = TestDirectory::new();
     let mut store = directory.open();

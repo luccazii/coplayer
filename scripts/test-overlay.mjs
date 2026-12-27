@@ -584,6 +584,75 @@ test("creating a chat saves the previous draft before selecting the new chat", a
   assert.equal(ui.get(composer).value, "");
 });
 
+test("slash suggestions filter, complete and execute without a connected provider", async (t) => {
+  const requests = [];
+  const ui = await overlay(t, {
+    campaign_workspace: () => workspace("a", "Saved draft"),
+    chat_create: (args) => {
+      requests.push({ ...args });
+
+      return workspace("a");
+    },
+    chat_fork: (args) => {
+      requests.push({ ...args });
+
+      return workspace("a", "", { status: "completed", text: "Copied answer" });
+    },
+  });
+  const field = ui.get(composer);
+  const document = field.ownerDocument;
+  field.focus();
+  await ui.input(composer, "/");
+  assert.deepEqual([...document.querySelectorAll(".chat-command-option code")].map((node) => node.textContent),
+    ["/new", "/clear", "/fork"]);
+  await pressKey(ui, "ArrowDown", field);
+  assert.equal(ui.get('[role="option"][aria-selected="true"] code').textContent, "/clear");
+  await pressKey(ui, "Tab", field);
+  assert.equal(field.value, "/clear");
+  assert.equal(document.querySelector(".chat-command-menu"), null);
+  await pressKey(ui, "Enter", field);
+  assert.equal(field.value, "");
+  assert.equal(document.activeElement, field);
+
+  await ui.input(composer, "/n");
+  await ui.click(".chat-command-option");
+  await ui.input(composer, "/f");
+  assert.equal(ui.get('[role="option"][aria-selected="true"] code').textContent, "/fork");
+  await pressKey(ui, "Enter", field);
+  assert.match(document.body.textContent, /Copied answer/);
+  assert.deepEqual(requests, [
+    { campaignId: "a", title: "Nova conversa" },
+    { campaignId: "a", title: "Nova conversa" },
+    { campaignId: "a", chatId: "chat-a" },
+  ]);
+  for (const command of ["chat_send", "chat_submit_message", "chat_save_draft"]) {
+    assert.equal(ui.calls.includes(command), false);
+  }
+});
+
+test("Escape dismisses slash suggestions and ordinary slash text can still be submitted", async (t) => {
+  let submitted;
+  const ui = await overlay(t, {
+    chat_submit_message: ({ input }) => {
+      submitted = input.text;
+
+      return workspace();
+    },
+  });
+  const field = ui.get(composer);
+  field.focus();
+  await ui.input(composer, "/");
+  assert.ok(ui.get(".chat-command-menu"));
+  await pressKey(ui, "Escape", field);
+  assert.equal(ui.calls.includes("platform_hide_overlay"), false);
+  assert.equal(field.ownerDocument.querySelector(".chat-command-menu"), null);
+
+  await ui.input(composer, "/fork is a command");
+  assert.equal(field.ownerDocument.querySelector(".chat-command-menu"), null);
+  await ui.click('[title="Registrar mensagem localmente sem enviar à IA"]');
+  assert.equal(submitted, "/fork is a command");
+});
+
 async function changeSelection(ui, selector, value) {
   const field = ui.get(selector);
   field.value = value;

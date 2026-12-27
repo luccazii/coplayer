@@ -59,6 +59,7 @@ pub fn run() {
             commands::campaign_create,
             commands::campaign_select,
             commands::chat_create,
+            commands::chat_fork,
             commands::chat_select,
             commands::chat_save_draft,
             commands::chat_remove_attachment,

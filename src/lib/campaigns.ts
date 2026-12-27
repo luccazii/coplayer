@@ -236,6 +236,7 @@ export const campaignWorkspace = () => invoke<Workspace>("campaign_workspace");
 export const campaignCreate = (input: NewCampaign) => invoke<Workspace>("campaign_create", { input });
 export const campaignSelect = (campaignId: string) => invoke<Workspace>("campaign_select", { campaignId });
 export const chatCreate = (campaignId: string, title: string) => invoke<Workspace>("chat_create", { campaignId, title });
+export const chatFork = (campaignId: string, chatId: string) => invoke<Workspace>("chat_fork", { campaignId, chatId });
 export const chatSelect = (campaignId: string, chatId: string) => invoke<Workspace>("chat_select", { campaignId, chatId });
 export const chatSaveDraft = (campaignId: string, chatId: string, revision: number, draft: string) =>
   invoke<Workspace>("chat_save_draft", { campaignId, chatId, revision, draft });

@@ -116,6 +116,23 @@ pub fn chat_create(
 }
 
 #[tauri::command]
+pub async fn chat_fork(
+    campaign_id: String,
+    chat_id: String,
+    app: AppHandle,
+) -> Result<Workspace, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<StorageState>()
+            .0
+            .lock()
+            .map_err(|e| e.to_string())?
+            .fork_chat(&campaign_id, &chat_id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub fn chat_select(
     campaign_id: String,
     chat_id: String,
