@@ -228,7 +228,6 @@ const cardCautionNote = computed(() => {
 .response-card {
   border-radius: 16px;
   padding: 12px 14px;
-  background: rgba(14, 20, 23, 0.88);
   display: flex;
   flex-direction: column;
   gap: 8px;
