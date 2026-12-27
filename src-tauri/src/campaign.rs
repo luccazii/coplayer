@@ -143,6 +143,7 @@ pub struct ChatAnalysis {
     pub provider: String,
     pub model: String,
     pub text: String,
+    pub reasoning: String,
     pub detail: String,
     pub retrieval_status: String,
     pub retrieval_detail: String,

@@ -177,6 +177,7 @@ export interface ChatAnalysis {
   provider?: ActiveProviderKind;
   model: string;
   text: string;
+  reasoning?: string;
   detail: string;
   retrievalStatus?: "not_used" | "disabled" | "attached" | "fallback";
   retrievalDetail?: string;

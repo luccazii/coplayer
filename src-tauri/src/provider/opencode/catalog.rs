@@ -13,6 +13,7 @@ pub enum OpenCodeProtocol {
     ChatCompletions,
     Anthropic,
     Responses,
+    Google,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -131,11 +132,16 @@ fn parse_protocol_name(raw: &str) -> OpenCodeProtocol {
         return OpenCodeProtocol::Responses;
     }
 
+    if lower.contains("google") || lower.contains("gemini") {
+        return OpenCodeProtocol::Google;
+    }
+
     OpenCodeProtocol::ChatCompletions
 }
 
 fn resolve_protocol_and_endpoint(
     catalog_base: &str,
+    model_id: &str,
     api: Option<&Value>,
     allow_loopback: bool,
 ) -> Option<(OpenCodeProtocol, String)> {
@@ -146,29 +152,56 @@ fn resolve_protocol_and_endpoint(
         if let Some(kind) = value.as_str() {
             protocol = parse_protocol_name(kind);
         } else if let Some(obj) = value.as_object() {
-            let kind = obj
-                .get("protocol")
-                .or_else(|| obj.get("type"))
-                .or_else(|| obj.get("format"))
-                .or_else(|| obj.get("npm"))
-                .and_then(Value::as_str);
-            if let Some(kind) = kind {
-                protocol = parse_protocol_name(kind);
-            }
+            let nested = [
+                ("generate-content", OpenCodeProtocol::Google),
+                ("messages", OpenCodeProtocol::Anthropic),
+                ("responses", OpenCodeProtocol::Responses),
+                ("chat-completions", OpenCodeProtocol::ChatCompletions),
+            ]
+            .into_iter()
+            .find_map(|(key, mapped)| obj.get(key)?.as_object().map(|entry| (mapped, entry)));
 
-            let url = obj
-                .get("url")
-                .or_else(|| obj.get("base_url"))
-                .or_else(|| obj.get("baseUrl"))
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty());
-            if let Some(url) = url {
-                if !is_trusted_origin(url, allow_loopback) {
-                    return None;
+            if let Some((mapped_protocol, entry)) = nested {
+                protocol = mapped_protocol;
+                let url = entry
+                    .get("base_url")
+                    .or_else(|| entry.get("baseUrl"))
+                    .or_else(|| entry.get("url"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                if let Some(url) = url {
+                    if !is_trusted_origin(url, allow_loopback) {
+                        return None;
+                    }
+
+                    raw_base = url.trim_end_matches('/').to_string();
+                }
+            } else {
+                let kind = obj
+                    .get("protocol")
+                    .or_else(|| obj.get("type"))
+                    .or_else(|| obj.get("format"))
+                    .or_else(|| obj.get("npm"))
+                    .and_then(Value::as_str);
+                if let Some(kind) = kind {
+                    protocol = parse_protocol_name(kind);
                 }
 
-                raw_base = url.trim_end_matches('/').to_string();
+                let url = obj
+                    .get("url")
+                    .or_else(|| obj.get("base_url"))
+                    .or_else(|| obj.get("baseUrl"))
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                if let Some(url) = url {
+                    if !is_trusted_origin(url, allow_loopback) {
+                        return None;
+                    }
+
+                    raw_base = url.trim_end_matches('/').to_string();
+                }
             }
         }
     }
@@ -203,6 +236,23 @@ fn resolve_protocol_and_endpoint(
                 format!("{raw_base}/responses")
             } else {
                 format!("{raw_base}/v1/responses")
+            }
+        }
+        OpenCodeProtocol::Google => {
+            if raw_base.contains(":streamGenerateContent") {
+                if raw_base.contains("alt=sse") {
+                    raw_base
+                } else if raw_base.contains('?') {
+                    format!("{raw_base}&alt=sse")
+                } else {
+                    format!("{raw_base}?alt=sse")
+                }
+            } else if raw_base.ends_with("/models") {
+                format!("{raw_base}/{model_id}:streamGenerateContent?alt=sse")
+            } else if raw_base.ends_with("/v1beta") || raw_base.ends_with("/v1") {
+                format!("{raw_base}/models/{model_id}:streamGenerateContent?alt=sse")
+            } else {
+                format!("{raw_base}/v1beta/models/{model_id}:streamGenerateContent?alt=sse")
             }
         }
     };
@@ -269,7 +319,7 @@ pub(crate) async fn fetch_vision_models_from(
         })
         .filter_map(|entry| {
             let (protocol, endpoint_url) =
-                resolve_protocol_and_endpoint(base, entry.api.as_ref(), allow_loopback)?;
+                resolve_protocol_and_endpoint(base, &entry.id, entry.api.as_ref(), allow_loopback)?;
             let name = entry
                 .name
                 .as_deref()

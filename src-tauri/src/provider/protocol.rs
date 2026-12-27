@@ -3,6 +3,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 pub const MAX_RESPONSE_BYTES: usize = 256 * 1024;
+pub const MAX_REASONING_BYTES: usize = 64 * 1024;
 
 #[derive(Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -12,6 +13,7 @@ pub struct Analysis {
     pub turn_id: Option<String>,
     pub status: String,
     pub text: String,
+    pub reasoning: String,
     pub message: String,
     pub model: String,
     pub image_count: usize,

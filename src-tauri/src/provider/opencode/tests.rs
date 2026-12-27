@@ -11,7 +11,8 @@ use crate::memory::{
 };
 use crate::provider::{
     ActiveProviderKind, AnalysisInput, AnalysisJob, ProviderState, StructuredParseOutcome,
-    protocol::Analysis, structured_analysis_schema,
+    protocol::{Analysis, MAX_REASONING_BYTES},
+    structured_analysis_schema,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use image::ImageFormat;
@@ -239,6 +240,13 @@ async fn catalog_filters_text_only_models_and_parses_limits_and_protocols() {
                     "api": { "protocol": "anthropic", "url": format!("{server_base}/anthropic") }
                 },
                 {
+                    "id": "gemini-4-argon",
+                    "name": "Gemini 4 Argon",
+                    "modalities": { "input": ["text", "image"], "output": ["text"] },
+                    "limit": { "context": 128000, "output": 8192 },
+                    "api": { "npm": "@ai-sdk/google", "url": format!("{server_base}/google/v1beta") }
+                },
+                {
                     "id": "untrusted-model",
                     "name": "Untrusted Host",
                     "modalities": { "input": ["text", "image"], "output": ["text"] },
@@ -266,7 +274,7 @@ async fn catalog_filters_text_only_models_and_parses_limits_and_protocols() {
     assert!(headers.contains("authorization: bearer oc_sk_test_key"));
     assert!(headers.contains("user-agent: coplayer/"));
 
-    assert_eq!(models.len(), 2);
+    assert_eq!(models.len(), 3);
     assert_eq!(models[0].id, "kimi-k2.5");
     assert_eq!(models[0].protocol, OpenCodeProtocol::ChatCompletions);
     assert_eq!(
@@ -281,6 +289,106 @@ async fn catalog_filters_text_only_models_and_parses_limits_and_protocols() {
     assert_eq!(
         models[1].endpoint_url,
         format!("{base_url}/anthropic/v1/messages")
+    );
+
+    assert_eq!(models[2].id, "gemini-4-argon");
+    assert_eq!(models[2].protocol, OpenCodeProtocol::Google);
+    assert_eq!(
+        models[2].endpoint_url,
+        format!("{base_url}/google/v1beta/models/gemini-4-argon:streamGenerateContent?alt=sse")
+    );
+}
+
+#[tokio::test]
+async fn catalog_parses_nested_opencode_api_protocol_maps() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let base_url = format!("http://{addr}");
+
+    let server_base = base_url.clone();
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let _ = read_http_request(&mut stream).await;
+
+        let payload = json!({
+            "data": [
+                {
+                    "id": "gemini-4-argon",
+                    "modalities": { "input": ["text", "image"], "output": ["text"] },
+                    "api": {
+                        "generate-content": {
+                            "base_url": format!("{server_base}/google/v1beta"),
+                            "sdk": { "aisdk": "@ai-sdk/google" }
+                        },
+                        "interactions": {
+                            "base_url": format!("{server_base}/google/v1beta")
+                        }
+                    }
+                },
+                {
+                    "id": "claude-haiku-5-5",
+                    "modalities": { "input": ["text", "image"], "output": ["text"] },
+                    "api": {
+                        "messages": {
+                            "base_url": format!("{server_base}/anthropic/v1")
+                        }
+                    }
+                },
+                {
+                    "id": "gpt-6-luna",
+                    "modalities": { "input": ["text", "image"], "output": ["text"] },
+                    "api": {
+                        "responses": {
+                            "base_url": format!("{server_base}/openai/v1")
+                        }
+                    }
+                },
+                {
+                    "id": "kimi-k3",
+                    "modalities": { "input": ["text", "image"], "output": ["text"] },
+                    "api": {
+                        "chat-completions": {
+                            "base_url": format!("{server_base}/openai/v1")
+                        }
+                    }
+                }
+            ]
+        })
+        .to_string();
+
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            payload.len(),
+            payload
+        );
+        stream.write_all(response.as_bytes()).await.unwrap();
+    });
+
+    let models = fetch_vision_models_from(&base_url, "oc_sk_nested", true)
+        .await
+        .unwrap();
+    server.await.unwrap();
+
+    assert_eq!(models.len(), 4);
+    assert_eq!(models[0].protocol, OpenCodeProtocol::Google);
+    assert_eq!(
+        models[0].endpoint_url,
+        format!("{base_url}/google/v1beta/models/gemini-4-argon:streamGenerateContent?alt=sse")
+    );
+    assert_eq!(models[1].protocol, OpenCodeProtocol::Anthropic);
+    assert_eq!(
+        models[1].endpoint_url,
+        format!("{base_url}/anthropic/v1/messages")
+    );
+    assert_eq!(models[2].protocol, OpenCodeProtocol::Responses);
+    assert_eq!(
+        models[2].endpoint_url,
+        format!("{base_url}/openai/v1/responses")
+    );
+    assert_eq!(models[3].protocol, OpenCodeProtocol::ChatCompletions);
+    assert_eq!(
+        models[3].endpoint_url,
+        format!("{base_url}/openai/v1/chat/completions")
     );
 }
 
@@ -675,4 +783,403 @@ async fn http_401_and_429_produce_distinct_failed_diagnostics_without_fallback()
             analysis.message
         );
     }
+}
+
+#[tokio::test]
+async fn chat_completions_extracts_reasoning_content_and_reasoning_deltas() {
+    let dir = TempDir::new("openai-reasoning");
+    let (request, _, _) = sample_request(&dir);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let _ = read_http_request(&mut stream).await;
+
+        let full_json = json!({
+            "schemaVersion": 1,
+            "reply": "Conselho final sobre ferro.",
+            "proposals": []
+        })
+        .to_string();
+
+        let sse = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n\
+             data: {}\n\n\
+             data: {}\n\n\
+             data: {}\n\n\
+             data: {}\n\n\
+             data: [DONE]\n\n",
+            json!({"choices":[{"delta":{"reasoning_content":"Analisando saldo. "}}]}),
+            json!({"choices":[{"delta":{"reasoning":"Verificando ferro."}}]}),
+            json!({"choices":[{"delta":{"content": full_json}}]}),
+            json!({"choices":[{"delta":{},"finish_reason":"stop"}]}),
+        );
+        stream.write_all(sse.as_bytes()).await.unwrap();
+    });
+
+    let state = ProviderState::default();
+    let mut job = AnalysisJob {
+        request_id: "msg-2".into(),
+        input: AnalysisInput::Structured {
+            request: Box::new(request),
+            output_schema: structured_analysis_schema(),
+            image_count: 2,
+        },
+        instructions: "System rules.".into(),
+        retrieval: None,
+        on_retrieval: None,
+        completion: None,
+    };
+
+    {
+        let mut inner = state.inner.lock().await;
+        inner.status.analysis = Some(Analysis {
+            request_id: "msg-2".into(),
+            status: "starting".into(),
+            model: "kimi-k2.5".into(),
+            backend: ActiveProviderKind::OpencodeGo,
+            scoped_to_chat: true,
+            structured: true,
+            ..Analysis::default()
+        });
+    }
+
+    let spec = OpenCodeModelSpec {
+        id: "kimi-k2.5".into(),
+        name: "Kimi".into(),
+        protocol: OpenCodeProtocol::ChatCompletions,
+        endpoint_url: format!("http://{addr}/openai/v1/chat/completions"),
+        context_limit: None,
+        output_limit: None,
+    };
+
+    analyze_opencode_inner(&state, 0, &mut job, &spec, "oc_sk_reason", true)
+        .await
+        .unwrap();
+    server.await.unwrap();
+
+    let inner = state.inner.lock().await;
+    let analysis = inner.status.analysis.as_ref().unwrap();
+    assert_eq!(analysis.status, "completed");
+    assert_eq!(analysis.reasoning, "Analisando saldo. Verificando ferro.");
+    assert_eq!(analysis.text, "Conselho final sobre ferro.");
+}
+
+#[tokio::test]
+async fn anthropic_and_responses_protocols_extract_reasoning_deltas() {
+    let full_json = json!({
+        "schemaVersion": 1,
+        "reply": "Resposta com raciocínio.",
+        "proposals": []
+    })
+    .to_string();
+
+    let cases = [
+        (
+            "anthropic-reasoning",
+            OpenCodeProtocol::Anthropic,
+            "/anthropic/v1/messages",
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n\
+                 event: content_block_delta\n\
+                 data: {}\n\n\
+                 event: content_block_delta\n\
+                 data: {}\n\n\
+                 event: message_stop\n\
+                 data: {}\n\n",
+                json!({"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"Pensando no mercado."}}),
+                json!({"type":"content_block_delta","delta":{"type":"text_delta","text": full_json}}),
+                json!({"type":"message_stop"}),
+            ),
+            "Pensando no mercado.",
+        ),
+        (
+            "responses-reasoning",
+            OpenCodeProtocol::Responses,
+            "/v1/responses",
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n\
+                 data: {}\n\n\
+                 data: {}\n\n\
+                 data: {}\n\n\
+                 data: {}\n\n",
+                json!({"type":"response.reasoning_summary_text.delta","delta":"Resumo do plano. "}),
+                json!({"type":"response.reasoning_text.delta","delta":"Detalhe extra."}),
+                json!({"type":"response.output_text.delta","delta": full_json}),
+                json!({"type":"response.completed"}),
+            ),
+            "Resumo do plano. Detalhe extra.",
+        ),
+    ];
+
+    for (tag, protocol, path, sse, expected_reasoning) in cases {
+        let dir = TempDir::new(tag);
+        let (request, _, _) = sample_request(&dir);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let _ = read_http_request(&mut stream).await;
+            stream.write_all(sse.as_bytes()).await.unwrap();
+        });
+
+        let state = ProviderState::default();
+        let mut job = AnalysisJob {
+            request_id: "msg-2".into(),
+            input: AnalysisInput::Structured {
+                request: Box::new(request),
+                output_schema: structured_analysis_schema(),
+                image_count: 2,
+            },
+            instructions: "System rules.".into(),
+            retrieval: None,
+            on_retrieval: None,
+            completion: None,
+        };
+
+        {
+            let mut inner = state.inner.lock().await;
+            inner.status.analysis = Some(Analysis {
+                request_id: "msg-2".into(),
+                status: "starting".into(),
+                model: "test-model".into(),
+                backend: ActiveProviderKind::OpencodeGo,
+                scoped_to_chat: true,
+                structured: true,
+                ..Analysis::default()
+            });
+        }
+
+        let spec = OpenCodeModelSpec {
+            id: "test-model".into(),
+            name: "Test Model".into(),
+            protocol,
+            endpoint_url: format!("http://{addr}{path}"),
+            context_limit: None,
+            output_limit: None,
+        };
+
+        analyze_opencode_inner(&state, 0, &mut job, &spec, "oc_sk_reason", true)
+            .await
+            .unwrap();
+        server.await.unwrap();
+
+        let inner = state.inner.lock().await;
+        let analysis = inner.status.analysis.as_ref().unwrap();
+        assert_eq!(analysis.status, "completed");
+        assert_eq!(analysis.reasoning, expected_reasoning);
+        assert_eq!(analysis.text, "Resposta com raciocínio.");
+    }
+}
+
+#[tokio::test]
+async fn reasoning_stream_caps_at_max_reasoning_bytes_without_failing_response() {
+    let dir = TempDir::new("reasoning-cap");
+    let (request, _, _) = sample_request(&dir);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let _ = read_http_request(&mut stream).await;
+
+        let oversized_reasoning = "é".repeat(MAX_REASONING_BYTES);
+        let full_json = json!({
+            "schemaVersion": 1,
+            "reply": "Resposta concluída normalmente.",
+            "proposals": []
+        })
+        .to_string();
+
+        let sse = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n\
+             data: {}\n\n\
+             data: {}\n\n\
+             data: {}\n\n\
+             data: [DONE]\n\n",
+            json!({"choices":[{"delta":{"reasoning_content": oversized_reasoning}}]}),
+            json!({"choices":[{"delta":{"content": full_json}}]}),
+            json!({"choices":[{"delta":{},"finish_reason":"stop"}]}),
+        );
+        stream.write_all(sse.as_bytes()).await.unwrap();
+    });
+
+    let state = ProviderState::default();
+    let mut job = AnalysisJob {
+        request_id: "msg-2".into(),
+        input: AnalysisInput::Structured {
+            request: Box::new(request),
+            output_schema: structured_analysis_schema(),
+            image_count: 2,
+        },
+        instructions: "System rules.".into(),
+        retrieval: None,
+        on_retrieval: None,
+        completion: None,
+    };
+
+    {
+        let mut inner = state.inner.lock().await;
+        inner.status.analysis = Some(Analysis {
+            request_id: "msg-2".into(),
+            status: "starting".into(),
+            model: "kimi-k2.5".into(),
+            backend: ActiveProviderKind::OpencodeGo,
+            scoped_to_chat: true,
+            structured: true,
+            ..Analysis::default()
+        });
+    }
+
+    let spec = OpenCodeModelSpec {
+        id: "kimi-k2.5".into(),
+        name: "Kimi".into(),
+        protocol: OpenCodeProtocol::ChatCompletions,
+        endpoint_url: format!("http://{addr}/openai/v1/chat/completions"),
+        context_limit: None,
+        output_limit: None,
+    };
+
+    analyze_opencode_inner(&state, 0, &mut job, &spec, "oc_sk_cap", true)
+        .await
+        .unwrap();
+    server.await.unwrap();
+
+    let inner = state.inner.lock().await;
+    let analysis = inner.status.analysis.as_ref().unwrap();
+    assert_eq!(analysis.status, "completed");
+    assert_eq!(analysis.text, "Resposta concluída normalmente.");
+    assert!(analysis.reasoning.len() <= MAX_REASONING_BYTES);
+    assert!(analysis.reasoning.len() >= MAX_REASONING_BYTES - 2);
+}
+
+#[tokio::test]
+async fn google_protocol_sends_include_thoughts_and_parses_thought_and_finish_chunks() {
+    let dir = TempDir::new("google-thoughts");
+    let (request, _, cur_bytes) = sample_request(&dir);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let captured = Arc::new(Mutex::new((String::new(), String::new())));
+    let captured_clone = captured.clone();
+
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let (headers, body) = read_http_request(&mut stream).await;
+        *captured_clone.lock().unwrap() = (headers, body);
+
+        let full_json = json!({
+            "schemaVersion": 1,
+            "reply": "Resposta via protocolo Google.",
+            "proposals": []
+        })
+        .to_string();
+        let split = full_json.floor_char_boundary(full_json.len() / 2);
+        let part1 = &full_json[..split];
+        let part2 = &full_json[split..];
+
+        let sse = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n\
+             data: {}\n\n\
+             data: {}\n\n\
+             data: {}\n\n",
+            json!({
+                "candidates": [{
+                    "content": {
+                        "role": "model",
+                        "parts": [{ "text": "Resumo do pensamento.", "thought": true }]
+                    }
+                }]
+            }),
+            json!({
+                "candidates": [{
+                    "content": {
+                        "role": "model",
+                        "parts": [{ "text": part1 }]
+                    }
+                }]
+            }),
+            json!({
+                "candidates": [{
+                    "content": {
+                        "role": "model",
+                        "parts": [{ "text": part2 }]
+                    },
+                    "finishReason": "STOP"
+                }]
+            }),
+        );
+        stream.write_all(sse.as_bytes()).await.unwrap();
+    });
+
+    let state = ProviderState::default();
+    let mut job = AnalysisJob {
+        request_id: "msg-2".into(),
+        input: AnalysisInput::Structured {
+            request: Box::new(request),
+            output_schema: structured_analysis_schema(),
+            image_count: 2,
+        },
+        instructions: "System rules.".into(),
+        retrieval: None,
+        on_retrieval: None,
+        completion: None,
+    };
+
+    {
+        let mut inner = state.inner.lock().await;
+        inner.status.analysis = Some(Analysis {
+            request_id: "msg-2".into(),
+            status: "starting".into(),
+            model: "gemini-4-argon".into(),
+            backend: ActiveProviderKind::OpencodeGo,
+            scoped_to_chat: true,
+            structured: true,
+            ..Analysis::default()
+        });
+    }
+
+    let spec = OpenCodeModelSpec {
+        id: "gemini-4-argon".into(),
+        name: "Gemini 4 Argon".into(),
+        protocol: OpenCodeProtocol::Google,
+        endpoint_url: format!(
+            "http://{addr}/google/v1beta/models/gemini-4-argon:streamGenerateContent?alt=sse"
+        ),
+        context_limit: Some(128_000),
+        output_limit: Some(8_192),
+    };
+
+    analyze_opencode_inner(&state, 0, &mut job, &spec, "oc_sk_google", true)
+        .await
+        .unwrap();
+    server.await.unwrap();
+
+    let (raw_headers, raw_body) = captured.lock().unwrap().clone();
+    let lower_headers = raw_headers.to_ascii_lowercase();
+    assert!(lower_headers.contains("authorization: bearer oc_sk_google"));
+    assert!(lower_headers.contains("x-goog-api-key: oc_sk_google"));
+
+    let body_json: Value = serde_json::from_str(&raw_body).unwrap();
+    assert_eq!(
+        body_json["generationConfig"]["thinkingConfig"]["includeThoughts"],
+        true
+    );
+    assert!(
+        body_json["systemInstruction"]["parts"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("System rules.")
+    );
+    assert_eq!(
+        body_json["contents"][2]["parts"][1]["inlineData"]["data"],
+        STANDARD.encode(&cur_bytes)
+    );
+
+    let inner = state.inner.lock().await;
+    let analysis = inner.status.analysis.as_ref().unwrap();
+    assert_eq!(analysis.status, "completed");
+    assert_eq!(analysis.reasoning, "Resumo do pensamento.");
+    assert_eq!(analysis.text, "Resposta via protocolo Google.");
 }

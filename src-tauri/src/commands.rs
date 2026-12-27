@@ -363,6 +363,7 @@ pub async fn chat_analysis_status(
         result.status = progress.status;
         result.detail = progress.message;
         result.text = progress.text;
+        result.reasoning = progress.reasoning;
         result.retrieval_status = progress.retrieval_status;
         result.retrieval_detail = progress.retrieval_detail;
         result.retrieval_snapshot_id = progress.retrieval_snapshot_id;
