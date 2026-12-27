@@ -240,6 +240,13 @@ async fn catalog_filters_text_only_models_and_parses_limits_and_protocols() {
                     "api": { "protocol": "anthropic", "url": format!("{server_base}/anthropic") }
                 },
                 {
+                    "id": "gemini-4-argon",
+                    "name": "Gemini 4 Argon",
+                    "modalities": { "input": ["text", "image"], "output": ["text"] },
+                    "limit": { "context": 128000, "output": 8192 },
+                    "api": { "npm": "@ai-sdk/google", "url": format!("{server_base}/google/v1beta") }
+                },
+                {
                     "id": "untrusted-model",
                     "name": "Untrusted Host",
                     "modalities": { "input": ["text", "image"], "output": ["text"] },
@@ -267,7 +274,7 @@ async fn catalog_filters_text_only_models_and_parses_limits_and_protocols() {
     assert!(headers.contains("authorization: bearer oc_sk_test_key"));
     assert!(headers.contains("user-agent: coplayer/"));
 
-    assert_eq!(models.len(), 2);
+    assert_eq!(models.len(), 3);
     assert_eq!(models[0].id, "kimi-k2.5");
     assert_eq!(models[0].protocol, OpenCodeProtocol::ChatCompletions);
     assert_eq!(
@@ -282,6 +289,13 @@ async fn catalog_filters_text_only_models_and_parses_limits_and_protocols() {
     assert_eq!(
         models[1].endpoint_url,
         format!("{base_url}/anthropic/v1/messages")
+    );
+
+    assert_eq!(models[2].id, "gemini-4-argon");
+    assert_eq!(models[2].protocol, OpenCodeProtocol::Google);
+    assert_eq!(
+        models[2].endpoint_url,
+        format!("{base_url}/google/v1beta/models/gemini-4-argon:streamGenerateContent?alt=sse")
     );
 }
 
@@ -946,4 +960,133 @@ async fn reasoning_stream_caps_at_max_reasoning_bytes_without_failing_response()
     assert_eq!(analysis.text, "Resposta concluída normalmente.");
     assert!(analysis.reasoning.len() <= MAX_REASONING_BYTES);
     assert!(analysis.reasoning.len() >= MAX_REASONING_BYTES - 2);
+}
+
+#[tokio::test]
+async fn google_protocol_sends_include_thoughts_and_parses_thought_and_finish_chunks() {
+    let dir = TempDir::new("google-thoughts");
+    let (request, _, cur_bytes) = sample_request(&dir);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let captured = Arc::new(Mutex::new((String::new(), String::new())));
+    let captured_clone = captured.clone();
+
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let (headers, body) = read_http_request(&mut stream).await;
+        *captured_clone.lock().unwrap() = (headers, body);
+
+        let full_json = json!({
+            "schemaVersion": 1,
+            "reply": "Resposta via protocolo Google.",
+            "proposals": []
+        })
+        .to_string();
+        let split = full_json.floor_char_boundary(full_json.len() / 2);
+        let part1 = &full_json[..split];
+        let part2 = &full_json[split..];
+
+        let sse = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n\
+             data: {}\n\n\
+             data: {}\n\n\
+             data: {}\n\n",
+            json!({
+                "candidates": [{
+                    "content": {
+                        "role": "model",
+                        "parts": [{ "text": "Resumo do pensamento.", "thought": true }]
+                    }
+                }]
+            }),
+            json!({
+                "candidates": [{
+                    "content": {
+                        "role": "model",
+                        "parts": [{ "text": part1 }]
+                    }
+                }]
+            }),
+            json!({
+                "candidates": [{
+                    "content": {
+                        "role": "model",
+                        "parts": [{ "text": part2 }]
+                    },
+                    "finishReason": "STOP"
+                }]
+            }),
+        );
+        stream.write_all(sse.as_bytes()).await.unwrap();
+    });
+
+    let state = ProviderState::default();
+    let mut job = AnalysisJob {
+        request_id: "msg-2".into(),
+        input: AnalysisInput::Structured {
+            request: Box::new(request),
+            output_schema: structured_analysis_schema(),
+            image_count: 2,
+        },
+        instructions: "System rules.".into(),
+        retrieval: None,
+        on_retrieval: None,
+        completion: None,
+    };
+
+    {
+        let mut inner = state.inner.lock().await;
+        inner.status.analysis = Some(Analysis {
+            request_id: "msg-2".into(),
+            status: "starting".into(),
+            model: "gemini-4-argon".into(),
+            backend: ActiveProviderKind::OpencodeGo,
+            scoped_to_chat: true,
+            structured: true,
+            ..Analysis::default()
+        });
+    }
+
+    let spec = OpenCodeModelSpec {
+        id: "gemini-4-argon".into(),
+        name: "Gemini 4 Argon".into(),
+        protocol: OpenCodeProtocol::Google,
+        endpoint_url: format!(
+            "http://{addr}/google/v1beta/models/gemini-4-argon:streamGenerateContent?alt=sse"
+        ),
+        context_limit: Some(128_000),
+        output_limit: Some(8_192),
+    };
+
+    analyze_opencode_inner(&state, 0, &mut job, &spec, "oc_sk_google", true)
+        .await
+        .unwrap();
+    server.await.unwrap();
+
+    let (raw_headers, raw_body) = captured.lock().unwrap().clone();
+    let lower_headers = raw_headers.to_ascii_lowercase();
+    assert!(lower_headers.contains("authorization: bearer oc_sk_google"));
+    assert!(lower_headers.contains("x-goog-api-key: oc_sk_google"));
+
+    let body_json: Value = serde_json::from_str(&raw_body).unwrap();
+    assert_eq!(
+        body_json["generationConfig"]["thinkingConfig"]["includeThoughts"],
+        true
+    );
+    assert!(
+        body_json["systemInstruction"]["parts"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("System rules.")
+    );
+    assert_eq!(
+        body_json["contents"][2]["parts"][1]["inlineData"]["data"],
+        STANDARD.encode(&cur_bytes)
+    );
+
+    let inner = state.inner.lock().await;
+    let analysis = inner.status.analysis.as_ref().unwrap();
+    assert_eq!(analysis.status, "completed");
+    assert_eq!(analysis.reasoning, "Resumo do pensamento.");
+    assert_eq!(analysis.text, "Resposta via protocolo Google.");
 }
