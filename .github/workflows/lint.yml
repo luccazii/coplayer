@@ -1,9 +1,20 @@
 name: JavaScript lint
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('JavaScript lint ({0})', inputs.platform) || github.event.issue.title }}
 
 on:
   issue_comment:
     types: [created]
   workflow_dispatch:
+    inputs:
+      platform:
+        description: Target platform
+        type: choice
+        required: true
+        default: linux
+        options:
+          - linux
+          - macos
+          - windows
 
 permissions:
   contents: read
@@ -21,17 +32,9 @@ jobs:
         )
       )
     concurrency:
-      group: lint-${{ github.event.issue.number || github.ref }}
+      group: lint-${{ github.event.issue.number || github.ref }}-${{ inputs.platform || 'linux' }}
       cancel-in-progress: true
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event_name == 'issue_comment' && format('refs/pull/{0}/head', github.event.issue.number) || '' }}
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      - run: npm ci
-      - run: npm run lint
+    uses: ./.github/workflows/desktop-command.yml
+    with:
+      platform: ${{ inputs.platform || 'linux' }}
+      command: lint

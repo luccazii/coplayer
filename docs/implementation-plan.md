@@ -421,6 +421,13 @@ Testes automatizados focam regras e contratos; simuladores servem a cenários de
 - The side panels, collapsed tabs, response card, history, composer and composer menus use the same 96% dark background. The overlay stage remains transparent on macOS and Windows.
 - Frontend build, lint, Rust checks and 57 overlay tests passed. An isolated macOS debug bundle with a synthetic campaign confirmed the same computed background across ten states in WKWebView, including composer focus, panel collapse, history and both composer menus. Visual behavior over a running game has yet to be checked.
 
+### Command-specific desktop CI
+
+- Scope credential source variants and shortcut persistence methods to the targets that use them. Keep the shortcut migration and persistence test available on all platforms.
+- Keep `/ci` as the entry point for the full platform suites and add `/ci-macos`, `/ci-linux`, and `/ci-windows` for individual suites. Add manual lint, frontend build, Rust checks, Rust tests, and desktop build workflows with a platform selector. The suites and individual workflows share the same runner setup and commands.
+- Local macOS verification passed actionlint, JavaScript lint, the frontend build, Rust formatting and Clippy, all 115 Rust tests, and desktop bundle verification. The archived app retained its signature after extraction.
+- The [Windows suite](https://github.com/luccazii/coplayer/actions/runs/52042058498) and [Linux suite](https://github.com/luccazii/coplayer/actions/runs/52042057213) ran commit `65bd538` from the pull request branch. Both passed the frontend build, Clippy, and Rust tests. The runs also track the NSIS and AppImage packages.
+
 ## Evolução após o MVP
 
 1. Ramificações e retenção dinâmica conforme [roadmap](roadmap.md), fechando relevância e exclusão antes de implementar.

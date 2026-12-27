@@ -402,6 +402,7 @@ impl Store {
         })
     }
 
+    #[cfg(any(test, target_os = "macos", target_os = "windows"))]
     pub fn capture_shortcut(&self) -> Result<Option<String>, String> {
         self.connection
             .query_row(
@@ -415,6 +416,7 @@ impl Store {
             .map(|value| value.filter(|shortcut| !shortcut.is_empty()))
     }
 
+    #[cfg(any(test, target_os = "macos", target_os = "windows"))]
     pub fn save_capture_shortcut(&mut self, shortcut: Option<&str>) -> Result<(), String> {
         self.connection
             .execute(

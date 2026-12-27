@@ -28,6 +28,7 @@ pub struct KnowledgeSettings {
 #[serde(rename_all = "snake_case")]
 pub enum TokenSource {
     Env,
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     Keychain,
     None,
 }
