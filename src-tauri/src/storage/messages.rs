@@ -539,7 +539,7 @@ impl Store {
                 observed_at_ms: created_at_ms,
                 configuration_id: configuration.id.clone(),
                 chat_id: chat_id.to_owned(),
-                message_id: message_id.clone(),
+                message_id: Some(message_id.clone()),
                 player_text: Some(text.to_owned()),
             },
         );
@@ -551,7 +551,7 @@ impl Store {
                     observed_at_ms: img.created_at_ms,
                     configuration_id: configuration.id.clone(),
                     chat_id: chat_id.to_owned(),
-                    message_id: message_id.clone(),
+                    message_id: Some(message_id.clone()),
                     player_text: None,
                 },
             );
@@ -564,7 +564,7 @@ impl Store {
                     observed_at_ms: ex.created_at_ms,
                     configuration_id: ex.configuration.id.clone(),
                     chat_id: chat_id.to_owned(),
-                    message_id: ex.message_id.clone(),
+                    message_id: Some(ex.message_id.clone()),
                     player_text: Some(ex.player_text.clone()),
                 },
             );
@@ -576,7 +576,7 @@ impl Store {
                         observed_at_ms: img.created_at_ms,
                         configuration_id: ex.configuration.id.clone(),
                         chat_id: chat_id.to_owned(),
-                        message_id: ex.message_id.clone(),
+                        message_id: Some(ex.message_id.clone()),
                         player_text: None,
                     },
                 );

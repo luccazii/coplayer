@@ -69,7 +69,7 @@ export interface MemoryRecordView {
 export interface PendingConfirmationView {
   id: string;
   chatId: string;
-  messageId: string;
+  messageId: string | null;
   concept: string;
   key: string;
   label: string;
@@ -110,8 +110,6 @@ export interface CampaignMemoryView {
 
 export interface CampaignMemoryUpdatedEvent {
   campaignId: string;
-  chatId: string;
-  messageId: string;
 }
 
 export interface Workspace {

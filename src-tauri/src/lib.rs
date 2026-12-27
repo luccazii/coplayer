@@ -2,6 +2,8 @@ mod campaign;
 mod commands;
 mod game;
 mod knowledge;
+#[cfg(target_os = "macos")]
+mod mcp;
 mod memory;
 mod platform;
 mod provider;
@@ -17,6 +19,9 @@ pub fn run() {
             app.manage(storage::StorageState(std::sync::Mutex::new(
                 storage::Store::open(&root)?,
             )));
+
+            #[cfg(target_os = "macos")]
+            app.manage(mcp::start(app.handle().clone(), &root.join("mcp")));
 
             platform::setup(app.handle())?;
             provider::runtime::spawn_auto_start(app.handle().clone());
@@ -35,6 +40,8 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            #[cfg(target_os = "macos")]
+            mcp::mcp_settings,
             commands::get_app_info,
             commands::app_quit,
             commands::game_catalog,
