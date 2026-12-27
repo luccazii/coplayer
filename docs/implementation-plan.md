@@ -101,6 +101,11 @@ Testes automatizados focam regras e contratos; simuladores servem a cenários de
 - **Security:** The pipe name uses a random 128-bit identifier stored in the private app data directory (`mcp/pipe-id`). Its DACL grants access only to the current user SID. The first instance is created with `FILE_FLAG_FIRST_PIPE_INSTANCE` and remote clients are rejected. Because the pipe namespace is shared by all accounts, the random name prevents another account from creating the pipe first and impersonating Coplayer.
 - **Verification:** macOS `npm run check:rust`, `npm run test:rust`, `npm run lint`, `npm run build` and `npm run test:overlay` passed. The protocol test now uses an in-memory duplex stream, so it also runs on Windows. Windows-only tests cover the persisted pipe identifier, the current-user pipe round trip, duplicate-instance rejection and the missing-app error. These tests and the Windows build were not run locally. They require the Windows CI workflow (`/ci`). On-device validation with ChatGPT Desktop and Claude Desktop is listed in `docs/windows-proof.md` and remains pending.
 
+### Client-specific local MCP setup prompts
+
+- The settings tab offers separate prompts for ChatGPT, Claude, and other stdio clients on macOS and Windows. Each prompt uses the catalog, extension, or stdio command from `mcp_settings` and supports independent editing, copying, and restoration. An existing edit to the original shared prompt remains available through a copy button.
+- The frontend build, lint, Rust checks, 115 Rust tests, 58 overlay tests, and 7 Markdown tests passed on macOS. The overlay tests cover client-specific prompts on both platforms, saved edits, copying, and restoration. A native macOS debug bundle displayed the three prompts with paths from its isolated profile. On-device Windows validation and installation in the external clients remain pending.
+
 ### Custom capture shortcut (2026-12-26)
 
 - **Scope:** Settings → Captura e overlay now lets the player record a custom global shortcut for taking screenshots, cancel with Esc, validate the combination, and restore the default (`⌘⇧9` on macOS, `Ctrl+Shift+9` on Windows). The panel shortcut and combinations without Ctrl/⌘/Alt remain rejected.
