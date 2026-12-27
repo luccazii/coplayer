@@ -1,9 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import type { Attachment } from "../../lib/attachments";
-import type { ActiveProviderKind } from "../../lib/provider";
+import type {
+  ActiveProviderKind,
+  OpenCodeGoStatus,
+  ProviderStatus,
+} from "../../lib/provider";
 import { readClipboardText } from "../../lib/clipboard";
 import { insertComposerText, MAX_COMPOSER_LENGTH } from "../../lib/composerText";
+import ModelProviderSelector from "./ModelProviderSelector.vue";
 import OverlayIcons from "./OverlayIcons.vue";
 
 const CONTEXT_MENU_WIDTH = 128;
@@ -22,6 +27,10 @@ interface Props {
   canSend: boolean;
   activeProvider?: ActiveProviderKind;
   providerStarting?: boolean;
+  provider?: ProviderStatus | null;
+  opencodeGo?: OpenCodeGoStatus | null;
+  model?: string;
+  providerBusy?: boolean;
 }
 
 const props = defineProps<Props>();
@@ -34,6 +43,10 @@ const emit = defineEmits<{
   save: [];
   submitLocal: [];
   send: [];
+  selectProvider: [provider: ActiveProviderKind];
+  selectProviderModel: [provider: ActiveProviderKind, model: string];
+  refreshModels: [];
+  configureProvider: [provider: ActiveProviderKind];
 }>();
 
 const input = ref<HTMLTextAreaElement | null>(null);
@@ -292,6 +305,19 @@ onUnmounted(() => {
     >
       Local
     </button>
+
+    <ModelProviderSelector
+      :desktop="desktop"
+      :disabled="busy || !activeChat || !!providerBusy"
+      :active-provider="activeProvider ?? 'chatgpt'"
+      :provider="provider ?? null"
+      :opencode-go="opencodeGo ?? null"
+      :model="model ?? ''"
+      @select="(providerKind, modelId) => emit('selectProviderModel', providerKind, modelId)"
+      @select-provider="(providerKind) => emit('selectProvider', providerKind)"
+      @refresh="emit('refreshModels')"
+      @configure="(providerKind) => emit('configureProvider', providerKind)"
+    />
 
     <button
       type="button"

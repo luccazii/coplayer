@@ -10,7 +10,9 @@ import {
 import { createOverlayRefresh } from "../lib/overlayRefresh";
 import {
   chatProviderStatus,
+  opencodeGoRefreshModels,
   opencodeGoSetModel,
+  providerSetActive,
   providerStatus,
   type ActiveProviderKind,
   type ChatProviderStatus,
@@ -114,6 +116,57 @@ export function useOverlayProvider(
     if (!disposed) applyChatProvider(updated);
   }
 
+  async function selectProvider(nextProvider: ActiveProviderKind) {
+    if (activeProvider.value === nextProvider) return;
+
+    if (!props.desktop) {
+      activeProvider.value = nextProvider;
+      return;
+    }
+
+    const updated = await providerSetActive(nextProvider);
+    if (!disposed) applyChatProvider(updated);
+  }
+
+  async function selectProviderModel(
+    nextProvider: ActiveProviderKind,
+    nextModel: string,
+  ) {
+    if (!nextModel) return;
+
+    if (!props.desktop) {
+      activeProvider.value = nextProvider;
+      model.value = nextModel;
+      return;
+    }
+
+    if (activeProvider.value !== nextProvider) {
+      const updated = await providerSetActive(nextProvider);
+      if (disposed) return;
+
+      applyChatProvider(updated);
+    }
+
+    model.value = nextModel;
+    if (nextProvider !== "opencode_go") return;
+
+    const updated = await opencodeGoSetModel(nextModel);
+    if (!disposed) applyChatProvider(updated);
+  }
+
+  async function refreshModels() {
+    if (!props.desktop) return;
+
+    if (opencodeGo.value?.keyConfigured) {
+      const updated = await opencodeGoRefreshModels();
+      if (!disposed) applyChatProvider(updated);
+      return;
+    }
+
+    const status = await fetchChatStatus();
+    if (!disposed) applyChatProvider(status);
+  }
+
   async function refreshOriginatingCampaign(campaignId: string) {
     if (!applyWorkspace || workspace.value?.campaignId !== campaignId) return;
 
@@ -200,6 +253,9 @@ export function useOverlayProvider(
     providerStarting,
     model,
     selectModel,
+    selectProvider,
+    selectProviderModel,
+    refreshModels,
     canSend,
     activeModelName,
     activeAnalysisMessage,

@@ -390,6 +390,13 @@ Testes automatizados focam regras e contratos; simuladores servem a cenários de
 - **Verification:** automated checks (`npm run check`, `npm run build`, `npm run test:rust`, `npm run test:overlay`, `node --test scripts/test-markdown.mjs`, and `npm run build:desktop`) verify SQLite v8 -> v9 migration, isolated credential storage, local mock-server catalog filtering, OpenAI/Anthropic SSE streaming, Base64 image encoding, fenced JSON parsing, mid-stream cancellation, HTTP 401/429 error mapping, and mounted overlay provider switching/sending/cancelling.
 - **Remaining:** live player validation in the native app with an active `oc_sk_...` subscription key on real Victoria 3 screenshots remains pending to evaluate model visual acuity across OpenCode Go models. Open MVP subphases remain unchanged.
 
+### Model and provider selector next to the chat
+
+- **Objective:** add a combined model and provider selector beside the campaign chat composer so the player can switch between OpenAI / ChatGPT and OpenCode Go models without opening settings.
+- **Implementation:** added `ModelProviderSelector.vue` in the composer bar with the active provider logo and model name. Its popover lists both providers with connection state, their available models, the active selection checkmark, a catalog refresh action, and a configuration shortcut for unavailable providers. Selecting a model from another provider switches the active provider first and persists the OpenCode Go model through `opencode_go_set_model`. `useOverlayProvider` now exposes `selectProvider`, `selectProviderModel`, and `refreshModels`; `CompactOverlay.vue` and `MessageComposer.vue` forward the state and events. `Escape` closes the popover before hiding the overlay and outside clicks dismiss it. Brand icons were downloaded from `https://openai.com/favicon.svg` and `https://cdn.simpleicons.org/opencode/ffffff` and stored as local SVG assets under `src/assets/providers/`.
+- **Verification:** `npm run lint`, `npm run build`, `npm run check:rust`, `npm run test:rust` (**113 tests**), `npm run test:overlay` (**57 tests**, including provider/model switching, catalog refresh, configuration shortcut, icons, and `Escape` ownership), `node --test scripts/test-markdown.mjs` (**7 tests**), and `git diff --check` passed.
+- **Remaining:** interactive native inspection of the popover layout and provider switching with live subscriptions remains pending. Reasoning-effort submenus are not included because the current provider contracts do not expose that option.
+
 ## Evolução após o MVP
 
 1. Ramificações e retenção dinâmica conforme [roadmap](roadmap.md), fechando relevância e exclusão antes de implementar.
