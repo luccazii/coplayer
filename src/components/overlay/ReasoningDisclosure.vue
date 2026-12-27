@@ -1,30 +1,57 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
 
 interface Props {
   reasoning: string;
   active: boolean;
   hasReply: boolean;
+  elapsedSeconds?: number;
 }
 
 const props = defineProps<Props>();
 
+const isOpen = ref(false);
 const thinking = computed(() => props.active && !props.hasReply);
 const summaryLabel = computed(() => (thinking.value ? "Pensando…" : "Raciocínio"));
+const showElapsed = computed(() => props.active && (props.elapsedSeconds ?? 0) > 0);
+const previewText = computed(() => {
+  const lines = props.reasoning
+    .trim()
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  return lines.slice(-3).join("\n");
+});
+
+function onToggle(event: Event) {
+  isOpen.value = (event.target as HTMLDetailsElement).open;
+}
 </script>
 
 <template>
-  <details class="reasoning-disclosure">
-    <summary class="reasoning-summary">
-      <span
-        v-if="thinking"
-        class="reasoning-dot"
-        aria-hidden="true"
-      ></span>
-      <span class="reasoning-label">{{ summaryLabel }}</span>
-    </summary>
-    <div class="reasoning-body">{{ reasoning }}</div>
-  </details>
+  <div class="reasoning-disclosure">
+    <details class="reasoning-details" @toggle="onToggle">
+      <summary class="reasoning-summary">
+        <span
+          v-if="thinking"
+          class="reasoning-dot"
+          aria-hidden="true"
+        ></span>
+        <span class="reasoning-label">{{ summaryLabel }}</span>
+        <span v-if="showElapsed" class="reasoning-elapsed">
+          · {{ elapsedSeconds }}s
+        </span>
+      </summary>
+      <div class="reasoning-body">{{ reasoning }}</div>
+    </details>
+    <div
+      v-if="thinking && !isOpen && previewText"
+      class="reasoning-preview"
+    >
+      {{ previewText }}
+    </div>
+  </div>
 </template>
 
 <style scoped>
@@ -55,11 +82,15 @@ const summaryLabel = computed(() => (thinking.value ? "Pensando…" : "Raciocín
   color: #7c9099;
   transition: transform 0.15s ease;
 }
-.reasoning-disclosure[open] > .reasoning-summary::after {
+.reasoning-details[open] > .reasoning-summary::after {
   transform: rotate(90deg);
 }
 .reasoning-summary:hover {
   color: #cbd5dc;
+}
+.reasoning-elapsed {
+  font-variant-numeric: tabular-nums;
+  color: #8da1ab;
 }
 .reasoning-dot {
   width: 6px;
@@ -78,6 +109,25 @@ const summaryLabel = computed(() => (thinking.value ? "Pensando…" : "Raciocín
     opacity: 1;
     transform: scale(1.1);
   }
+}
+@media (prefers-reduced-motion: reduce) {
+  .reasoning-dot {
+    animation: none;
+    opacity: 0.85;
+  }
+}
+.reasoning-preview {
+  padding: 5px 10px 7px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  font-size: 11px;
+  line-height: 1.4;
+  color: #8da1ab;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 .reasoning-body {
   padding: 6px 10px 8px;

@@ -186,6 +186,7 @@ const cardCautionNote = computed(() => {
           :reasoning="message.analysis.reasoning"
           :active="!!activeAnalysisMessage"
           :has-reply="!!displayedText.trim()"
+          :elapsed-seconds="elapsedSeconds"
         />
         <MarkdownContent
           v-if="displayedText.trim()"
