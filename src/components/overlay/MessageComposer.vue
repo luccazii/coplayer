@@ -359,7 +359,7 @@ onUnmounted(() => {
   padding: 8px 10px;
   border-radius: 16px;
   border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(14, 20, 23, 0.9);
+  background: var(--overlay-surface-background);
   backdrop-filter: blur(22px) saturate(1.15);
   -webkit-backdrop-filter: blur(22px) saturate(1.15);
   box-shadow:
@@ -510,7 +510,7 @@ onUnmounted(() => {
   padding: 4px;
   border-radius: 10px;
   border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(14, 20, 23, 0.96);
+  background: var(--overlay-surface-background);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);

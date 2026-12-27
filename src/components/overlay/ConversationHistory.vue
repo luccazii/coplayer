@@ -245,7 +245,6 @@ watch(
   flex-direction: column;
   max-height: min(64vh, 580px);
   padding: 14px 16px;
-  background: rgba(14, 20, 23, 0.9);
   user-select: text;
 }
 .thread-banner {

@@ -1,8 +1,12 @@
+:root {
+  --overlay-surface-background: rgba(14, 20, 23, 0.96);
+}
+
 /* Shared frosted dark glass (PR #23) */
 .overlay-stage .glass-panel {
   border-radius: 20px;
   border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(14, 20, 23, 0.82);
+  background: var(--overlay-surface-background);
   backdrop-filter: blur(22px) saturate(1.15);
   -webkit-backdrop-filter: blur(22px) saturate(1.15);
   box-shadow:
@@ -104,7 +108,7 @@
   gap: 6px;
   padding: 10px 8px;
   border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(14, 20, 23, 0.84);
+  background: var(--overlay-surface-background);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
   color: #38bdf8;
