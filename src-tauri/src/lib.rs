@@ -2,7 +2,7 @@ mod campaign;
 mod commands;
 mod game;
 mod knowledge;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 mod mcp;
 mod memory;
 mod platform;
@@ -11,6 +11,11 @@ mod storage;
 use tauri::Manager;
 
 pub fn run() {
+    #[cfg(target_os = "windows")]
+    if let Some(code) = mcp::bridge_from_args() {
+        std::process::exit(code);
+    }
+
     tauri::Builder::default()
         .manage(platform::PlatformState::default())
         .manage(provider::ProviderState::default())
@@ -20,7 +25,7 @@ pub fn run() {
                 storage::Store::open(&root)?,
             )));
 
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             app.manage(mcp::start(app.handle().clone(), &root.join("mcp")));
 
             platform::setup(app.handle())?;
@@ -40,7 +45,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             mcp::mcp_settings,
             commands::get_app_info,
             commands::app_quit,

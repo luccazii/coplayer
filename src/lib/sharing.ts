@@ -1,9 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
 
+export interface McpStdio {
+  command: string;
+  args: string[];
+}
+
 interface McpSettings {
-  socket: string;
+  endpoint: string;
+  stdio: McpStdio;
   catalog: string;
-  extension: string;
+  extension: string | null;
 }
 
 export function getMcpSettings() {
