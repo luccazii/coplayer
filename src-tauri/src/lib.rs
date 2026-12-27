@@ -47,6 +47,12 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             mcp::mcp_settings,
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            mcp::mcp_preferences,
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            mcp::mcp_save_policy,
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            mcp::mcp_undo,
             commands::get_app_info,
             commands::app_quit,
             commands::game_catalog,

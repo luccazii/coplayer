@@ -110,3 +110,44 @@ async fn accept(listener: tokio::net::UnixListener, app: AppHandle) {
 pub fn mcp_settings(server: State<'_, Server>) -> Result<Settings, String> {
     server.0.clone()
 }
+
+use crate::storage::updates::Policy;
+
+#[tauri::command]
+pub fn mcp_preferences(storage: State<'_, StorageState>) -> Result<serde_json::Value, String> {
+    let store = storage
+        .0
+        .lock()
+        .map_err(|_| "Armazenamento indisponível.")?;
+
+    Ok(serde_json::json!({"policy":store.mcp_policy()?,"history":store.mcp_history()?}))
+}
+
+#[tauri::command]
+pub fn mcp_save_policy(storage: State<'_, StorageState>, policy: Policy) -> Result<(), String> {
+    storage
+        .0
+        .lock()
+        .map_err(|_| "Armazenamento indisponível.")?
+        .save_mcp_policy(policy)
+}
+
+#[tauri::command]
+pub fn mcp_undo(
+    app: AppHandle,
+    storage: State<'_, StorageState>,
+    campaign_id: String,
+    id: String,
+) -> Result<(), String> {
+    storage
+        .0
+        .lock()
+        .map_err(|_| "Armazenamento indisponível.")?
+        .undo_mcp_change(&campaign_id, &id)?;
+    let _ = app.emit(
+        "campaign-memory-updated",
+        serde_json::json!({"campaignId":campaign_id}),
+    );
+
+    Ok(())
+}

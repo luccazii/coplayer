@@ -1348,7 +1348,7 @@ test("MCP settings show and remember a separate setup prompt for each client", a
   for (const [client, path] of Object.entries(clientPaths)) {
     await selectMcpClient(ui, client);
     assert.deepEqual(Object.values(paths).filter((candidate) => prompt.value.includes(candidate)), [path]);
-    for (const tool of ["list_campaigns", "campaign_context", "propose_capture_memory"]) {
+    for (const tool of ["list_campaigns", "campaign_context", "propose_capture_memory", "update_campaign_memory", "resolve_campaign_confirmation", "propose_campaign_configuration", "in_game_date", "captureGuidance"]) {
       assert.ok(prompt.value.includes(tool));
     }
 
@@ -1915,4 +1915,37 @@ test("model selector configures an unavailable provider and keeps its menu acces
 
   assert.equal(activeProvider, "opencode_go");
   assert.ok(ui.get(".settings-dialog").open);
+});
+
+test("MCP automatic updates save immediately and undo targets the displayed campaign", async (t) => {
+  const policy = { automatic: false, activeOnly: false };
+  const entry = { id: "entry", campaignId: "brazil", label: "Paz", source: "player_statement", current: true, at: 1 };
+  let saved;
+  let undone;
+  const ui = await overlay(t, {
+    mcp_settings: () => ({ endpoint: "/test", catalog: "/catalog", stdio: {} }),
+    mcp_preferences: () => ({ policy, history: undone ? [] : [entry] }),
+    mcp_save_policy: (args) => { saved = args.policy; },
+    mcp_undo: (args) => { undone = args; },
+  }, undefined, { info: { platform: "macos" } });
+
+  await ui.click('[aria-label="Configurações do overlay"]');
+  await ui.click(".settings-tabs button:last-child");
+  await ui.click("#mcp-automatic");
+  assert.equal(saved.automatic, true);
+  assert.equal(saved.activeOnly, false);
+
+  await ui.click(".memory-policy details summary");
+  await ui.click("#mcp-active-only");
+  assert.equal(saved.activeOnly, true);
+  assert.equal(saved.automatic, true);
+
+  await ui.click("#mcp-automatic");
+  assert.equal(saved.automatic, false);
+  assert.equal(saved.activeOnly, true);
+
+  await ui.click(".memory-policy details:last-child summary");
+  await ui.click(".memory-policy article button");
+  assert.equal(undone.campaignId, "brazil");
+  assert.equal(undone.id, "entry");
 });

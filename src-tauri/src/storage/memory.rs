@@ -21,6 +21,26 @@ pub struct MemoryCommitOutcome {
 fn format_stored_value(value_type: &str, value_json: &str, unit: Option<&str>) -> (Value, String) {
     let parsed: Value = serde_json::from_str(value_json).unwrap_or_else(|_| json!(value_json));
     let base = match value_type {
+        "configuration" => {
+            let dlcs = parsed["activeDlcs"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(", ");
+            let list = if dlcs.is_empty() {
+                "nenhuma DLC ativa"
+            } else {
+                &dlcs
+            };
+
+            format!(
+                "Versão {} · {}",
+                parsed["gameVersion"].as_str().unwrap_or_default(),
+                list
+            )
+        }
         "text" => parsed
             .as_str()
             .map(str::to_string)
@@ -126,8 +146,13 @@ fn fetch_records_in_conn(
         .prepare(
             "SELECT id, concept, canonical_key, label, value_type, value_json, unit,
                     target_metric, target_deadline, related_objective_key, source_kind,
-                    evidence_source, evidence_id, configuration_id, observed_at_ms,
-                    observed_in_game_date, status, replaced_by_id, replaces_id,
+                    coalesce((SELECT 'mcp_' || h.source FROM mcp_changes h
+                              WHERE h.evidence_id=campaign_items.evidence_id AND h.campaign_id=campaign_items.campaign_id),evidence_source),
+                    evidence_id, configuration_id, observed_at_ms,
+                    observed_in_game_date,
+                    CASE WHEN status='active' THEN coalesce((SELECT h.operation FROM mcp_changes h
+                         WHERE h.evidence_id=campaign_items.evidence_id AND h.campaign_id=campaign_items.campaign_id
+                         AND h.operation IN ('cancel','complete','defer')),status) ELSE status END, replaced_by_id, replaces_id,
                     needs_reevaluation, created_at_ms
              FROM campaign_items WHERE campaign_id=?1 ORDER BY created_at_ms ASC, rowid ASC",
         )
@@ -290,7 +315,9 @@ fn fetch_records_in_conn(
     let mut obs_stmt = conn
         .prepare(
             "SELECT id, indicator_key, label, value_type, value_json, unit, source_kind,
-                    evidence_source, evidence_id, configuration_id, observed_at_ms,
+                    coalesce((SELECT 'mcp_' || h.source FROM mcp_changes h
+                              WHERE h.evidence_id=campaign_observations.evidence_id AND h.campaign_id=campaign_observations.campaign_id),evidence_source),
+                    evidence_id, configuration_id, observed_at_ms,
                     observed_in_game_date, status, replaced_by_id, replaces_id,
                     needs_reevaluation, created_at_ms
              FROM campaign_observations WHERE campaign_id=?1 ORDER BY observed_at_ms ASC, rowid ASC",
@@ -489,7 +516,7 @@ fn current_config_id_in_conn(conn: &Connection, campaign_id: &str) -> Result<Str
     .ok_or_else(|| "Campanha indisponível.".into())
 }
 
-fn refresh_summary_in_tx(
+pub(super) fn refresh_summary_in_tx(
     tx: &rusqlite::Transaction<'_>,
     campaign_id: &str,
     new_revision: i64,
@@ -1067,7 +1094,54 @@ impl Store {
         confirmation_id: &str,
         confirm: bool,
     ) -> Result<Workspace, String> {
-        let timestamp = now();
+        self.apply_confirmation(campaign_id, confirmation_id, confirm)?;
+
+        self.workspace()
+    }
+
+    pub(super) fn apply_confirmation(
+        &mut self,
+        campaign_id: &str,
+        confirmation_id: &str,
+        confirm: bool,
+    ) -> Result<i64, String> {
+        let mut timestamp = now();
+        let configuration = if confirm {
+            let proposal:Option<(String,String)>=self.connection.query_row(
+                "SELECT configuration_id,value_json FROM campaign_pending_confirmations
+                 WHERE campaign_id=?1 AND id=?2 AND status='pending' AND concept='game_configuration'",
+                params![campaign_id,confirmation_id],|r|Ok((r.get(0)?,r.get(1)?)),
+            ).optional().map_err(failure)?;
+            if let Some((base, encoded)) = proposal {
+                let current = self.current_campaign_configuration(campaign_id)?;
+                if current.id != base {
+                    return Err(
+                        "A configuração mudou. Recuse a proposta antiga e faça uma nova.".into(),
+                    );
+                }
+
+                timestamp = timestamp.max(current.created_at_ms + 1);
+                let value: Value = serde_json::from_str(&encoded).map_err(failure)?;
+                let dlcs: Vec<String> =
+                    serde_json::from_value(value["activeDlcs"].clone()).map_err(failure)?;
+
+                Some(
+                    self.validate_configuration_change(UpdateCampaignConfiguration {
+                        campaign_id: campaign_id.into(),
+                        game_version: serde_json::from_value(value["gameVersion"].clone())
+                            .map_err(failure)?,
+                        dlcs_confirmed: true,
+                        no_dlcs_confirmed: dlcs.is_empty(),
+                        active_dlcs: dlcs,
+                    })?,
+                )
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
         let tx = self.connection.transaction().map_err(failure)?;
 
         #[allow(clippy::type_complexity)]
@@ -1146,6 +1220,22 @@ impl Store {
             return Err("Confirmação pendente indisponível nesta campanha.".into());
         };
 
+        if confirm {
+            let stale:bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM mcp_changes h WHERE h.campaign_id=?1 AND h.evidence_id=?2
+                 AND (h.previous_id IS NOT (SELECT id FROM campaign_items WHERE campaign_id=?1 AND concept=?3
+                    AND canonical_key=?4 AND status='active' UNION ALL SELECT id FROM campaign_observations
+                    WHERE campaign_id=?1 AND ?3='indicator' AND indicator_key=?4 AND status='current' LIMIT 1)
+                    OR ?5 != (SELECT id FROM campaign_configurations WHERE campaign_id=?1 ORDER BY created_at_ms DESC,rowid DESC LIMIT 1)))",
+                params![campaign_id,evidence_id,concept,canonical_key,configuration_id],|r|r.get(0),
+            ).map_err(failure)?;
+            if stale {
+                return Err(
+                    "O registro mudou. Descarte a proposta antiga e solicite uma nova.".into(),
+                );
+            }
+        }
+
         let next_status = if confirm { "confirmed" } else { "dismissed" };
         tx.execute(
             "UPDATE campaign_pending_confirmations SET status=?1, resolved_at_ms=?2 WHERE id=?3",
@@ -1153,7 +1243,9 @@ impl Store {
         )
         .map_err(failure)?;
 
-        if confirm {
+        if let Some(validated) = configuration {
+            Self::insert_configuration_change(&tx, campaign_id, &validated, timestamp)?;
+        } else if confirm {
             if target_table == "observation" {
                 let old_id: Option<String> = tx
                     .query_row(
@@ -1260,7 +1352,7 @@ impl Store {
         refresh_summary_in_tx(&tx, campaign_id, rev + 1, timestamp)?;
         tx.commit().map_err(failure)?;
 
-        self.workspace()
+        Ok(rev + 1)
     }
 
     /// Correct an active fact or current observation without requiring a new screenshot (H05 / M6.3).
@@ -1499,6 +1591,28 @@ impl Store {
         &mut self,
         input: UpdateCampaignConfiguration,
     ) -> Result<Workspace, String> {
+        let campaign_id = input.campaign_id.clone();
+        let validated = self.validate_configuration_change(input)?;
+        let current = self.current_campaign_configuration(&campaign_id)?;
+        if current.game_version != validated.game_version
+            || current.active_dlcs != validated.active_dlcs
+            || current.no_dlcs_confirmed != validated.no_dlcs_confirmed
+        {
+            let timestamp = now().max(current.created_at_ms + 1);
+            let tx = self.connection.transaction().map_err(failure)?;
+            Self::insert_configuration_change(&tx, &campaign_id, &validated, timestamp)?;
+            let (rev, _) = current_revision_in_conn(&tx, &campaign_id)?;
+            refresh_summary_in_tx(&tx, &campaign_id, rev + 1, timestamp)?;
+            tx.commit().map_err(failure)?;
+        }
+
+        self.workspace()
+    }
+
+    pub(super) fn validate_configuration_change(
+        &self,
+        input: UpdateCampaignConfiguration,
+    ) -> Result<NewCampaign, String> {
         let name: String = self
             .connection
             .query_row(
@@ -1510,7 +1624,7 @@ impl Store {
             .map_err(failure)?
             .ok_or("Campanha indisponível.")?;
 
-        let validated = NewCampaign {
+        NewCampaign {
             game: self.campaign_game(&input.campaign_id)?,
             name,
             game_version: input.game_version,
@@ -1518,25 +1632,21 @@ impl Store {
             dlcs_confirmed: input.dlcs_confirmed,
             no_dlcs_confirmed: input.no_dlcs_confirmed,
         }
-        .validate()?;
+        .validate()
+    }
 
-        let current = self.current_campaign_configuration(&input.campaign_id)?;
-        if current.game_version == validated.game_version
-            && current.active_dlcs == validated.active_dlcs
-            && current.no_dlcs_confirmed == validated.no_dlcs_confirmed
-        {
-            return self.workspace();
-        }
-
-        let timestamp = now().max(current.created_at_ms + 1);
+    fn insert_configuration_change(
+        tx: &Connection,
+        campaign_id: &str,
+        validated: &NewCampaign,
+        timestamp: i64,
+    ) -> Result<(), String> {
         let new_config_id = entity_id("configuration");
-        let tx = self.connection.transaction().map_err(failure)?;
-
         super::campaigns::insert_configuration(
-            &tx,
-            &input.campaign_id,
+            tx,
+            campaign_id,
             &new_config_id,
-            &validated,
+            validated,
             timestamp,
         )?;
 
@@ -1546,7 +1656,7 @@ impl Store {
              WHERE campaign_id=?1 AND status='active'
                AND concept IN ('decision', 'open_question', 'goal_target')
                AND configuration_id != ?2",
-            params![input.campaign_id, new_config_id],
+            params![campaign_id, new_config_id],
         )
         .map_err(failure)?;
 
@@ -1554,15 +1664,11 @@ impl Store {
             "UPDATE campaign_observations
              SET needs_reevaluation = 1
              WHERE campaign_id=?1 AND status='current' AND configuration_id != ?2",
-            params![input.campaign_id, new_config_id],
+            params![campaign_id, new_config_id],
         )
         .map_err(failure)?;
 
-        let (rev, _) = current_revision_in_conn(&tx, &input.campaign_id)?;
-        refresh_summary_in_tx(&tx, &input.campaign_id, rev + 1, timestamp)?;
-        tx.commit().map_err(failure)?;
-
-        self.workspace()
+        Ok(())
     }
 
     /// Return to an earlier save by creating a separate campaign with empty history

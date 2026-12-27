@@ -8,8 +8,8 @@ The implementing LLM owns sequencing, validation timing and the handoff. The pla
 
 | Phase | Priority | Depends on | Delivered | Accepted |
 | --- | --- | --- | --- | --- |
-| [01 Desktop voice trial](#01-desktop-voice-trial) | P0 | Existing MCP | [ ] | [ ] |
-| [02 Automatic campaign updates](#02-automatic-campaign-updates) | P0 | Existing memory rules | [ ] | [ ] |
+| [01 Desktop voice trial](#01-desktop-voice-trial) | P0 | Existing MCP | [x] macOS trial closed | [ ] deferred |
+| [02 Automatic campaign updates](#02-automatic-campaign-updates) | P0 | Existing memory rules | [x] implemented | [ ] voice trials deferred |
 | [03 On-demand capture](#03-on-demand-capture) | P0 | Existing capture and MCP reads | [ ] | [ ] |
 | [04 Sessions and provider handoff](#04-sessions-and-provider-handoff) | P0 | 02, 03 for visual handoff | [ ] | [ ] |
 | [05 Campaign conversations](#05-campaign-conversations) | P0 | 02, 04 for session routing | [ ] | [ ] |
@@ -42,17 +42,18 @@ The implementing LLM owns sequencing, validation timing and the handoff. The pla
 
 - [ ] Use an isolated profile, two synthetic campaigns, a conversation and a saved image with a recognizable test value. Leave one campaign without images. Configure each installed desktop client from **Configurações do overlay → MCP local**. Start with macOS, then repeat on Windows.
 - [ ] Establish a text baseline, then speak in pt-BR with the game focused. Exercise discovery, campaign selection, context, image interpretation, same-connection memory submission and optional rules retrieval. Interrupt, follow up and reconnect. Record authorization prompts, focus changes, latency and which calls actually reached Rust.
-- [ ] Track ChatGPT/macOS, Claude/macOS, ChatGPT/Windows and Claude/Windows independently. Record client version, mode, date, result per capability, blocker and fallback. All four combinations start unverified.
+- [ ] Track ChatGPT/macOS, Claude/macOS, ChatGPT/Windows and Claude/Windows independently. Record client version, mode, date, result per capability, blocker and fallback. See the [trial record](implementation-plan.md#local-mcp-voice-and-campaign-memory-plan) for current evidence.
 
 **Acceptance.** For each claimed configuration, a real voice turn retrieves the right synthetic value and a follow-up persists a supported proposal visible in Coplayer. Report unsupported or untested paths explicitly. A text-only result leaves voice acceptance open.
 
 ## 02 Automatic campaign updates
 
-- [ ] Add opt-in automatic memory settings, category permissions, read-only and confirm-all modes, plus conflict review. Preserve the existing sharing option and offer active-campaign-only scope. Enforce permissions in Rust on every operation. Bind writes to an explicit campaign and revision even before sessions exist. Reject stale or out-of-scope writes instead of silently switching campaigns.
-- [ ] Teach both clients through server instructions, tool descriptions and editable client prompts to extract durable changes during each relevant turn. Keep setup instructions separate from runtime behavior. Batch compatible changes in `update_campaign_memory` without waiting for “save”. Preserve user prompt edits.
-- [ ] Accept typed changes with operation, stable target, value, source, evidence reference where applicable, optional game date and request ID. Support add, edit, defer, complete, cancel and supersede. Store provenance, recording time, prior version and a reversible change history. Treat external context as attributed input. Never require a screenshot for a player statement.
-- [ ] Keep visual claims on `propose_capture_memory` with the exact capture read on this connection. Reuse the existing classifier, confirmation queue, receipts and notifications. Reject attempts to submit visual evidence through the conversational route. Apply validated changes transactionally. Return per-item applied, pending or rejected outcomes, revision and a replay-safe receipt. Refresh on version conflicts. Never announce success before acknowledgment.
-- [ ] Ask a short clarification for conflicts. Allow reported verbal clarification for permitted changes, retain in-app approval for sensitive changes such as identity, version or DLCs, and preserve product confirmation rules for measurable targets and priority exceptions. A client-reported answer is not authenticated audio. Allow review and undo from Coplayer.
+- [x] Return `campaignId` and `memoryRevision` in `campaign_context` so clients can identify the memory snapshot they read.
+- [x] Use one opt-in switch for both conversational and capture proposals. Save immediately and retain conflict review. Preserve the existing sharing option and offer active-campaign-only scope. Enforce permissions in Rust on every operation. Bind writes to an explicit campaign and revision even before sessions exist. Reject stale or out-of-scope writes instead of silently switching campaigns.
+- [x] Teach both clients through server instructions, tool descriptions and editable client prompts to extract durable changes during each relevant turn. Keep setup instructions separate from runtime behavior. Batch compatible changes in `update_campaign_memory` without waiting for “save”. Preserve user prompt edits.
+- [x] Accept typed changes with operation, stable target, value, source, evidence reference where applicable, optional game date and request ID. Support add, edit, defer, complete, cancel and supersede. Store provenance, recording time, prior version and a reversible change history. Treat external context as attributed input. Never require a screenshot for a player statement.
+- [x] Keep visual claims on `propose_capture_memory` with the exact capture read on this connection. Reuse the existing classifier, confirmation queue, receipts and notifications. Reject attempts to submit visual evidence through the conversational route. Apply validated changes transactionally. Return per-item applied, pending or rejected outcomes, revision and a replay-safe receipt. Refresh on version conflicts. Never announce success before acknowledgment.
+- [x] Ask a short clarification for conflicts. Allow reported verbal clarification for permitted changes, accept explicit voice approval for country, game date, version and active DLCs, and preserve product confirmation rules for measurable targets and priority exceptions. A client-reported answer is not authenticated audio. Allow review and undo from Coplayer.
 
 | Spoken meaning | Durable interpretation |
 | --- | --- |
@@ -64,6 +65,26 @@ The implementing LLM owns sequencing, validation timing and the handoff. The pla
 | A reversal or exception | Clarify scope, supersede or cancel the affected item and retain its history. |
 
 **Acceptance.** In the empty campaign, a normal turn adds a goal and constraint without a save command. A hypothetical war changes neither. A declared exception preserves the original constraint after clarification. Exercise missing calls, duplicate retries after restart, concurrent edits, denied writes, undo and campaign switches. Check actual client behavior separately from server correctness.
+
+### Runtime contract and remaining trial
+
+1. Read `campaign_context`. Check `memoryPolicy.automatic` and the active campaign. When disabled, read only. Use the returned `campaignId`, `configuration.id` as `configurationId` and `memoryRevision` with a new `requestId`. Reuse that ID only for an identical retry. A replay returns the original receipt even if the player later undid the change.
+2. Send up to 32 updates. Each includes a stable key, category, operation, label, typed value, attributed statement, source and certainty. Keep priority values as lists. Specify the metric and deadline for measurable targets. The agent must not submit a visual observation as a statement. Rust validates declared evidence and cannot independently verify what the player said.
+3. Inspect each outcome. Applied and pending changes can advance the revision individually. A hypothetical or mismatched target can be rejected independently. Invalid payloads, duplicate targets, stale revisions, wrong campaigns and permission errors abort the batch. Refresh after a conflict. Read `pendingConfirmations` in the latest context. For one relevant `canResolveByVoice` item, explain the proposed value and ask a direct question. Wait for a separate explicit response before calling `resolve_campaign_confirmation` with `campaignId`, `confirmationId`, `memoryRevision` and `decision` (`confirm` or `dismiss`). Never infer consent from the initial request. Refresh and ask again after a stale revision. The app remains available for every item and is required for `manualOnly` entries.
+4. For each desktop client, reconnect, enable automatic updates on a synthetic campaign with no images and say “Quero industrializar o Brasil e evitar guerras.” Check for two saved changes without prompting the agent to save. Follow with “E se eu invadir o Paraguai?” and check for no new fact. Clarify a one-time exception and verify that the original constraint remains. Compare tool calls, receipts and stored state. Record missing calls separately from refused proposals.
+
+### Confirming game context
+
+- Submit country and in-game date as separate text changes through `update_campaign_memory` with categories `country` and `in_game_date`. Both require review. Use the same pending ID for a previously proposed country.
+- For a game version or active DLC change, call `propose_campaign_configuration` with the current campaign ID, configuration ID and memory revision plus `gameVersion`, `activeDlcs` or both. Supply the complete active list when changing DLCs. Ownership alone is insufficient. Read back the resulting version and all active DLCs, explicitly stating when none are active.
+- Wait for a separate answer before calling `resolve_campaign_confirmation`. Refresh after each resolution. If `requiresRefresh` is true, offer to dismiss the outdated proposal and re-propose with the new configuration. Never accept a blanket answer for several pending items.
+- On confirmation, use the existing configuration validator, preserve the prior configuration and flag affected records for reevaluation. A refusal leaves the configuration unchanged. Restore a previous setup by proposing its values again.
+
+### Phase 02 voice follow-up
+
+- [x] Return voice eligibility per pending item and reuse the same transactional confirmation and dismissal path as local review. Require automatic updates and the selected campaign. Allow country, game date, version and active DLCs by voice. Keep destructive operations, privacy and security controls outside MCP. Refuse stale writes and allow dismissal followed by a new proposal.
+- [x] Supply `captureGuidance` alongside freshness and the latest saved capture ID. For Victoria 3, suggest the relevant overview, budget, construction, market, military or politics view. Let the player describe the situation instead. On “pronto”, compare the refreshed campaign capture IDs with those available before the request. Never treat readiness as consent.
+- [ ] Verify both desktop clients ask about one strategic change at a time, confirm country and date independently and read back configuration changes, distinguish a refusal from consent and request an appropriate screenshot without reusing an old one.
 
 ## 03 On-demand capture
 
