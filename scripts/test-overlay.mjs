@@ -1686,3 +1686,156 @@ test("onboarding allows choosing OpenCode Go, validating an oc_sk_ key, and auto
 
   assert.ok(ui.get(".game-step"));
 });
+
+test("model and provider selector next to the chat switches providers, models and refreshes the catalog", async (t) => {
+  let activeProvider = "chatgpt";
+  let selectedOpenCodeModel = "kimi-k2.5";
+  let sentModel = null;
+  const providerSwitches = [];
+  const modelSelections = [];
+  const openCodeModels = [
+    { id: "kimi-k2.5", name: "Kimi K2.5", isDefault: true },
+    { id: "qwen-vl", name: "Qwen VL", isDefault: false },
+  ];
+  const chatgpt = {
+    ...connected,
+    models: [
+      { id: "gpt-6.1-terra", name: "GPT-6.1 Terra", isDefault: true },
+      { id: "gpt-6.1-sol", name: "GPT-6.1 Sol", isDefault: false },
+    ],
+  };
+  const buildChatStatus = () => ({
+    activeProvider,
+    busy: false,
+    chatgpt,
+    opencodeGo: {
+      state: "ready",
+      authenticated: true,
+      keyConfigured: true,
+      keySource: "keychain",
+      message: "Conectado ao OpenCode Go (2 modelo(s) com visão disponíveis).",
+      models: [...openCodeModels],
+      selectedModel: selectedOpenCodeModel,
+    },
+  });
+
+  const ui = await overlay(t, {
+    chat_provider_status: () => buildChatStatus(),
+    provider_set_active({ provider: next }) {
+      activeProvider = next;
+      providerSwitches.push(next);
+
+      return buildChatStatus();
+    },
+    opencode_go_set_model({ model }) {
+      selectedOpenCodeModel = model;
+      modelSelections.push(model);
+
+      return buildChatStatus();
+    },
+    opencode_go_refresh_models() {
+      if (!openCodeModels.some((item) => item.id === "glm-5")) {
+        openCodeModels.push({ id: "glm-5", name: "GLM 5", isDefault: false });
+      }
+
+      return buildChatStatus();
+    },
+    chat_send({ model }) {
+      sentModel = model;
+
+      return workspace();
+    },
+    platform_hide_overlay: () => {},
+  });
+
+  const trigger = ui.get(".model-trigger");
+  assert.match(trigger.getAttribute("aria-label"), /OpenAI \/ ChatGPT · GPT-6\.1 Terra/);
+  assert.equal(trigger.querySelector("img").alt, "OpenAI");
+
+  await ui.click(".model-trigger");
+  const menu = ui.get(".model-menu");
+  assert.match(menu.textContent, /OpenAI \/ ChatGPT/);
+  assert.match(menu.textContent, /OpenCode Go/);
+  assert.deepEqual(
+    [...menu.querySelectorAll("img.provider-icon")].map((icon) => icon.alt),
+    ["OpenAI", "OpenCode"],
+  );
+  assert.match(menu.textContent, /GPT-6\.1 Sol/);
+  assert.match(menu.textContent, /Kimi K2\.5/);
+
+  await pressKey(ui, "Escape");
+  assert.equal(ui.get(".overlay-stage").ownerDocument.querySelector(".model-menu"), null);
+  assert.equal(ui.calls.includes("platform_hide_overlay"), false);
+
+  await ui.click(".model-trigger");
+  const qwenButton = [...ui.get(".model-menu").querySelectorAll(".model-option")]
+    .find((button) => button.textContent.trim() === "Qwen VL");
+  assert.ok(qwenButton);
+  qwenButton.click();
+  await flush();
+
+  assert.deepEqual(providerSwitches, ["opencode_go"]);
+  assert.deepEqual(modelSelections, ["qwen-vl"]);
+  assert.equal(ui.get(".overlay-stage").ownerDocument.querySelector(".model-menu"), null);
+  assert.match(ui.get(".model-trigger").getAttribute("aria-label"), /OpenCode Go · Qwen VL/);
+  assert.equal(ui.get(".model-trigger img").alt, "OpenCode");
+  assert.equal(ui.get(".bar-send-btn").getAttribute("aria-label"), "Enviar ao OpenCode Go");
+
+  await ui.click(".model-trigger");
+  const solButton = [...ui.get(".model-menu").querySelectorAll(".model-option")]
+    .find((button) => button.textContent.trim() === "GPT-6.1 Sol");
+  assert.ok(solButton);
+  solButton.click();
+  await flush();
+
+  assert.deepEqual(providerSwitches, ["opencode_go", "chatgpt"]);
+  assert.match(ui.get(".model-trigger").getAttribute("aria-label"), /OpenAI \/ ChatGPT · GPT-6\.1 Sol/);
+  assert.equal(ui.get(".bar-send-btn").getAttribute("aria-label"), "Enviar ao ChatGPT");
+
+  await ui.input(composer, "Pergunta com modelo escolhido");
+  await ui.click(".bar-send-btn");
+  assert.equal(sentModel, "gpt-6.1-sol");
+
+  await ui.click(".model-trigger");
+  await ui.click(".model-refresh");
+  assert.ok(ui.calls.includes("opencode_go_refresh_models"));
+  assert.match(ui.get(".model-menu").textContent, /GLM 5/);
+});
+
+test("model selector configures an unavailable provider and keeps its menu accessible", async (t) => {
+  let activeProvider = "chatgpt";
+  const buildChatStatus = () => ({
+    activeProvider,
+    busy: false,
+    chatgpt: { ...provider, runtime: "stopped", authenticated: false, models: [], busy: false },
+    opencodeGo: {
+      state: "unconfigured",
+      authenticated: false,
+      keyConfigured: false,
+      keySource: "none",
+      message: "Informe sua chave oc_sk_ do OpenCode Go para carregar os modelos com visão.",
+      models: [],
+      selectedModel: "",
+    },
+  });
+  const ui = await overlay(t, {
+    chat_provider_status: () => buildChatStatus(),
+    provider_set_active({ provider: next }) {
+      activeProvider = next;
+
+      return buildChatStatus();
+    },
+  });
+
+  await ui.click(".model-trigger");
+  const menu = ui.get(".model-menu");
+  assert.match(menu.textContent, /Informe sua chave oc_sk_ do OpenCode Go/);
+  const configure = [...menu.querySelectorAll(".provider-config-btn")]
+    .find((button) => button.textContent.includes("OpenCode Go"));
+  assert.ok(configure);
+  configure.click();
+  await flush();
+
+  assert.equal(activeProvider, "opencode_go");
+  assert.ok(ui.get(".settings-dialog").open);
+});

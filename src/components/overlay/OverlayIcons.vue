@@ -19,6 +19,7 @@ export type IconName =
   | "gamepad"
   | "sparkles"
   | "copy"
+  | "refresh"
   | "provider-openai"
   | "provider-opencode"
   | "provider-custom";
@@ -103,6 +104,12 @@ withDefaults(defineProps<{ name: IconName; size?: number }>(), { size: 16 });
     <template v-else-if="name === 'copy'">
       <rect x="9" y="9" width="11" height="11" rx="2" />
       <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+    </template>
+    <template v-else-if="name === 'refresh'">
+      <path d="M20 11a8 8 0 0 0-14.3-4.3L4 8.5" />
+      <path d="M4 4v4.5h4.5" />
+      <path d="M4 13a8 8 0 0 0 14.3 4.3L20 15.5" />
+      <path d="M20 20v-4.5h-4.5" />
     </template>
     <template v-else-if="name === 'provider-openai'">
       <path d="M12 3.2a4.3 4.3 0 0 1 4.1 3l.4 1.1 1.1.3a4.3 4.3 0 0 1 2.2 6.8l-.8.9.2 1.1a4.3 4.3 0 0 1-5.6 4.9l-1.1-.4-1 .5a4.3 4.3 0 0 1-6.1-3.1l-.1-1.1-1-.6a4.3 4.3 0 0 1-.4-7.1l.9-.7v-1.2A4.3 4.3 0 0 1 12 3.2z" />

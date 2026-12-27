@@ -32,6 +32,7 @@ import { useOverlayCapture } from "../../composables/useOverlayCapture";
 import type { AppInfo } from "../../lib/desktop";
 import { gameCatalog, type GameCatalogEntry } from "../../lib/games";
 import { knowledgeStatus, type KnowledgeStatus } from "../../lib/knowledge";
+import type { ActiveProviderKind } from "../../lib/provider";
 import CampaignMemoryDialog from "../campaigns/CampaignMemoryDialog.vue";
 import CreateCampaignDialog from "../campaigns/CreateCampaignDialog.vue";
 import OnboardingFlow from "../onboarding/OnboardingFlow.vue";
@@ -68,6 +69,7 @@ const {
 
 const {
   activeProvider, provider, opencodeGo, providerBusy, providerStarting, model, selectModel,
+  selectProvider, selectProviderModel, refreshModels,
   canSend, activeModelName, activeAnalysisMessage,
   featuredAnalysisMessage, refreshProvider, listenForProviderEvents, releaseProviderSubscriptions,
 } = useOverlayProvider(props, workspace, applyWorkspace);
@@ -307,6 +309,23 @@ async function saveDraftWithNotice() {
   notice.value = "Rascunho salvo neste dispositivo.";
 }
 
+async function chooseProvider(nextProvider: ActiveProviderKind) {
+  await run(() => selectProvider(nextProvider));
+}
+
+async function chooseProviderModel(nextProvider: ActiveProviderKind, nextModel: string) {
+  await run(() => selectProviderModel(nextProvider, nextModel));
+}
+
+async function configureProvider(nextProvider: ActiveProviderKind) {
+  if (activeProvider.value !== nextProvider) {
+    await run(() => selectProvider(nextProvider));
+    if (error.value) return;
+  }
+
+  settingsDialog.value?.open();
+}
+
 function dismissBanner() {
   if (error.value) {
     error.value = "";
@@ -478,6 +497,10 @@ onUnmounted(() => {
           :can-send="canSend"
           :active-provider="activeProvider"
           :provider-starting="providerStarting"
+          :provider="provider"
+          :opencode-go="opencodeGo"
+          :model="model"
+          :provider-busy="providerBusy"
           @capture="handleCameraClick"
           @paste-image="pasteClipboardImage"
           @preview="previewDialog?.openPreview($event)"
@@ -485,6 +508,10 @@ onUnmounted(() => {
           @save="run(saveDraftWithNotice)"
           @submit-local="run(() => submitMessage(false))"
           @send="run(() => submitMessage(true))"
+          @select-provider="chooseProvider"
+          @select-provider-model="chooseProviderModel"
+          @refresh-models="run(refreshModels)"
+          @configure-provider="configureProvider"
         />
       </section>
     </template>
