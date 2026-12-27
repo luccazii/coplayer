@@ -135,6 +135,30 @@ fn text_content(value: Value) -> Value {
     json!([{"type":"text","text":value.to_string()}])
 }
 
+fn session_tool(name: &str, description: &str) -> Value {
+    let mut schema = json!({"type":"object","properties":{"campaignId":{"type":"string","minLength":1}},"additionalProperties":false});
+    if name == "end_game_session" {
+        let lines = json!({"type":"array","maxItems":5,"items":{"type":"string","minLength":1,"maxLength":160}});
+        schema["properties"]["sessionId"] = json!({"type":"string"});
+        schema["properties"]["memoryRevision"] = json!({"type":"integer","minimum":0});
+        schema["properties"]["summary"] = json!({"type":"string","minLength":1,"maxLength":600});
+        schema["properties"]["outcomes"] = lines.clone();
+        schema["properties"]["nextActions"] = lines;
+        schema["required"] = json!([
+            "campaignId",
+            "sessionId",
+            "memoryRevision",
+            "summary",
+            "outcomes",
+            "nextActions"
+        ]);
+    } else if name == "start_game_session" {
+        schema["required"] = json!(["campaignId"]);
+    }
+
+    json!({"name":name,"description":description,"inputSchema":schema,"annotations":{"readOnlyHint":name=="get_session_briefing","destructiveHint":false}})
+}
+
 impl Session<'_> {
     fn register(&mut self, read: CaptureRead) {
         self.reads.retain(|prior| prior.id != read.id);
@@ -152,6 +176,53 @@ async fn call(
     params: &Value,
 ) -> Result<Value, String> {
     let lock = || store.0.lock().map_err(|_| "Armazenamento indisponível.");
+
+    if params["name"] == "end_game_session" {
+        let input: crate::storage::sessions::CloseSession =
+            serde_json::from_value(params["arguments"].clone())
+                .map_err(|_| "Invalid session report.")?;
+        let store = lock()?;
+        let (report, closed) = store.close_session(&input)?;
+        if closed && let Some(app) = session.app {
+            crate::platform::game_capture::expire(app, &input.campaign_id);
+        }
+
+        return Ok(json!({"content":text_content(report)}));
+    }
+
+    if matches!(
+        params["name"].as_str(),
+        Some("start_game_session" | "get_session_briefing")
+    ) {
+        #[derive(Deserialize, Default)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        struct Selection {
+            campaign_id: Option<String>,
+        }
+        let selection: Selection = params
+            .get("arguments")
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|_| "Invalid session selection.")?
+            .unwrap_or_default();
+        let store = lock()?;
+        let start = params["name"] == "start_game_session";
+        let campaign = match selection.campaign_id {
+            Some(id) => id,
+            None if !start => store.selected_draft()?.campaign_id,
+            None => return Err("Informe a campanha ativa.".into()),
+        };
+        let mut briefing = if start {
+            store.start_session(&campaign)?
+        } else {
+            store.session_briefing(&campaign)?
+        };
+        briefing["capabilities"] = json!({"captureGameScreen":session.app.is_some_and(|app|crate::platform::game_capture::enabled(app,&campaign)),
+            "rulesEnabled":store.knowledge_settings()?.enabled,"automaticUpdates":briefing["memoryPolicy"]["automatic"],"readCapture":briefing["latestCaptureId"].is_string()});
+
+        return Ok(json!({"content":text_content(briefing)}));
+    }
 
     if params["name"] == "capture_game_screen" {
         let request = &params["arguments"];
@@ -337,6 +408,9 @@ async fn respond(frame: &[u8], session: &mut Session<'_>, store: &StorageState) 
             tool("read_capture","Reuse a saved image only when requested or manually captured. Explicitly label it as saved and state its timestamp.",Some("id")),
             json!({"name":"capture_game_screen","description":"Take ONE fresh image of the authorized game window. For current facts, proactively offer to capture a specific view yourself. Wait for the player to explicitly request it or signal readiness (pronto) for that offer. Never poll. Returns the image directly. No additional read_capture needed.","inputSchema":{"type":"object","properties":{"campaignId":{"type":"string","minLength":1},"trigger":{"type":"string","enum":["player_request","requested_view_ready"]}},"required":["campaignId","trigger"],"additionalProperties":false}}),
             tool("search_game_rules","Search the configured Content Host for game mechanics and source references.",Some("question")),
+            session_tool("get_session_briefing","Resume the active campaign with current memory, evidence age, permissions, open session and last closing report. No transcript."),
+            session_tool("start_game_session","Start or resume play in the active campaign. Returns the briefing and stable sessionId."),
+            session_tool("end_game_session","Only on explicit stop. Reconcile missing changes through validated memory tools first. Refresh briefing. Save historical notes and close once. Retry with identical arguments."),
             proposal_tool(), update_tool(), confirmation_tool(), configuration_tool()
         ]}),
         "tools/call" => match call(store, session, &request["params"]).await {
@@ -816,7 +890,7 @@ mod tests {
                 .unwrap()
                 .contains("freshness")
         );
-        assert_eq!(replies[1]["tools"].as_array().unwrap().len(), 9);
+        assert_eq!(replies[1]["tools"].as_array().unwrap().len(), 12);
         assert_eq!(replies[2]["isError"], true);
         let context: Value =
             serde_json::from_str(replies[3]["content"][0]["text"].as_str().unwrap()).unwrap();
@@ -1239,5 +1313,49 @@ mod tests {
                 .iter()
                 .any(|action| action["code"] == "stale_memory")
         );
+    }
+
+    #[test]
+    fn session_survives_restart_and_closes_once_at_the_committed_revision() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut db = Store::open(directory.path()).unwrap();
+        let target = campaign(&mut db, "Brasil");
+        let id = &target.campaign_id;
+        configure(&db, true, false);
+        let first = db.start_session(id).unwrap();
+        let args = update(&db, &target, "session-change");
+        submit(&mut db, &args).unwrap();
+        drop(db);
+
+        let mut db = Store::open(directory.path()).unwrap();
+        let resumed = db.start_session(id).unwrap();
+        assert_eq!(
+            resumed["session"]["sessionId"],
+            first["session"]["sessionId"]
+        );
+        assert_eq!(
+            resumed["session"]["memoryRevision"],
+            resumed["memoryRevision"]
+        );
+        assert_eq!(resumed["goals"][0]["value"], "Industrializar");
+        assert_eq!(resumed["session"]["summaryMissing"], true);
+        let mut close:crate::storage::sessions::CloseSession=serde_json::from_value(json!({"campaignId":id,"sessionId":first["session"]["sessionId"],"memoryRevision":first["memoryRevision"],"summary":"Industrialização","outcomes":[],"nextActions":["Ver orçamento"]})).unwrap();
+        assert!(db.close_session(&close).is_err());
+        close.memory_revision = db.memory_revision(id).unwrap();
+        configure(&db, false, false);
+        assert!(db.close_session(&close).is_err());
+        configure(&db, true, false);
+        let (receipt, changed) = db.close_session(&close).unwrap();
+        assert!(changed);
+        assert_eq!(db.close_session(&close).unwrap(), (receipt.clone(), false));
+        assert_eq!(
+            db.session_briefing(id).unwrap()["lastClosedSession"],
+            receipt
+        );
+
+        let other = campaign(&mut db, "Portugal");
+        assert!(db.session_briefing(id).is_err());
+        assert!(db.close_session(&close).is_err());
+        assert!(db.session_briefing(&other.campaign_id).unwrap()["lastClosedSession"].is_null());
     }
 }

@@ -507,12 +507,25 @@ impl Store {
         let cutoff_ms = before_position.map(|(ts, _)| ts);
         let knowledge = self.knowledge_snapshot_for_request(campaign_id, cutoff_ms)?;
         let game = self.campaign_game(campaign_id)?.resolve()?;
-        let campaign_context = select_campaign_context(
-            text,
-            &game.preset.memory,
-            &knowledge,
-            budget.reserved_campaign_context_tokens,
-        );
+        let mut session_report = None;
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        if cutoff_ms.is_none() {
+            session_report = self.last_session_report(campaign_id)?;
+        }
+
+        let mut available = budget.reserved_campaign_context_tokens;
+        if let Some(report) = &session_report {
+            let cost = crate::memory::budget::estimate_text_tokens(&report.to_string());
+            if cost <= available / 2 {
+                available -= cost;
+            } else {
+                session_report = None;
+            }
+        }
+
+        let mut campaign_context =
+            select_campaign_context(text, &game.preset.memory, &knowledge, available);
+        campaign_context.last_closed_session = session_report;
 
         let (candidates, total_prior, extra_omitted_images) =
             self.prior_completed_exchanges(campaign_id, chat_id, before_position)?;

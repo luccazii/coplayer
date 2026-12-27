@@ -143,6 +143,20 @@ fn capture_window(
     Ok((content, read))
 }
 
+pub(crate) fn expire(app: &AppHandle, campaign: &str) {
+    let state = app.state::<PlatformState>();
+    if let Ok(mut target) = state.target.lock()
+        && target
+            .grant
+            .as_ref()
+            .is_some_and(|grant| grant.campaign == campaign)
+    {
+        target.grant = None;
+        drop(target);
+        emit_platform_updated(app);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

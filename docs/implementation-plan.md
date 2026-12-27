@@ -138,6 +138,12 @@ The MCP tool accepts a client-reported direct request or readiness after a speci
 
 **Verification.** 129 Rust tests and 60 overlay tests passed with formatting, Clippy, lint, frontend build and macOS bundle verification. The native macOS test profile preserved the selected campaign. It rejected an invalid trigger and both valid triggers with the grant off. Claude Desktop announced nine tools after restart. No live screenshot or voice acceptance is inferred from these checks.
 
+### Phase 04 sessions and provider handoff
+
+SQLite v13 records one open session per campaign with the original chat reference and tracks each committed memory revision. A reconnect reads current permissions. Starting again returns the open session and indicates a missing closing report. The external assistant reconciles missing facts using existing validated tools before an explicit close. Coplayer cannot recover unsent speech. Close checks the revision, stores bounded historical notes once and expires the game capture grant. New internal chat requests include the latest closed report within the context budget. Historical retries omit it.
+
+**Verification.** Formatting, Clippy, lint, 130 Rust tests, 60 overlay tests and macOS bundle verification passed. Storage tests cover restart, revision tracking, revoked updates, stale closure, identical retry and cross-campaign isolation. Two independent connections to the signed macOS voice build returned the same active campaign and revision with no open session. Claude Desktop announced twelve tools. Run the [session trial](voice-mcp.md#04-sessions-and-provider-handoff) next. Actual voice handoffs in both directions, internal chat recall and Windows acceptance remain pending.
+
 **Next step.** Run the [two-view capture trial](voice-mcp.md#03-on-demand-capture) in Claude, then ChatGPT. Verify image isolation and focus in Victoria 3, manual fallback, revocation, reconnect and missing-window behavior on macOS and Windows. Continue the [voice trial](voice-mcp.md#phase-02-voice-follow-up) with the pending country, then verify date, version and DLC readback in Claude and ChatGPT. Windows acceptance remains pending.
 
 ### Custom capture shortcut (2026-12-26)

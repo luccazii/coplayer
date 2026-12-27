@@ -35,6 +35,8 @@ The grant starts off and ends on revocation, campaign or target change, switchin
 
 Review pending items in campaign memory. Open **Alterações por conversa na campanha ativa** to refresh the last 50 changes and undo a current change. A saved custom setup prompt stays intact. Reconnect clients to refresh their tool list and server instructions.
 
+Ask the assistant to resume play. `get_session_briefing` reads the active campaign without changing it. With automatic updates enabled, `start_game_session` opens or resumes one session per campaign, retaining the original chat reference across connections and restarts. Explicitly stopping play tells the client to reconcile missing changes using existing memory tools and call `end_game_session`. The latest closing report is available to both desktop agents and new internal chat requests. Reports are historical notes. Only acknowledged updates change campaign facts. Closing revokes the current capture grant. Disconnecting leaves the session open.
+
 The [voice-first MCP plan](docs/voice-mcp.md) tracks desktop trials. Voice confirmation and screenshot suggestions still need separate verification in ChatGPT and Claude.
 
 ```mermaid

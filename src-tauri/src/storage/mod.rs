@@ -5,6 +5,8 @@ pub(crate) mod configuration_proposals;
 mod memory;
 mod messages;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
+pub(crate) mod sessions;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 mod sharing;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) mod updates;
@@ -176,7 +178,7 @@ impl Store {
         let version: u32 = connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .map_err(failure)?;
-        if version > 12 {
+        if version > 13 {
             return Err("Este banco foi criado por uma versão mais recente do Coplayer.".into());
         }
 
@@ -279,6 +281,13 @@ impl Store {
             let tx = connection.transaction().map_err(failure)?;
             tx.execute_batch("ALTER TABLE attachments ADD COLUMN mcp_capture INTEGER NOT NULL DEFAULT 0 CHECK(mcp_capture IN (0,1));
                               PRAGMA user_version = 12;").map_err(failure)?;
+            tx.commit().map_err(failure)?;
+        }
+
+        if version < 13 {
+            let tx = connection.transaction().map_err(failure)?;
+            tx.execute_batch(include_str!("game_sessions.sql"))
+                .map_err(failure)?;
             tx.commit().map_err(failure)?;
         }
 

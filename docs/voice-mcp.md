@@ -11,7 +11,7 @@ The implementing LLM owns sequencing, validation timing and the handoff. The pla
 | [01 Desktop voice trial](#01-desktop-voice-trial) | P0 | Existing MCP | [x] macOS trial closed | [ ] deferred |
 | [02 Automatic campaign updates](#02-automatic-campaign-updates) | P0 | Existing memory rules | [x] implemented | [ ] voice trials deferred |
 | [03 On-demand capture](#03-on-demand-capture) | P0 | Existing capture and MCP reads | [x] implemented | [ ] |
-| [04 Sessions and provider handoff](#04-sessions-and-provider-handoff) | P0 | 02, 03 for visual handoff | [ ] | [ ] |
+| [04 Sessions and provider handoff](#04-sessions-and-provider-handoff) | P0 | 02, 03 for visual handoff | [x] implemented | [ ] |
 | [05 Campaign conversations](#05-campaign-conversations) | P0 | 02, 04 for session routing | [ ] | [ ] |
 | [06 External images](#06-external-images) | P1 | 03, 05 | [ ] | [ ] |
 | [07 History and comparisons](#07-history-and-comparisons) | P1 | 02, 03 | [ ] | [ ] |
@@ -97,9 +97,11 @@ The implementing LLM owns sequencing, validation timing and the handoff. The pla
 
 ## 04 Sessions and provider handoff
 
-- [ ] Implement `start_game_session`, `get_session_briefing` and `end_game_session`. A play session can span MCP connections and reference existing campaign chats. Persist the selected campaign, default conversation and last committed revision. Recheck permissions after reconnect and expire session grants on close.
-- [ ] Return a bounded briefing in one call with game, version, DLCs, last known game date, goals, priorities, strategy, recent decisions, outstanding actions, evidence age and available capabilities. Fetch details only when needed.
-- [ ] On explicit close, reconcile only missing durable changes from available context using the same validation rules. Store a summary, outcomes and next actions. If interrupted, resume from committed state and identify any missing summary. Do not infer that a disconnected client finished saving.
+- [x] Implement `start_game_session`, `get_session_briefing` and `end_game_session`. A play session can span MCP connections and reference existing campaign chats. Persist the selected campaign, default conversation and last committed revision. Recheck permissions after reconnect and expire session grants on close.
+- [x] Return a bounded briefing in one call with game, version, DLCs, last known game date, goals, priorities, strategy, recent decisions, outstanding actions, evidence age and available capabilities. Fetch details only when needed.
+- [x] On explicit close, reconcile only missing durable changes from available context using the same validation rules. Store a summary, outcomes and next actions. If interrupted, resume from committed state and identify any missing summary. Do not infer that a disconnected client finished saving.
+
+**Desktop trial.** Enable automatic updates for the selected test campaign. Ask ChatGPT to start a session and save one distinctive decision. Verify the receipt. Leave without closing, then ask Claude to resume and identify the same decision and unfinished session. Explicitly stop with one next action. Ask internal chat to report that action, then resume in ChatGPT and check the previous report. Repeat in reverse. Check that capture permission expired and that changing campaigns exposes no other report.
 
 **Acceptance.** Resume across restart and switch from ChatGPT to Claude and internal chat. Verify the same acknowledged decisions, no duplicate summary, no foreign campaign data and no invented transcript. Record each real provider direction tested.
 
