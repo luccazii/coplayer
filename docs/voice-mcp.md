@@ -11,8 +11,8 @@ The implementing LLM owns sequencing, validation timing and the handoff. The pla
 | [01 Desktop voice trial](#01-desktop-voice-trial) | P0 | Existing MCP | [x] macOS trial closed | [ ] deferred |
 | [02 Automatic campaign updates](#02-automatic-campaign-updates) | P0 | Existing memory rules | [x] implemented | [ ] voice trials deferred |
 | [03 On-demand capture](#03-on-demand-capture) | P0 | Existing capture and MCP reads | [x] implemented | [ ] |
-| [04 Sessions and provider handoff](#04-sessions-and-provider-handoff) | P0 | 02, 03 for visual handoff | [x] implemented | [ ] |
-| [05 Campaign conversations](#05-campaign-conversations) | P0 | 02, 04 for session routing | [ ] | [ ] |
+| [04 Sessions and provider handoff](#04-sessions-and-provider-handoff) | P0 | 02, 03 for visual handoff | [x] closed | [x] ChatGPT macOS flow, handoff deferred |
+| [05 Campaign conversations](#05-campaign-conversations) | P0 | 02, 04 for session routing | [x] implemented | [ ] |
 | [06 External images](#06-external-images) | P1 | 03, 05 | [ ] | [ ] |
 | [07 History and comparisons](#07-history-and-comparisons) | P1 | 02, 03 | [ ] | [ ] |
 | [08 Strategy and overlay](#08-strategy-and-overlay) | P1 | 04, 05, 07 | [ ] | [ ] |
@@ -105,10 +105,14 @@ The implementing LLM owns sequencing, validation timing and the handoff. The pla
 
 **Acceptance.** Resume across restart and switch from ChatGPT to Claude and internal chat. Verify the same acknowledged decisions, no duplicate summary, no foreign campaign data and no invented transcript. Record each real provider direction tested.
 
+**Trial result.** The ChatGPT macOS trial covered start, automatic decision updates, confirmation and explicit close. The same session advanced from revision 10 to 13. The closing report contained the strategy, two outcomes and a next action. No session remained open. Cross-client voice handoff was deferred by the player. Internal chat recall and Windows trials remain unverified.
+
 ## 05 Campaign conversations
 
-- [ ] Provide `list_conversations`, paginated `get_conversation_history` and `append_conversation_message`. Resolve the selected chat within the campaign, disambiguate duplicate names and preserve drafts.
-- [ ] Attribute notes, summaries, external answers and questions. Appending content must never invoke an internal provider. Keep an explicit request for a new answer separate. Deduplicate retries and refresh the native chat.
+- [x] Provide `list_conversations`, paginated `get_conversation_history` and `append_conversation_message`. Resolve the selected chat within the campaign, disambiguate duplicate names and preserve drafts.
+- [x] Attribute notes, summaries, external answers and questions. Appending content must never invoke an internal provider. Keep an explicit request for a new answer separate. Deduplicate retries and refresh the native chat.
+
+**Trial.** Keep a draft in the economy chat. Ask the external assistant to leave a short plan there and inspect the history with the draft still present. Check the author, content type and absence of an internal answer. Restart, then request the previous plan by conversation name. Use the returned IDs to distinguish same-title chats. Read older pages using the last response’s nextBeforeMessageId.
 
 **Acceptance.** Append a strategy to the economy chat, recover it after restart and verify ordering, pagination, authorship, no unsolicited generation and rejection of mismatched campaign/chat IDs.
 

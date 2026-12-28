@@ -144,7 +144,15 @@ SQLite v13 records one open session per campaign with the original chat referenc
 
 **Verification.** Formatting, Clippy, lint, 130 Rust tests, 60 overlay tests and macOS bundle verification passed. Storage tests cover restart, revision tracking, revoked updates, stale closure, identical retry and cross-campaign isolation. Two independent connections to the signed macOS voice build returned the same active campaign and revision with no open session. Claude Desktop announced twelve tools. Run the [session trial](voice-mcp.md#04-sessions-and-provider-handoff) next. Actual voice handoffs in both directions, internal chat recall and Windows acceptance remain pending.
 
-**Next step.** Run the [two-view capture trial](voice-mcp.md#03-on-demand-capture) in Claude, then ChatGPT. Verify image isolation and focus in Victoria 3, manual fallback, revocation, reconnect and missing-window behavior on macOS and Windows. Continue the [voice trial](voice-mcp.md#phase-02-voice-follow-up) with the pending country, then verify date, version and DLC readback in Claude and ChatGPT. Windows acceptance remains pending.
+**Phase 04 closure.** The player completed the ChatGPT macOS flow. The same session advanced from revision 10 to 13 after a confirmed priority change and a time-limited constraint. SQLite contained one closing report with two outcomes and the next action. There were no open sessions. The player deferred the cross-assistant check. Internal chat recall and Windows remain unverified.
+
+### Phase 05 campaign conversations
+
+Schema v14 links external attribution and a campaign-scoped request ID to a local message. External entries use negative generations so saving one never consumes a native draft or its attachments. Listing includes selected and session-default flags. Reads use a chat-scoped message cursor ordered by recording time and row ID. Writes require an active campaign, a matching chat and automatic updates. The assistant supplies the author and type. The native history refreshes through the existing campaign event. Only a separate player action can send the saved message to a provider.
+
+**Verification.** Formatting, Clippy, lint, 131 Rust tests, 61 overlay tests and macOS bundle verification passed. Tests cover restart, duplicate requests, conflicting reuse, inactive campaigns, mismatched chats, pagination, draft preservation, attribution and no generated answer. The signed macOS voice build preserved the previous closing report and returned the selected economy chat with its two messages. Claude Desktop advertised 15 tools.
+
+**Next step.** Run the [conversation trial](voice-mcp.md#05-campaign-conversations) with a voice client and check the native history after restart. Actual voice append and Windows acceptance remain open. Earlier capture and handoff trials remain deferred.
 
 ### Custom capture shortcut (2026-12-26)
 

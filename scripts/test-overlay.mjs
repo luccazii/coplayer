@@ -1983,3 +1983,25 @@ test("MCP capture switch grants only the displayed window and supports revocatio
     { enabled: false, windowId: 42, pid: 17 },
   ]);
 });
+
+test("external conversation entry refreshes with attribution and leaves unsent text intact", async (t) => {
+  const current = workspace();
+  let refresh;
+  const ui = await overlay(t, { campaign_workspace: () => current }, async (name, handler) => {
+    if (name === "campaign-memory-updated") refresh = handler;
+
+    return () => {};
+  });
+  await ui.input(composer, "Meu rascunho");
+  current.messages = [{
+    id: "external", campaignId: "a", chatId: "chat-a", text: "Plano de educação",
+    externalKind: "summary", externalAuthor: "claude", analysis: null,
+  }];
+  refresh({ payload: { campaignId: "a" } });
+  await flush();
+  await ui.click(".history-btn");
+  assert.match(ui.get(".thread-list").textContent, /Resumo · Claude via MCP/);
+  assert.equal(ui.get(".turn-text").textContent, "Plano de educação");
+  assert.equal(ui.get(composer).value, "Meu rascunho");
+  assert.ok(!ui.calls.includes("chat_send"));
+});

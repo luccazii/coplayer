@@ -37,6 +37,8 @@ Review pending items in campaign memory. Open **Alterações por conversa na cam
 
 Ask the assistant to resume play. `get_session_briefing` reads the active campaign without changing it. With automatic updates enabled, `start_game_session` opens or resumes one session per campaign, retaining the original chat reference across connections and restarts. Explicitly stopping play tells the client to reconcile missing changes using existing memory tools and call `end_game_session`. The latest closing report is available to both desktop agents and new internal chat requests. Reports are historical notes. Only acknowledged updates change campaign facts. Closing revokes the current capture grant. Disconnecting leaves the session open.
 
+Ask the assistant to leave a plan in a named conversation. `list_conversations` identifies the selected chat and the session default. The assistant should clarify ambiguous names. `get_conversation_history` returns the newest page in chronological order, including internal replies and reported external authors. It excludes drafts and image bytes. With automatic updates enabled, `append_conversation_message` saves a note, summary, answer or question by chat ID in the active campaign. Reusing the same request ID and content returns the original receipt. Open the conversation history to review it. Sending a saved entry to an internal provider requires a separate action.
+
 The [voice-first MCP plan](docs/voice-mcp.md) tracks desktop trials. Voice confirmation and screenshot suggestions still need separate verification in ChatGPT and Claude.
 
 ```mermaid

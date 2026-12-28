@@ -91,8 +91,10 @@ impl Store {
                     CASE WHEN a.message_id IS NULL THEN m.status ELSE 'analysis_requested' END, m.created_at_ms,
                     (SELECT count(*) FROM attachments WHERE message_id=m.id),
                     a.status, a.provider, a.model, a.response, a.detail,
-                    a.retrieval_status, a.retrieval_detail, a.retrieval_snapshot_id, a.retrieval_evidence_count
+                    a.retrieval_status, a.retrieval_detail, a.retrieval_snapshot_id, a.retrieval_evidence_count,
+                    e.author,e.kind
              FROM messages m LEFT JOIN chat_analyses a ON a.message_id=m.id
+             LEFT JOIN external_messages e ON e.message_id=m.id
              WHERE m.chat_id=?1 ORDER BY m.created_at_ms, m.rowid",
         ).map_err(failure)?;
         let messages = statement
@@ -114,6 +116,8 @@ impl Store {
                     })
                     .transpose()?;
                 Ok(LocalMessage {
+                    external_author: row.get(17)?,
+                    external_kind: row.get(18)?,
                     id: row.get(0)?,
                     campaign_id: row.get(1)?,
                     chat_id: row.get(2)?,

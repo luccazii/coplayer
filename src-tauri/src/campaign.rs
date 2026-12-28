@@ -125,6 +125,8 @@ pub enum ChatSubmission {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalMessage {
+    pub external_author: Option<String>,
+    pub external_kind: Option<String>,
     pub id: String,
     pub campaign_id: String,
     pub chat_id: String,
