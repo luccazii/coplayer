@@ -56,6 +56,17 @@ async function overlay(t, handlers = {}, listen = async () => () => {}, options 
     return timerId;
   };
   window.clearTimeout = (id) => timers.delete(id);
+  const intervals = new Map();
+  let clockNow = 0;
+  if (options.controlClock) {
+    window.performance.now = () => clockNow;
+    window.setInterval = (fn) => {
+      intervals.set(++timerId, fn);
+
+      return timerId;
+    };
+    window.clearInterval = (id) => intervals.delete(id);
+  }
   const frames = new Map();
   let frameId = 0;
   let frameNow = 0;
@@ -145,6 +156,11 @@ async function overlay(t, handlers = {}, listen = async () => () => {}, options 
     for (const [, fn] of queued) fn(frameNow);
     await flush();
   }
+  async function advanceClock(deltaMs) {
+    clockNow += deltaMs;
+    for (const fn of intervals.values()) fn();
+    await flush();
+  }
   await flush();
 
   if (!options.collapsed) {
@@ -153,7 +169,7 @@ async function overlay(t, handlers = {}, listen = async () => () => {}, options 
     await flush();
   }
 
-  return { get, click, input, create, calls, timers, frames, tick, stepFrame, unmount,
+  return { get, click, input, create, calls, timers, frames, tick, stepFrame, intervals, advanceClock, unmount,
     async remount() { unmount(); stop = mount(options.info); await flush(); } };
 }
 
@@ -379,6 +395,74 @@ test("a late analysis cannot replace a fresh workspace after leaving and returni
   slow.resolve({ ...running, text: "stale" });
   await flush();
   assert.ok(ui.get(".response-card-body").textContent.includes("final answer"));
+});
+
+test("the thinking strip counts from send through streaming and expands available details", async (t) => {
+  const send = Promise.withResolvers();
+  let analysis = { status: "pending", model: "test", text: "" };
+  const ui = await overlay(t, {
+    provider_status: () => connected,
+    chat_send: () => send.promise,
+    chat_analysis_status: () => analysis,
+  }, undefined, { controlClock: true });
+
+  await ui.input(composer, "What should I build?");
+  await ui.click(".bar-send-btn");
+  assert.equal(ui.get(".reasoning-label").textContent, "Pensando…");
+  assert.equal(ui.get(".reasoning-pulse").children.length, 5);
+  assert.equal(ui.get(".reasoning-elapsed").textContent.trim(), "0 s");
+  assert.equal(ui.get(".reasoning-disclosure").querySelector("summary"), null);
+
+  await ui.advanceClock(2300);
+  send.resolve(workspace("a", "", analysis));
+  await flush();
+  assert.equal(ui.get(".reasoning-elapsed").textContent.trim(), "2 s");
+
+  analysis = { ...analysis, status: "running", reasoning: "Comparing construction costs" };
+  await ui.tick();
+  const details = ui.get("details.reasoning-disclosure");
+  assert.equal(details.open, false);
+  assert.equal(details.querySelector(".reasoning-body").textContent, analysis.reasoning);
+  assert.equal(ui.get(".response-card-body").querySelector(".reasoning-preview"), null);
+  await ui.click(".reasoning-summary");
+  assert.equal(details.open, true);
+
+  await ui.click('[aria-label="Expandir histórico da conversa"]');
+  assert.equal(ui.get(".thread-list .reasoning-elapsed").textContent.trim(), "2 s");
+  await ui.advanceClock(1200);
+  await ui.click('[aria-label="Recolher histórico"]');
+  assert.equal(ui.get(".response-card .reasoning-elapsed").textContent.trim(), "3 s");
+
+  analysis = { ...analysis, text: "Build a tool workshop." };
+  await ui.tick();
+  const strip = ui.get("details.reasoning-disclosure");
+  assert.equal(strip.querySelector(".reasoning-label").textContent, "Raciocínio");
+  assert.equal(strip.querySelector(".reasoning-pulse"), null);
+  assert.equal(strip.querySelector(".reasoning-elapsed"), null);
+  assert.equal(ui.intervals.size, 0);
+});
+
+test("a rejected saved-message send clears the thinking strip and its clock", async (t) => {
+  const send = Promise.withResolvers();
+  const initial = workspace();
+  initial.messages.push({ id: "m", campaignId: "a", chatId: "chat-a", text: "saved", analysis: null });
+  const ui = await overlay(t, {
+    campaign_workspace: () => initial,
+    provider_status: () => connected,
+    chat_send: () => send.promise,
+  }, undefined, { controlClock: true });
+
+  await ui.click(".history-btn");
+  await ui.click(".inline-link.accent");
+  assert.equal(ui.get(".thread-pending-send .reasoning-elapsed").textContent.trim(), "0 s");
+  await ui.advanceClock(1500);
+  assert.equal(ui.get(".reasoning-elapsed").textContent.trim(), "1 s");
+
+  send.reject(Error("provider unavailable"));
+  await flush();
+  assert.match(ui.get(".thread-banner [role='alert']").textContent, /provider unavailable/);
+  assert.equal(ui.get(".thread-drawer").querySelector(".reasoning-disclosure"), null);
+  assert.equal(ui.intervals.size, 0);
 });
 
 test("unmount during a read prevents any further status request or timer", async (t) => {

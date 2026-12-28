@@ -11,7 +11,7 @@ import { useStreamingScroll } from "../../composables/useStreamingScroll";
 import MarkdownContent from "../markdown/MarkdownContent.vue";
 import OverlayIcons from "./OverlayIcons.vue";
 import ReasoningDisclosure from "./ReasoningDisclosure.vue";
-import { analysisActive, analysisLabels } from "../../lib/analysis";
+import { analysisActive, analysisLabels, analysisThinking } from "../../lib/analysis";
 
 const authors = { codex: "Codex", chatgpt: "ChatGPT", claude: "Claude", player: "Jogador", other: "Outro assistente" };
 const kinds = { note: "Nota", summary: "Resumo", answer: "Resposta", question: "Pergunta" };
@@ -23,6 +23,8 @@ interface Props {
   messages: LocalMessage[];
   pendingConfirmations?: PendingConfirmationView[];
   featuredMessage: LocalMessage | null;
+  pendingSendStartedAt: number | null;
+  analysisStartedAt: number | null;
   historyMessageId: string;
   historyImages: Attachment[];
   busy: boolean;
@@ -76,11 +78,7 @@ watch(
   <div class="glass-panel thread-drawer">
     <div class="thread-header">
       <div class="thread-title-group">
-        <span
-          class="card-dot"
-          :class="{ pulsing: analysisActive(featuredMessage?.analysis ?? null) }"
-          aria-hidden="true"
-        ></span>
+        <span class="card-dot" aria-hidden="true"></span>
         <div>
           <p class="thread-kicker">{{ campaignName }}</p>
           <h3>{{ chatTitle }}</h3>
@@ -198,10 +196,10 @@ watch(
             Resposta parcial
           </p>
           <ReasoningDisclosure
-            v-if="message.analysis.reasoning?.trim()"
+            v-if="message.analysis.reasoning?.trim() || analysisThinking(message.analysis)"
             :reasoning="message.analysis.reasoning"
-            :active="analysisActive(message.analysis)"
-            :has-reply="!!messageResponseText(message).trim()"
+            :thinking="analysisThinking(message.analysis)"
+            :started-at="message.id === featuredMessage?.id ? analysisStartedAt : null"
           />
           <MarkdownContent
             v-if="messageResponseText(message).trim()"
@@ -246,7 +244,13 @@ watch(
         </div>
       </li>
     </ol>
-    <p v-else class="panel-empty">Nenhuma mensagem nesta conversa ainda.</p>
+    <p v-else-if="pendingSendStartedAt === null" class="panel-empty">Nenhuma mensagem nesta conversa ainda.</p>
+    <ReasoningDisclosure
+      v-if="pendingSendStartedAt !== null"
+      class="thread-pending-send"
+      :started-at="pendingSendStartedAt"
+      thinking
+    />
   </div>
 </template>
 
@@ -259,6 +263,9 @@ watch(
   max-height: min(64vh, 580px);
   padding: 14px 16px;
   user-select: text;
+}
+.thread-pending-send {
+  margin: 8px 0 0;
 }
 .thread-banner {
   display: flex;

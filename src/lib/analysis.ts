@@ -13,3 +13,7 @@ export const analysisLabels: Record<ChatAnalysis["status"], string> = {
 export function analysisActive(analysis: ChatAnalysis | null): boolean {
   return !!analysis && ["pending", "starting", "running", "cancelling"].includes(analysis.status);
 }
+
+export function analysisThinking(analysis: ChatAnalysis | null): boolean {
+  return !!analysis && analysisActive(analysis) && analysis.status !== "cancelling" && !analysis.text.trim();
+}
