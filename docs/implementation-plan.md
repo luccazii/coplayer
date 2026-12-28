@@ -172,7 +172,10 @@ SQLite v16 stores immutable strategy versions per campaign, idempotent requests 
 
 **Verification.** Formatting, Clippy, lint, 133 Rust tests, 62 overlay tests and macOS bundle verification passed. Tests cover two dated iron prices, missing baselines, prior plan recovery, rejected writes, progress after restart, campaign isolation and preserving the composer. The signed macOS voice profile announced 21 tools. Local MCP calls returned both priority versions and a missing baseline for each of four indicators. The native panel displayed both current priorities with collapsed sides. Escape restored the chat.
 
-**Next step.** Run the [history trial](voice-mcp.md#07-history-and-comparisons) and [strategy trial](voice-mcp.md#08-strategy-and-overlay) with ChatGPT. Voice style adherence, live progress handoff, game focus and Windows remain pending.
+**Phase 07 closure.** ChatGPT recovered the previous and current political priorities, the change in military strategy and the time-limited restriction on wars. It distinguished a proposed economic plan from approved decisions. With a single undated test image, it reported all four financial values and declined to infer a trend. The two-date comparison was verified in Rust with iron prices of 40 and 30, a 25% decrease.
+
+**Phase 08 closure.** The player confirmed that ChatGPT displayed a five-action plan on the macOS overlay. SQLite retained version 1 with five pending actions and version 2 with the first completed, the second in progress and the remaining three unchanged. Both versions preserved the strategist preference, task IDs and priority order. The player then confirmed that a new ChatGPT conversation retrieved and displayed the updated plan. Cross-client handoff, focus during gameplay and Windows remain separate follow-up checks.
+
 
 ### Custom capture shortcut (2026-12-26)
 

@@ -14,8 +14,8 @@ The implementing LLM owns sequencing, validation timing and the handoff. The pla
 | [04 Sessions and provider handoff](#04-sessions-and-provider-handoff) | P0 | 02, 03 for visual handoff | [x] closed | [x] ChatGPT macOS flow, handoff deferred |
 | [05 Campaign conversations](#05-campaign-conversations) | P0 | 02, 04 for session routing | [x] closed | [x] ChatGPT macOS flow, Claude deferred |
 | [06 External images](#06-external-images) | P1 | 03, 05 | [x] closed | [x] direct ChatGPT macOS flow, picker deferred |
-| [07 History and comparisons](#07-history-and-comparisons) | P1 | 02, 03 | [x] implemented | [ ] |
-| [08 Strategy and overlay](#08-strategy-and-overlay) | P1 | 04, 05, 07 | [x] implemented | [ ] |
+| [07 History and comparisons](#07-history-and-comparisons) | P1 | 02, 03 | [x] closed | [x] ChatGPT macOS and synthetic comparison |
+| [08 Strategy and overlay](#08-strategy-and-overlay) | P1 | 04, 05, 07 | [x] closed | [x] ChatGPT macOS, cross-client handoff deferred |
 
 ### Working agreement
 
@@ -138,6 +138,8 @@ The implementing LLM owns sequencing, validation timing and the handoff. The pla
 
 **Acceptance.** Compare two dated iron prices, recover the earlier strategy after a revision and explain when a missing baseline prevents comparison.
 
+**Phase 07 closure.** ChatGPT recovered the previous and current political priorities, the change in military strategy and the time-limited restriction on wars. It distinguished a proposed economic plan from approved decisions. With a single undated test image, it reported all four financial values and declined to infer a trend. The two-date comparison was verified in Rust with iron prices of 40 and 30, a 25% decrease.
+
 ## 08 Strategy and overlay
 
 - [x] Add `get_strategy_plan` and `update_strategy_plan` for ordered actions, priorities and evidence-backed or player-reported progress. Preserve previous versions and unresolved tasks.
@@ -147,6 +149,8 @@ The implementing LLM owns sequencing, validation timing and the handoff. The pla
 **Trial.** Ask for a three-step plan, approve saving it and request it on screen. Dismiss the card with Escape. Report completing the first action by voice. Check the prior version, then resume in another client and confirm only remaining steps are suggested. Request teacher mode and verify the next briefing. Retry an older version and verify that the committed plan is intact.
 
 **Acceptance.** Request a plan by voice, review it in the native overlay, mark one action complete and resume with the remaining actions in another client. Confirm focus, panel dismissal and recovery after failed writes.
+
+**Phase 08 closure.** The player confirmed that ChatGPT displayed a five-action plan on the macOS overlay. SQLite retained version 1 with five pending actions and version 2 with the first completed, the second in progress and the remaining three unchanged. Both versions preserved the strategist preference, task IDs and priority order. The player then confirmed that a new ChatGPT conversation retrieved and displayed the updated plan. Cross-client handoff, focus during gameplay and Windows remain separate follow-up checks.
 
 ## Measurement and handoff
 
