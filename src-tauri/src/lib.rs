@@ -1,3 +1,14 @@
+// Tauri embeds Common Controls v6 in the app binary, but the library tests
+// also load the desktop UI through the MCP protocol.
+#[cfg(all(
+    test,
+    target_os = "windows",
+    target_env = "msvc",
+    target_arch = "x86_64"
+))]
+#[link(name = "resource", kind = "dylib")]
+unsafe extern "C" {}
+
 mod campaign;
 mod commands;
 mod game;
