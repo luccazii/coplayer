@@ -10,5 +10,15 @@ fn main() {
         }
         println!("cargo:rerun-if-changed=src/platform/macos.m");
     }
-    tauri_build::build()
+
+    tauri_build::build();
+
+    // Tauri links its Common Controls v6 manifest only to binaries. The library
+    // test harness also loads the desktop UI through the MCP protocol.
+    if std::env::var("TARGET").as_deref() == Ok("x86_64-pc-windows-msvc") {
+        let output = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+        let resource = output.join("resource.lib");
+
+        println!("cargo:rustc-link-arg={}", resource.display());
+    }
 }
