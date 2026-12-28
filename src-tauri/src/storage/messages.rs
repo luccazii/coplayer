@@ -70,9 +70,15 @@ impl Store {
         pending: PendingAttachment,
     ) -> Result<Attachment, String> {
         self.validate_draft(target)?;
-        self.add_scoped(Source::Capture, Some(&target.chat_id), vec![pending], false)?
-            .pop()
-            .ok_or("Nenhuma captura foi armazenada.".into())
+        self.add_scoped(
+            Source::Capture,
+            Some(&target.chat_id),
+            vec![pending],
+            false,
+            None,
+        )?
+        .pop()
+        .ok_or("Nenhuma captura foi armazenada.".into())
     }
 
     pub fn remove_chat_attachment(

@@ -12,8 +12,8 @@ The implementing LLM owns sequencing, validation timing and the handoff. The pla
 | [02 Automatic campaign updates](#02-automatic-campaign-updates) | P0 | Existing memory rules | [x] implemented | [ ] voice trials deferred |
 | [03 On-demand capture](#03-on-demand-capture) | P0 | Existing capture and MCP reads | [x] implemented | [ ] |
 | [04 Sessions and provider handoff](#04-sessions-and-provider-handoff) | P0 | 02, 03 for visual handoff | [x] closed | [x] ChatGPT macOS flow, handoff deferred |
-| [05 Campaign conversations](#05-campaign-conversations) | P0 | 02, 04 for session routing | [x] implemented | [ ] |
-| [06 External images](#06-external-images) | P1 | 03, 05 | [ ] | [ ] |
+| [05 Campaign conversations](#05-campaign-conversations) | P0 | 02, 04 for session routing | [x] closed | [x] ChatGPT macOS flow, Claude deferred |
+| [06 External images](#06-external-images) | P1 | 03, 05 | [x] implemented | [ ] |
 | [07 History and comparisons](#07-history-and-comparisons) | P1 | 02, 03 | [ ] | [ ] |
 | [08 Strategy and overlay](#08-strategy-and-overlay) | P1 | 04, 05, 07 | [ ] | [ ] |
 
@@ -116,10 +116,14 @@ The implementing LLM owns sequencing, validation timing and the handoff. The pla
 
 **Acceptance.** Append a strategy to the economy chat, recover it after restart and verify ordering, pagination, authorship, no unsolicited generation and rejection of mismatched campaign/chat IDs.
 
+**Trial result.** ChatGPT/Codex appended the strategy once and retrieved its specific construction thresholds in a fresh conversation. The original client reported “other”. New connections recognize known MCP client names and retain the explicit player author. Existing history is preserved. Claude handoff and live verification of the new label remain pending.
+
 ## 06 External images
 
-- [ ] Add `import_capture` for explicitly supplied image bytes or a player-selected import via Coplayer when client attachments are unavailable. Validate type, size and decoding. Avoid arbitrary path reads. Attach to the intended campaign and conversation.
-- [ ] Preserve external origin, known original time and import time separately. Reuse the existing read and evidence path before accepting observations.
+- [x] Add `import_capture` for explicitly supplied image bytes or a player-selected import via Coplayer when client attachments are unavailable. Validate type, size and decoding. Avoid arbitrary path reads. Attach to the intended campaign and conversation.
+- [x] Preserve external origin, known original time and import time separately. Reuse the existing read and evidence path before accepting observations.
+
+**Trial.** Use a distinct synthetic screenshot and ask the client to save it in a named conversation. Resolve IDs through list_conversations. Send source attachment with raw base64 or source picker with no data. Never pass paths. Reuse the same requestId on retry. Read the returned captureId and compare the marker and values. Reopen the app and inspect the chat attachment. Verify that originalAtMs stays unknown unless supplied. Record whether the assistant forwarded bytes or used the local picker.
 
 **Acceptance.** Import the original trial's equivalent synthetic PNG into a campaign with no captures. Verify attribution after restart, replay safety, invalid input handling and isolation. Record attachment support separately for each client.
 

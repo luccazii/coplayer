@@ -4,6 +4,7 @@ mod campaigns;
 pub(crate) mod configuration_proposals;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) mod conversations;
+pub(crate) mod imports;
 mod memory;
 mod messages;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -180,7 +181,7 @@ impl Store {
         let version: u32 = connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .map_err(failure)?;
-        if version > 14 {
+        if version > 15 {
             return Err("Este banco foi criado por uma versão mais recente do Coplayer.".into());
         }
 
@@ -300,6 +301,13 @@ impl Store {
             tx.commit().map_err(failure)?;
         }
 
+        if version < 15 {
+            let tx = connection.transaction().map_err(failure)?;
+            tx.execute_batch(include_str!("imports.sql"))
+                .map_err(failure)?;
+            tx.commit().map_err(failure)?;
+        }
+
         connection
             .execute(
                 "UPDATE chat_analyses SET status='cancelled', detail=?1 WHERE status='pending'",
@@ -391,7 +399,7 @@ impl Store {
         message_id: Option<&str>,
     ) -> Result<Vec<(Attachment, String)>, String> {
         let mut statement = self.connection.prepare(
-            "SELECT id, name, mime, byte_count, width, height, created_at_ms, sha256 FROM attachments WHERE (?1 IS NULL OR source = ?1) AND owner_chat_id IS ?2 AND message_id IS ?3 AND mcp_capture=0 AND deleted = 0 ORDER BY created_at_ms, rowid"
+            "SELECT id, name, mime, byte_count, width, height, created_at_ms, sha256 FROM attachments WHERE (?1 IS NULL OR source = ?1) AND owner_chat_id IS ?2 AND message_id IS ?3 AND (mcp_capture=0 OR ?3 IS NOT NULL) AND deleted = 0 ORDER BY created_at_ms, rowid"
         ).map_err(failure)?;
         statement
             .query_map(
@@ -448,7 +456,7 @@ impl Store {
         source: Source,
         pending: Vec<PendingAttachment>,
     ) -> Result<Vec<Attachment>, String> {
-        self.add_scoped(source, None, pending, false)
+        self.add_scoped(source, None, pending, false, None)
     }
 
     pub(crate) fn add_mcp_capture(
@@ -463,9 +471,15 @@ impl Store {
 
         self.check_scope(campaign)?;
 
-        self.add_scoped(Source::Capture, Some(&target.chat_id), vec![pending], true)?
-            .pop()
-            .ok_or_else(|| "Captura indisponível.".into())
+        self.add_scoped(
+            Source::Capture,
+            Some(&target.chat_id),
+            vec![pending],
+            true,
+            None,
+        )?
+        .pop()
+        .ok_or_else(|| "Captura indisponível.".into())
     }
 
     fn add_scoped(
@@ -474,6 +488,7 @@ impl Store {
         chat_id: Option<&str>,
         pending: Vec<PendingAttachment>,
         mcp_capture: bool,
+        import: Option<&imports::Import>,
     ) -> Result<Vec<Attachment>, String> {
         let existing = if mcp_capture {
             Vec::new()
@@ -543,6 +558,10 @@ impl Store {
                     .map_err(failure)?;
                 tx.execute("INSERT INTO attachments (id, source, name, mime, byte_count, width, height, sha256, created_at_ms, owner_chat_id,mcp_capture) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
                     params![item.id, source.value(), item.name, item.mime, item.bytes as i64, item.width, item.height, digest(bytes), item.created_at_ms, chat_id,mcp_capture]).map_err(failure)?;
+
+                if let Some(input) = import {
+                    input.attach(&tx, item)?;
+                }
             }
 
             // Persist directory entries before committing metadata that references them.

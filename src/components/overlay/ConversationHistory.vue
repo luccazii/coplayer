@@ -12,7 +12,7 @@ import MarkdownContent from "../markdown/MarkdownContent.vue";
 import OverlayIcons from "./OverlayIcons.vue";
 import { analysisActive, analysisLabels } from "../../lib/analysis";
 
-const authors = { chatgpt: "ChatGPT", claude: "Claude", player: "Jogador", other: "Outro assistente" };
+const authors = { codex: "Codex", chatgpt: "ChatGPT", claude: "Claude", player: "Jogador", other: "Outro assistente" };
 const kinds = { note: "Nota", summary: "Resumo", answer: "Resposta", question: "Pergunta" };
 
 interface Props {

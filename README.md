@@ -39,6 +39,10 @@ Ask the assistant to resume play. `get_session_briefing` reads the active campai
 
 Ask the assistant to leave a plan in a named conversation. `list_conversations` identifies the selected chat and the session default. The assistant should clarify ambiguous names. `get_conversation_history` returns the newest page in chronological order, including internal replies and reported external authors. It excludes drafts and image bytes. With automatic updates enabled, `append_conversation_message` saves a note, summary, answer or question by chat ID in the active campaign. Reusing the same request ID and content returns the original receipt. Open the conversation history to review it. Sending a saved entry to an internal provider requires a separate action.
 
+For new messages, Coplayer recognizes Codex, ChatGPT and Claude from the MCP initialization name. It preserves explicit player quotations and falls back to the reported author or “Outro assistente” for unknown clients. These are attribution labels supplied by clients and do not authenticate the sender.
+
+To import a screenshot, enable automatic updates, attach a PNG or JPEG to the assistant and ask to save it in a named chat. If the client cannot forward the exact bytes, ask it to open the Coplayer file picker. Select one image up to 8 MiB and 4096 pixels per side. Import requires no live capture permission. It stores a local image in the chat and makes it available under the campaign’s sharing policy. The assistant should call `read_capture` for the returned ID before submitting observations. The original time can be unknown.
+
 The [voice-first MCP plan](docs/voice-mcp.md) tracks desktop trials. Voice confirmation and screenshot suggestions still need separate verification in ChatGPT and Claude.
 
 ```mermaid

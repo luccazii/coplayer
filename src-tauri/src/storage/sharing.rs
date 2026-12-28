@@ -22,6 +22,9 @@ struct CaptureChoice {
     pub id: String,
     pub name: String,
     pub created_at_ms: i64,
+    pub source: Option<String>,
+    pub original_at_ms: Option<i64>,
+    pub chat_id: String,
 }
 
 #[derive(Serialize)]
@@ -114,7 +117,7 @@ impl Store {
         let mut query = self
             .connection
             .prepare(
-                "SELECT a.id, a.name, a.created_at_ms FROM attachments a
+                "SELECT a.id, a.name, a.created_at_ms,i.source,i.original_at_ms,a.owner_chat_id FROM attachments a LEFT JOIN imported_captures i ON i.capture_id=a.id
              JOIN chats c ON c.id=a.owner_chat_id WHERE c.campaign_id=?1
              AND a.source='capture' AND a.deleted=0 ORDER BY a.created_at_ms DESC, a.id",
             )
@@ -126,6 +129,9 @@ impl Store {
                     id: row.get(0)?,
                     name: row.get(1)?,
                     created_at_ms: row.get(2)?,
+                    source: row.get(3)?,
+                    original_at_ms: row.get(4)?,
+                    chat_id: row.get(5)?,
                 })
             })
             .map_err(failure)?
@@ -137,14 +143,14 @@ impl Store {
         let policy = self.check_scope(campaign)?;
 
         let (mime, hash, origin): (String, String, VerifiedEvidenceOrigin) = self.connection.query_row(
-            "SELECT a.mime, a.sha256, a.created_at_ms, c.id, a.message_id,
+            "SELECT a.mime, a.sha256, coalesce(i.original_at_ms,a.created_at_ms), c.id, a.message_id,
                     coalesce(m.configuration_id,
                         (SELECT cfg.id FROM campaign_configurations cfg
                          WHERE cfg.campaign_id=c.campaign_id AND cfg.created_at_ms<=a.created_at_ms
                          ORDER BY cfg.created_at_ms DESC,cfg.rowid DESC LIMIT 1),
                         c.configuration_id)
              FROM attachments a JOIN chats c ON c.id=a.owner_chat_id
-             LEFT JOIN messages m ON m.id=a.message_id AND m.chat_id=c.id WHERE c.campaign_id=?1 AND a.id=?2 AND a.deleted=0 AND a.source='capture'",
+             LEFT JOIN imported_captures i ON i.capture_id=a.id LEFT JOIN messages m ON m.id=a.message_id AND m.chat_id=c.id WHERE c.campaign_id=?1 AND a.id=?2 AND a.deleted=0 AND a.source='capture'",
             [campaign,id], |row| Ok((row.get(0)?,row.get(1)?,VerifiedEvidenceOrigin {
                 observed_at_ms:row.get(2)?, chat_id:row.get(3)?, message_id:row.get(4)?,
                 configuration_id:row.get(5)?, player_text:None,
@@ -155,7 +161,17 @@ impl Store {
             return Err("O arquivo da captura foi alterado.".into());
         }
 
+        let external=self.connection.query_row(
+            "SELECT i.source,i.original_at_ms,a.created_at_ms FROM imported_captures i JOIN attachments a ON a.id=i.capture_id WHERE a.id=?1",
+            [id],|r|Ok(json!({"source":r.get::<_,String>(0)?,"originalAtMs":r.get::<_,Option<i64>>(1)?,"importedAtMs":r.get::<_,i64>(2)?}))
+        ).optional().map_err(failure)?;
         let created = origin.observed_at_ms;
+        let description = match external {
+            Some(meta) => format!(
+                "External image {id} {meta}. Import time does not establish when the image was taken."
+            ),
+            None => format!("Saved capture {id}, recorded at Unix time {created} ms."),
+        };
         let read = CaptureRead {
             campaign: campaign.into(),
             id: id.into(),
@@ -169,7 +185,7 @@ impl Store {
         } else {
             "Read only. Do not submit memory proposals for this image.".into()
         };
-        let content = json!([{"type":"text","text":format!("Saved capture {id}, recorded at Unix time {created} ms. {instruction}")},
+        let content = json!([{"type":"text","text":format!("{description} {instruction}")},
             {"type":"image","mimeType":mime,"data":STANDARD.encode(bytes)}]);
 
         Ok((content, read))
@@ -368,11 +384,17 @@ impl Store {
                 .iter()
                 .filter(|item| item.provenance.is_stale)
                 .count();
-        let latest_capture_at_ms = captures.first().map(|capture| capture.created_at_ms);
+        let latest_capture_at_ms = captures.first().and_then(|capture| {
+            if capture.source.is_some() {
+                capture.original_at_ms
+            } else {
+                Some(capture.created_at_ms)
+            }
+        });
         let latest_capture_age_ms = latest_capture_at_ms.map(|ts| (now_ms - ts).max(0));
         let has_captures = !captures.is_empty();
         let capture_is_stale =
-            latest_capture_age_ms.is_some_and(|age| age >= CAPTURE_STALE_AFTER_MS);
+            has_captures && latest_capture_age_ms.is_none_or(|age| age >= CAPTURE_STALE_AFTER_MS);
 
         let mut suggested_actions = Vec::new();
         if !has_captures {
@@ -380,6 +402,8 @@ impl Store {
                 code: "missing_capture",
                 guidance: "No captures have been saved for this campaign yet. If the player asks about the current game state, use captureGuidance to suggest a specific screen or accept a spoken description.".into(),
             });
+        } else if latest_capture_age_ms.is_none() {
+            suggested_actions.push(FreshnessAction{code:"unknown_capture_time",guidance:"External image with unknown original time. Confirm freshness before relying on it.".into()});
         } else if capture_is_stale {
             let age_minutes = latest_capture_age_ms.unwrap_or(0) / 60_000;
             suggested_actions.push(FreshnessAction {

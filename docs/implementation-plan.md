@@ -152,7 +152,15 @@ Schema v14 links external attribution and a campaign-scoped request ID to a loca
 
 **Verification.** Formatting, Clippy, lint, 131 Rust tests, 61 overlay tests and macOS bundle verification passed. Tests cover restart, duplicate requests, conflicting reuse, inactive campaigns, mismatched chats, pagination, draft preservation, attribution and no generated answer. The signed macOS voice build preserved the previous closing report and returned the selected economy chat with its two messages. Claude Desktop advertised 15 tools.
 
-**Next step.** Run the [conversation trial](voice-mcp.md#05-campaign-conversations) with a voice client and check the native history after restart. Actual voice append and Windows acceptance remain open. Earlier capture and handoff trials remain deferred.
+**Phase 05 closure.** ChatGPT/Codex saved the full economic strategy once in the selected chat with no internal answer. A fresh conversation recovered the plan and construction thresholds. The original receipt identified the client as other. New messages derive assistant attribution from the MCP client name where recognized. Player quotations retain their explicit author. The client name is self-reported. Existing messages remain unchanged. Live label verification and Claude handoff remain pending.
+
+### Phase 06 external images
+
+SQLite v15 records an external source and optional original timestamp alongside the attachment’s import timestamp. The existing campaign update switch controls writes. The tool checks the active campaign and chat and uses exact base64 bytes or a native single-file picker. It accepts no client paths. The attachment, message, attribution and request ID commit together. The standard image validator enforces PNG or JPEG, 8 MiB and 4096 pixels per side. Imports use a larger bounded transport frame. The assistant must read the saved capture on the same connection before proposing observations. Unknown original time prompts a freshness check.
+
+**Verification.** Formatting, Clippy, lint, 132 Rust tests, 61 overlay tests and macOS bundle verification passed. A synthetic image round trip covered client identification, retry, malformed input, restart, attachment visibility and campaign isolation. The signed macOS test app announced sixteen tools. A 70,000-byte invalid image reached the native decoder and was rejected without changing the conversation list.
+
+**Next step.** Run the [external image trial](voice-mcp.md#06-external-images) with ChatGPT. Record byte forwarding and picker behavior separately. Live client acceptance, Claude and Windows remain pending.
 
 ### Custom capture shortcut (2026-12-26)
 

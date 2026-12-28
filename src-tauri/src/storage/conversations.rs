@@ -18,7 +18,8 @@ pub(crate) struct Append {
     pub campaign_id: String,
     chat_id: String,
     request_id: String,
-    author: String,
+    #[serde(default)]
+    pub author: String,
     kind: String,
     text: String,
 }
@@ -84,7 +85,9 @@ impl Store {
             .connection
             .prepare(
                 "SELECT m.id,m.text,m.created_at_ms,e.author,e.kind,a.provider,a.status,a.response,
-             (SELECT count(*) FROM attachments WHERE message_id=m.id AND deleted=0)
+             (SELECT count(*) FROM attachments WHERE message_id=m.id AND deleted=0),
+             (SELECT i.capture_id FROM imported_captures i JOIN attachments a ON i.capture_id=a.id
+              WHERE a.message_id=m.id AND a.deleted=0 LIMIT 1)
              FROM messages m LEFT JOIN external_messages e ON e.message_id=m.id
              LEFT JOIN chat_analyses a ON a.message_id=m.id
              WHERE m.campaign_id=?1 AND m.chat_id=?2 AND (m.created_at_ms,m.rowid)<(?3,?4)
@@ -101,7 +104,7 @@ impl Store {
             Ok(json!({"messageId":row.get::<_,String>(0)?,"text":row.get::<_,String>(1)?,
                 "createdAtMs":row.get::<_,i64>(2)?,"external":author.is_some(),"author":author.as_deref().unwrap_or("player"),
                 "kind":row.get::<_,Option<String>>(4)?.as_deref().unwrap_or("message"),"internalAnswer":answer,
-                "attachmentCount":row.get::<_,i64>(8)?}))
+                "attachmentCount":row.get::<_,i64>(8)?,"importedCaptureId":row.get::<_,Option<String>>(9)?}))
         }).map_err(failure)?.collect::<Result<Vec<_>,_>>().map_err(failure)?;
         let more = messages.len() > limit;
         messages.truncate(limit);
@@ -125,7 +128,7 @@ impl Store {
             || input.request_id.len() > 128
             || !matches!(
                 input.author.as_str(),
-                "chatgpt" | "claude" | "player" | "other"
+                "chatgpt" | "codex" | "claude" | "player" | "other"
             )
             || !matches!(
                 input.kind.as_str(),
@@ -140,7 +143,7 @@ impl Store {
 
         let tx = self.connection.transaction().map_err(failure)?;
         let prior = tx.query_row(
-            "SELECT m.id,m.created_at_ms,m.chat_id=?3 AND m.text=?4 AND e.author=?5 AND e.kind=?6
+            "SELECT m.id,m.created_at_ms,m.chat_id=?3 AND m.text=?4 AND e.author=?5 AND e.kind=?6 AND NOT EXISTS(SELECT 1 FROM attachments a JOIN imported_captures i ON i.capture_id=a.id WHERE a.message_id=m.id)
              FROM external_messages e JOIN messages m ON m.id=e.message_id
              WHERE e.campaign_id=?1 AND e.request_id=?2",
             params![campaign,input.request_id,input.chat_id,input.text,input.author,input.kind],

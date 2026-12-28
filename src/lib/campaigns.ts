@@ -161,7 +161,7 @@ export interface DraftTarget {
 }
 
 export interface LocalMessage {
-  externalAuthor?: "chatgpt" | "claude" | "player" | "other" | null;
+  externalAuthor?: "codex" | "chatgpt" | "claude" | "player" | "other" | null;
   externalKind?: "note" | "summary" | "answer" | "question" | null;
   id: string;
   campaignId: string;
