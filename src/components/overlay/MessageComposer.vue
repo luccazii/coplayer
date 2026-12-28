@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch } from "vue";
 import type { Attachment } from "../../lib/attachments";
+import { chatCommands, type ChatCommand } from "../../lib/chatCommands";
 import type {
   ActiveProviderKind,
   OpenCodeGoStatus,
@@ -43,6 +44,7 @@ const emit = defineEmits<{
   save: [];
   submitLocal: [];
   send: [];
+  executeCommand: [command: ChatCommand];
   selectProvider: [provider: ActiveProviderKind];
   selectProviderModel: [provider: ActiveProviderKind, model: string];
   refreshModels: [];
@@ -52,9 +54,51 @@ const emit = defineEmits<{
 const input = ref<HTMLTextAreaElement | null>(null);
 const contextMenu = ref<{ x: number; y: number } | null>(null);
 const contextMenuEl = ref<HTMLElement | null>(null);
+const commandMenuId = useId();
+const composerFocused = ref(false);
+const commandMenuDismissed = ref(false);
+const selectedCommandIndex = ref(0);
 let pastePending = false;
 
 defineExpose({ focus: () => input.value?.focus() });
+
+const enabled = computed(() => props.desktop && props.activeChat && !props.busy);
+const suggestions = computed(() => {
+  if (!enabled.value || !composerFocused.value || commandMenuDismissed.value) return [];
+
+  return chatCommands.filter(({ token }) => draft.value.startsWith("/") && token.startsWith(draft.value));
+});
+const selectedCommand = computed(() => suggestions.value[selectedCommandIndex.value]);
+const exactCommand = computed(() => chatCommands.find(({ token }) => token === draft.value));
+const commandToRun = computed(() => selectedCommand.value ?? exactCommand.value);
+const canSendMessage = computed(() => props.canSubmit && props.canSend);
+
+watch(draft, () => {
+  selectedCommandIndex.value = 0;
+  commandMenuDismissed.value = false;
+});
+
+function commandOptionId(command: ChatCommand): string {
+  return `${commandMenuId}-${command.slice(1)}`;
+}
+
+function executeCommand(command: ChatCommand) {
+  if (!enabled.value) return;
+
+  commandMenuDismissed.value = true;
+  emit("executeCommand", command);
+}
+
+function submitComposer() {
+  if (!enabled.value) return;
+
+  if (commandToRun.value) {
+    executeCommand(commandToRun.value.token);
+    return;
+  }
+
+  if (canSendMessage.value) emit("send");
+}
 
 const sendLabel = computed(() =>
   props.activeProvider === "opencode_go" ? "Enviar ao OpenCode Go" : "Enviar ao ChatGPT",
@@ -136,6 +180,7 @@ function openContextMenu(event: MouseEvent) {
   event.preventDefault();
   if (document.activeElement !== input.value) input.value?.focus();
 
+  commandMenuDismissed.value = true;
   contextMenu.value = {
     x: clampMenuPosition(event.clientX, window.innerWidth - CONTEXT_MENU_WIDTH),
     y: clampMenuPosition(event.clientY, window.innerHeight - CONTEXT_MENU_HEIGHT),
@@ -185,15 +230,48 @@ function onWindowPointerDown(event: PointerEvent) {
 }
 
 function onWindowKeydown(event: KeyboardEvent) {
-  if (!contextMenu.value || event.key !== "Escape") return;
+  if (event.key !== "Escape" || event.isComposing) return;
+
+  if (contextMenu.value) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    closeContextMenu();
+  }
+}
+
+function handleCommandMenuKey(event: KeyboardEvent): boolean {
+  const selected = selectedCommand.value;
+  if (!selected || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return false;
+
+  switch (event.key) {
+    case "ArrowUp":
+    case "ArrowDown": {
+      const count = suggestions.value.length;
+      const step = { ArrowUp: count - 1, ArrowDown: 1 }[event.key];
+      selectedCommandIndex.value = (selectedCommandIndex.value + step) % count;
+      break;
+    }
+    case "Tab":
+      draft.value = selected.token;
+      void nextTick(() => { commandMenuDismissed.value = true; });
+      break;
+    case "Escape":
+      commandMenuDismissed.value = true;
+      event.stopPropagation();
+      break;
+    default:
+      return false;
+  }
 
   event.preventDefault();
-  event.stopImmediatePropagation();
-  closeContextMenu();
+
+  return true;
 }
 
 function onComposerKeydown(event: KeyboardEvent) {
   if (event.isComposing) return;
+
+  if (handleCommandMenuKey(event)) return;
 
   if (isPasteShortcut(event)) {
     event.preventDefault();
@@ -204,7 +282,7 @@ function onComposerKeydown(event: KeyboardEvent) {
   if (event.key !== "Enter" || event.shiftKey) return;
 
   event.preventDefault();
-  if (!props.busy && props.canSubmit && props.canSend) emit("send");
+  if (!event.repeat || !commandToRun.value) submitComposer();
 }
 
 onMounted(() => {
@@ -220,6 +298,28 @@ onUnmounted(() => {
 
 <template>
   <div class="input-bar" :aria-busy="busy">
+    <div
+      v-if="suggestions.length"
+      :id="commandMenuId"
+      class="chat-command-menu"
+      role="listbox"
+      aria-label="Comandos do chat"
+    >
+      <div
+        v-for="(command, index) in suggestions"
+        :id="commandOptionId(command.token)"
+        :key="command.token"
+        class="chat-command-option"
+        role="option"
+        :aria-selected="index === selectedCommandIndex"
+        @mousedown.prevent
+        @click="executeCommand(command.token)"
+      >
+        <code>{{ command.token }}</code>
+        <span>{{ command.label }}</span>
+      </div>
+    </div>
+
     <button
       type="button"
       class="bar-icon-btn"
@@ -279,13 +379,18 @@ onUnmounted(() => {
       :disabled="busy || !desktop || !activeChat"
       placeholder="Pergunte ao Coplayer ou compare caminhos..."
       aria-label="Pergunte ao Coplayer ou compare caminhos"
+      aria-autocomplete="list"
+      :aria-controls="suggestions.length ? commandMenuId : undefined"
+      :aria-activedescendant="selectedCommand ? commandOptionId(selectedCommand.token) : undefined"
+      @focus="composerFocused = true"
+      @blur="composerFocused = false"
       @keydown="onComposerKeydown"
       @paste="onComposerPaste"
       @contextmenu="openContextMenu"
     ></textarea>
 
     <button
-      v-if="dirty && activeChat"
+      v-if="dirty && activeChat && !commandToRun"
       type="button"
       class="bar-subtle-btn"
       :disabled="busy"
@@ -296,7 +401,7 @@ onUnmounted(() => {
     </button>
 
     <button
-      v-if="canSubmit && !canSend && activeChat"
+      v-if="canSubmit && !canSend && activeChat && !commandToRun"
       type="button"
       class="bar-subtle-btn"
       :disabled="busy"
@@ -322,11 +427,12 @@ onUnmounted(() => {
     <button
       type="button"
       class="bar-send-btn"
-      :class="{ ready: canSubmit && canSend }"
-      :disabled="busy || !canSubmit || !canSend"
-      :title="sendTooltip"
-      :aria-label="sendLabel"
-      @click="emit('send')"
+      :class="{ ready: commandToRun || canSendMessage }"
+      :disabled="!enabled || (!commandToRun && !canSendMessage)"
+      :title="commandToRun?.label ?? sendTooltip"
+      :aria-label="commandToRun?.label ?? sendLabel"
+      @mousedown.prevent
+      @click="submitComposer"
     >
       <OverlayIcons name="send" :size="16" />
     </button>
@@ -352,6 +458,7 @@ onUnmounted(() => {
 <style scoped>
 /* Input Bar with Inline Capture Chips (PR #23) */
 .input-bar {
+  position: relative;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -365,6 +472,36 @@ onUnmounted(() => {
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.12),
     0 14px 40px rgba(0, 0, 0, 0.56);
+}
+.chat-command-menu {
+  position: absolute;
+  z-index: 1;
+  bottom: calc(100% + 6px);
+  left: 0;
+  width: min(340px, 100%);
+  padding: 5px;
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  border-radius: 12px;
+  background: #101d26;
+  box-shadow: 0 12px 24px rgba(0, 0, 0, 0.5);
+}
+.chat-command-option {
+  display: grid;
+  grid-template-columns: 5.1em 1fr;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  color: #c7d5dc;
+  cursor: pointer;
+  font-size: 13px;
+}
+.chat-command-option code {
+  color: #7dd3fc;
+}
+.chat-command-option[aria-selected="true"],
+.chat-command-option:hover {
+  background: rgba(56, 189, 248, 0.17);
+  color: #fff;
 }
 .input-bar:focus-within {
   border-color: rgba(56, 189, 248, 0.52);

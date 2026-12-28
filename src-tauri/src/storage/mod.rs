@@ -4,6 +4,7 @@ mod campaigns;
 pub(crate) mod configuration_proposals;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) mod conversations;
+mod fork;
 pub(crate) mod imports;
 mod memory;
 mod messages;
@@ -99,6 +100,18 @@ fn private_file(path: &Path) -> Result<(), String> {
     #[cfg(not(unix))]
     let _ = path;
     Ok(())
+}
+
+fn create_attachment_file(path: &Path) -> Result<File, String> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+
+    options.open(path).map_err(failure)
 }
 pub fn identifier() -> String {
     static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -556,14 +569,7 @@ impl Store {
         let result = (|| {
             let tx = self.connection.transaction().map_err(failure)?;
             for ((item, bytes), path) in prepared.iter().zip(&paths) {
-                let mut options = OpenOptions::new();
-                options.write(true).create_new(true);
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::OpenOptionsExt;
-                    options.mode(0o600);
-                }
-                let mut file = options.open(path).map_err(failure)?;
+                let mut file = create_attachment_file(path)?;
                 created.push(path.clone());
                 file.write_all(bytes)
                     .and_then(|_| file.sync_all())

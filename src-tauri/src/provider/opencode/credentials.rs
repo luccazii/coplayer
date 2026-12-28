@@ -30,7 +30,7 @@ pub enum OpenCodeKeySource {
     Env,
     #[cfg(target_os = "macos")]
     Keychain,
-    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    #[cfg(not(target_os = "macos"))]
     File,
     #[default]
     None,

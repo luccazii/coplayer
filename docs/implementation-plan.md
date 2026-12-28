@@ -76,6 +76,13 @@ For an active campaign, open a focused empty chat in one click, preserving the p
 
 Frontend build, lint, 34 overlay tests, Rust formatting, Clippy and 78 Rust tests passed, including title persistence after a follow-up and restart. Native visual verification remains pending.
 
+## 1.3 · Chat commands
+
+- Typing `/` in the composer opens command suggestions. Arrow keys move the selection, Tab completes it, Escape dismisses the suggestions, and Enter or a click executes the selected command. Command execution uses local storage and works with the provider disconnected.
+- `/new` and `/clear` open a blank conversation in the current campaign and preserve the previous conversation and its saved draft.
+- `/fork` opens a copy in the current campaign with its own messages and attachment IDs. It shares campaign memory and copies the full saved transcript when idle. During a pending analysis, it copies through the last completed response and leaves the active request in the original. A pending first response yields an empty copy.
+- The player reported validating the flow. The frontend build, lint and 60 overlay tests passed, including keyboard and click execution with a disconnected provider. The Rust regression tests exercise the copy boundary, attachment ownership and reopening the copied conversation.
+
 ## Como executar cada subfase
 
 Antes de editar, registrar objetivo, pré-requisitos, escopo, contratos afetados, critérios de aceite e comandos de validação. Ao concluir, registrar evidência, limitações e próximo passo. Estados permitidos: **Pendente**, **Em andamento**, **Bloqueada**, **Concluída**.
@@ -484,6 +491,13 @@ SQLite v16 stores immutable strategy versions per campaign, idempotent requests 
 
 - The side panels, collapsed tabs, response card, history, composer and composer menus use the same 96% dark background. The overlay stage remains transparent on macOS and Windows.
 - Frontend build, lint, Rust checks and 57 overlay tests passed. An isolated macOS debug bundle with a synthetic campaign confirmed the same computed background across ten states in WKWebView, including composer focus, panel collapse, history and both composer menus. Visual behavior over a running game has yet to be checked.
+
+### Command-specific desktop CI
+
+- Scope credential source variants and shortcut persistence methods to the targets that use them. Keep the shortcut migration and persistence test available on all platforms.
+- Keep `/ci` as the entry point for the full platform suites and add `/ci-macos`, `/ci-linux`, and `/ci-windows` for individual suites. Add manual lint, frontend build, Rust checks, Rust tests, and desktop build workflows with a platform selector. The suites and individual workflows share the same runner setup and commands.
+- Local macOS verification passed actionlint, JavaScript lint, the frontend build, Rust formatting and Clippy, all 115 Rust tests, and desktop bundle verification. The archived app retained its signature after extraction.
+- The [Windows suite](https://github.com/luccazii/coplayer/actions/runs/52042058498) and [Linux suite](https://github.com/luccazii/coplayer/actions/runs/52042057213) ran commit `65bd538` from the pull request branch. Both passed the frontend build, Clippy, and Rust tests. The runs also track the NSIS and AppImage packages.
 
 ## Evolução após o MVP
 

@@ -7,7 +7,7 @@ use crate::memory::AnalysisRequest;
 use crate::provider::{
     AnalysisInput, AnalysisJob, ProviderState,
     analysis::{resolve_retrieval_with_token, wait_for_cancel},
-    protocol::MAX_RESPONSE_BYTES,
+    protocol::{MAX_REASONING_BYTES, MAX_RESPONSE_BYTES},
     structured::{
         StructuredParseOutcome, build_current_request_block, build_historical_player_block,
         extract_streaming_reply, parse_structured_output,
@@ -22,7 +22,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const STRUCTURED_JSON_OUTPUT_APPENDIX: &str = "\
 Output format requirement (mandatory):
 Return ONLY a single raw JSON object without markdown code fences or prose outside the JSON.
-The JSON object must have exactly these top-level keys:
+The JSON object must have exactly these top-level keys, emitted in this exact order (\"schemaVersion\", then \"reply\", then \"proposals\") so \"reply\" streams as early as possible:
 - \"schemaVersion\": 1
 - \"reply\": string (your full Brazilian Portuguese advisory response in Markdown)
 - \"proposals\": array of campaign memory proposal objects (may be empty []).
@@ -244,12 +244,96 @@ fn build_responses_body(
     }))
 }
 
+fn build_google_body(
+    system_instructions: &str,
+    request: &AnalysisRequest,
+    evidence: Option<&ApprovedEvidence>,
+) -> Result<Value, String> {
+    let mut contents = Vec::new();
+
+    for exchange in &request.history {
+        let player_block = build_historical_player_block(&request.game, exchange);
+        let mut parts = vec![json!({
+            "text": player_block.to_string(),
+        })];
+
+        for img in &exchange.attachments {
+            let encoded = encode_base64_image(&img.path)?;
+            parts.push(json!({
+                "inlineData": {
+                    "mimeType": img.mime,
+                    "data": encoded,
+                },
+            }));
+        }
+
+        contents.push(json!({
+            "role": "user",
+            "parts": parts,
+        }));
+        contents.push(json!({
+            "role": "model",
+            "parts": [{
+                "text": exchange.assistant_reply,
+            }],
+        }));
+    }
+
+    let current_block = build_current_request_block(request, evidence);
+    let mut current_parts = vec![json!({
+        "text": current_block.to_string(),
+    })];
+
+    for img in &request.current.attachments {
+        let encoded = encode_base64_image(&img.path)?;
+        current_parts.push(json!({
+            "inlineData": {
+                "mimeType": img.mime,
+                "data": encoded,
+            },
+        }));
+    }
+
+    contents.push(json!({
+        "role": "user",
+        "parts": current_parts,
+    }));
+
+    Ok(json!({
+        "systemInstruction": {
+            "parts": [{
+                "text": system_instructions,
+            }],
+        },
+        "contents": contents,
+        "generationConfig": {
+            "thinkingConfig": {
+                "includeThoughts": true,
+            },
+        },
+    }))
+}
+
 enum SseEventOutcome {
-    Delta(String),
+    Delta {
+        text: Option<String>,
+        reasoning: Option<String>,
+        finished: bool,
+    },
     Done,
     FinishReason,
     Error(String),
     Ignore,
+}
+
+fn append_bounded_reasoning(reasoning: &mut String, delta: &str) {
+    let remaining = MAX_REASONING_BYTES.saturating_sub(reasoning.len());
+    if remaining == 0 {
+        return;
+    }
+
+    let end = delta.floor_char_boundary(remaining.min(delta.len()));
+    reasoning.push_str(&delta[..end]);
 }
 
 fn parse_sse_data(protocol: OpenCodeProtocol, data: &str) -> SseEventOutcome {
@@ -281,7 +365,24 @@ fn parse_sse_data(protocol: OpenCodeProtocol, data: &str) -> SseEventOutcome {
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty())
             {
-                return SseEventOutcome::Delta(delta.to_string());
+                return SseEventOutcome::Delta {
+                    text: Some(delta.to_string()),
+                    reasoning: None,
+                    finished: false,
+                };
+            }
+
+            if let Some(reasoning) = payload
+                .pointer("/choices/0/delta/reasoning_content")
+                .or_else(|| payload.pointer("/choices/0/delta/reasoning"))
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                return SseEventOutcome::Delta {
+                    text: None,
+                    reasoning: Some(reasoning.to_string()),
+                    finished: false,
+                };
             }
 
             if payload
@@ -295,13 +396,31 @@ fn parse_sse_data(protocol: OpenCodeProtocol, data: &str) -> SseEventOutcome {
         }
         OpenCodeProtocol::Anthropic => match payload.get("type").and_then(Value::as_str) {
             Some("content_block_delta") => {
-                if payload.pointer("/delta/type").and_then(Value::as_str) == Some("text_delta")
+                let delta_type = payload.pointer("/delta/type").and_then(Value::as_str);
+                if delta_type == Some("text_delta")
                     && let Some(text) = payload
                         .pointer("/delta/text")
                         .and_then(Value::as_str)
                         .filter(|s| !s.is_empty())
                 {
-                    return SseEventOutcome::Delta(text.to_string());
+                    return SseEventOutcome::Delta {
+                        text: Some(text.to_string()),
+                        reasoning: None,
+                        finished: false,
+                    };
+                }
+
+                if delta_type == Some("thinking_delta")
+                    && let Some(thinking) = payload
+                        .pointer("/delta/thinking")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                {
+                    return SseEventOutcome::Delta {
+                        text: None,
+                        reasoning: Some(thinking.to_string()),
+                        finished: false,
+                    };
                 }
 
                 SseEventOutcome::Ignore
@@ -329,7 +448,26 @@ fn parse_sse_data(protocol: OpenCodeProtocol, data: &str) -> SseEventOutcome {
                     .and_then(Value::as_str)
                     .filter(|s| !s.is_empty())
                 {
-                    return SseEventOutcome::Delta(delta.to_string());
+                    return SseEventOutcome::Delta {
+                        text: Some(delta.to_string()),
+                        reasoning: None,
+                        finished: false,
+                    };
+                }
+
+                SseEventOutcome::Ignore
+            }
+            Some("response.reasoning_summary_text.delta" | "response.reasoning_text.delta") => {
+                if let Some(delta) = payload
+                    .get("delta")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                {
+                    return SseEventOutcome::Delta {
+                        text: None,
+                        reasoning: Some(delta.to_string()),
+                        finished: false,
+                    };
                 }
 
                 SseEventOutcome::Ignore
@@ -340,6 +478,49 @@ fn parse_sse_data(protocol: OpenCodeProtocol, data: &str) -> SseEventOutcome {
             }
             _ => SseEventOutcome::Ignore,
         },
+        OpenCodeProtocol::Google => {
+            let mut text = String::new();
+            let mut reasoning = String::new();
+
+            if let Some(parts) = payload
+                .pointer("/candidates/0/content/parts")
+                .and_then(Value::as_array)
+            {
+                for part in parts {
+                    let Some(chunk) = part
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.is_empty())
+                    else {
+                        continue;
+                    };
+
+                    if part.get("thought").and_then(Value::as_bool) == Some(true) {
+                        reasoning.push_str(chunk);
+                    } else {
+                        text.push_str(chunk);
+                    }
+                }
+            }
+
+            let finished = payload
+                .pointer("/candidates/0/finishReason")
+                .is_some_and(|v| !v.is_null());
+
+            if !text.is_empty() || !reasoning.is_empty() {
+                return SseEventOutcome::Delta {
+                    text: (!text.is_empty()).then_some(text),
+                    reasoning: (!reasoning.is_empty()).then_some(reasoning),
+                    finished,
+                };
+            }
+
+            if finished {
+                return SseEventOutcome::FinishReason;
+            }
+
+            SseEventOutcome::Ignore
+        }
     }
 }
 
@@ -430,6 +611,9 @@ pub(crate) async fn analyze_opencode_inner(
             request,
             retrieved_evidence.as_ref(),
         ),
+        OpenCodeProtocol::Google => {
+            build_google_body(&system_instructions, request, retrieved_evidence.as_ref())
+        }
     };
     let body = match body {
         Ok(value) => value,
@@ -486,6 +670,8 @@ pub(crate) async fn analyze_opencode_inner(
 
     if model.protocol == OpenCodeProtocol::Anthropic {
         req = req.header("anthropic-version", "2023-06-01");
+    } else if model.protocol == OpenCodeProtocol::Google {
+        req = req.header("x-goog-api-key", api_key);
     }
 
     let mut response = tokio::select! {
@@ -561,7 +747,11 @@ pub(crate) async fn analyze_opencode_inner(
             };
 
             match parse_sse_data(model.protocol, data) {
-                SseEventOutcome::Delta(delta) => {
+                SseEventOutcome::Delta {
+                    text,
+                    reasoning,
+                    finished,
+                } => {
                     let mut inner = state.inner.lock().await;
                     if inner.epoch != epoch {
                         return Ok(());
@@ -576,15 +766,27 @@ pub(crate) async fn analyze_opencode_inner(
                         return Ok(());
                     };
 
-                    if analysis.raw_text.len().saturating_add(delta.len()) > MAX_RESPONSE_BYTES {
-                        analysis.structured_outcome = None;
-                        analysis.fail("Resposta do OpenCode Go excedeu o limite máximo suportado.");
-                        inner.finish_analysis();
-                        return Ok(());
+                    if let Some(reasoning_delta) = reasoning {
+                        append_bounded_reasoning(&mut analysis.reasoning, &reasoning_delta);
                     }
 
-                    analysis.raw_text.push_str(&delta);
-                    analysis.text = extract_streaming_reply(&analysis.raw_text);
+                    if let Some(delta) = text {
+                        if analysis.raw_text.len().saturating_add(delta.len()) > MAX_RESPONSE_BYTES
+                        {
+                            analysis.structured_outcome = None;
+                            analysis
+                                .fail("Resposta do OpenCode Go excedeu o limite máximo suportado.");
+                            inner.finish_analysis();
+                            return Ok(());
+                        }
+
+                        analysis.raw_text.push_str(&delta);
+                        analysis.text = extract_streaming_reply(&analysis.raw_text);
+                    }
+
+                    if finished {
+                        saw_finish = true;
+                    }
                 }
                 SseEventOutcome::FinishReason => {
                     saw_finish = true;

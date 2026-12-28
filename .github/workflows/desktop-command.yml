@@ -1,0 +1,126 @@
+name: Run desktop command
+
+on:
+  workflow_call:
+    inputs:
+      platform:
+        required: true
+        type: string
+      command:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ${{ fromJSON('{"macos":"macos-latest","linux":"ubuntu-22.04","windows":"windows-latest"}')[inputs.platform] }}
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'issue_comment' && format('refs/pull/{0}/head', github.event.issue.number) || '' }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Install Linux build dependencies
+        if: inputs.platform == 'linux' && inputs.command != 'lint' && inputs.command != 'build'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config curl wget file libwebkit2gtk-4.1-dev \
+            libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev \
+            patchelf libfuse2 squashfs-tools xdg-utils
+      - name: Install pinned Rust toolchain
+        if: inputs.command != 'lint' && inputs.command != 'build'
+        run: rustup show
+      - uses: Swatinem/rust-cache@v2
+        if: inputs.platform != 'macos' && inputs.command != 'lint' && inputs.command != 'build'
+        with:
+          workspaces: src-tauri
+          cache-on-failure: true
+      - run: npm ci
+      - run: npm run prepare:runtime
+        if: inputs.command != 'lint' && inputs.command != 'build'
+      - run: npm run lint
+        if: inputs.command == 'lint' || (inputs.command == 'ci' && inputs.platform == 'windows')
+      - run: npm run build
+        if: inputs.command == 'build' || inputs.command == 'ci'
+      - run: npm run check:rust
+        if: inputs.command == 'check:rust' || inputs.command == 'ci'
+      - run: npm run test:rust
+        if: inputs.command == 'test:rust' || inputs.command == 'ci'
+      - run: npm run build:desktop
+        if: inputs.platform == 'macos' && (inputs.command == 'desktop' || inputs.command == 'ci')
+      - run: npm run build:desktop:linux
+        if: inputs.platform == 'linux' && (inputs.command == 'desktop' || inputs.command == 'ci')
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+      - run: npm run build:desktop:windows
+        if: inputs.platform == 'windows' && (inputs.command == 'desktop' || inputs.command == 'ci')
+      - name: Record checked-out commit SHA
+        id: checkout-sha
+        if: inputs.command == 'desktop' || (inputs.command == 'ci' && inputs.platform != 'macos')
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Archive macOS app
+        if: inputs.platform == 'macos' && inputs.command == 'desktop'
+        run: ditto -c -k --sequesterRsrc --keepParent src-tauri/target/release/bundle/macos/Coplayer.app Coplayer-macOS-ARM64.zip
+      - uses: actions/upload-artifact@v4
+        if: inputs.platform == 'macos' && inputs.command == 'desktop'
+        with:
+          name: coplayer-macos-arm64-${{ steps.checkout-sha.outputs.sha }}
+          path: Coplayer-macOS-ARM64.zip
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+      - name: Assemble Legion test package
+        if: inputs.platform == 'linux' && (inputs.command == 'desktop' || inputs.command == 'ci')
+        run: |
+          mkdir -p artifacts/legion
+          cp src-tauri/target/release/bundle/appimage/*.AppImage artifacts/legion/Coplayer-Linux-x86_64.AppImage
+          cp scripts/linux/start-coplayer.sh artifacts/legion/
+          cp docs/legion-proof.md artifacts/legion/LEIA-ME.md
+          chmod 755 artifacts/legion/*.AppImage artifacts/legion/start-coplayer.sh
+          cd artifacts/legion
+          sha256sum Coplayer-Linux-x86_64.AppImage start-coplayer.sh LEIA-ME.md > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        if: inputs.platform == 'linux' && (inputs.command == 'desktop' || inputs.command == 'ci')
+        with:
+          name: coplayer-legion-linux-x86_64-${{ steps.checkout-sha.outputs.sha }}
+          path: artifacts/legion/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+      - name: Assemble Windows test package
+        if: inputs.platform == 'windows' && (inputs.command == 'desktop' || inputs.command == 'ci')
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path artifacts/windows | Out-Null
+          $installer = Get-ChildItem -Path src-tauri/target/release/bundle/nsis -Filter *.exe | Select-Object -First 1
+          if (-not $installer) { throw "NSIS installer not found." }
+          Copy-Item $installer.FullName artifacts/windows/Coplayer-Windows-x86_64-setup.exe
+          Copy-Item docs/windows-proof.md artifacts/windows/README.md
+          Push-Location artifacts/windows
+          $files = @("Coplayer-Windows-x86_64-setup.exe", "README.md")
+          $lines = foreach ($file in $files) {
+            $hash = (Get-FileHash -Algorithm SHA256 -Path $file).Hash.ToLowerInvariant()
+            "$hash  $file"
+          }
+          Set-Content -Path SHA256SUMS -Value $lines -Encoding ascii
+          Pop-Location
+      - uses: actions/upload-artifact@v4
+        if: inputs.platform == 'windows' && (inputs.command == 'desktop' || inputs.command == 'ci')
+        with:
+          name: coplayer-windows-x86_64-${{ steps.checkout-sha.outputs.sha }}
+          path: artifacts/windows/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0

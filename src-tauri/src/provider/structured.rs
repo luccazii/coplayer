@@ -251,10 +251,29 @@ pub fn encode_analysis_input_with_evidence(
     items
 }
 
+fn skip_optional_leading_json_fence(raw: &str) -> &str {
+    let trimmed = raw.trim_start();
+    let Some(rest) = trimmed.strip_prefix("```") else {
+        return raw;
+    };
+
+    let Some(newline) = rest.find('\n') else {
+        return "";
+    };
+
+    let header = rest[..newline].trim();
+    if !header.is_empty() && !header.eq_ignore_ascii_case("json") {
+        return raw;
+    }
+
+    &rest[newline + 1..]
+}
+
 /// Extract only the decoded readable text of top-level `"reply"` from a partial
 /// or complete structured JSON stream without ever exposing raw JSON or `"proposals"`.
 pub fn extract_streaming_reply(raw_json_prefix: &str) -> String {
-    let bytes = raw_json_prefix.as_bytes();
+    let src = skip_optional_leading_json_fence(raw_json_prefix);
+    let bytes = src.as_bytes();
     let mut i = 0;
     let len = bytes.len();
 
@@ -318,10 +337,10 @@ pub fn extract_streaming_reply(raw_json_prefix: &str) -> String {
             }
             b'"' => {
                 if depth == 1 && expect_value_at_depth1 && current_key_is_reply {
-                    return decode_json_string_prefix(&raw_json_prefix[i + 1..]);
+                    return decode_json_string_prefix(&src[i + 1..]);
                 }
 
-                let (decoded, next_idx) = scan_json_string(raw_json_prefix, i);
+                let (decoded, next_idx) = scan_json_string(src, i);
                 if depth == 1 && expect_key_at_depth1 {
                     current_key_is_reply = decoded.as_deref() == Some("reply");
                     expect_key_at_depth1 = false;
@@ -552,6 +571,29 @@ mod tests {
     fn streaming_reply_extractor_works_when_proposals_precede_reply() {
         let full = r#"{"proposals":[{"nested":{"reply":"fake"}}],"schemaVersion":1,"reply":"Resposta real"}"#;
         assert_eq!(extract_streaming_reply(full), "Resposta real");
+    }
+
+    #[test]
+    fn streaming_reply_extractor_skips_optional_leading_json_fence() {
+        let fenced =
+            "```json\n{\"schemaVersion\":1,\"reply\":\"Texto com cerca\",\"proposals\":[]}\n```";
+        let mut last = String::new();
+        for end in 1..=fenced.len() {
+            if !fenced.is_char_boundary(end) {
+                continue;
+            }
+            let extracted = extract_streaming_reply(&fenced[..end]);
+            assert!(!extracted.contains("```"));
+            assert!(!extracted.contains("schemaVersion"));
+            assert!(extracted.starts_with(&last));
+            last = extracted;
+        }
+
+        assert_eq!(last, "Texto com cerca");
+        assert_eq!(
+            extract_streaming_reply("```\n{\"schemaVersion\":1,\"reply\":\"Sem tag"),
+            "Sem tag"
+        );
     }
 
     #[test]

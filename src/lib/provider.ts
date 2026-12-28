@@ -12,6 +12,7 @@ export interface ProofAnalysis {
   turnId: string | null;
   status: "starting" | "running" | "cancelling" | "completed" | "cancelled" | "failed";
   text: string;
+  reasoning?: string;
   message: string;
   model: string;
   imageCount: number;
