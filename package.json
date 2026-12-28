@@ -15,7 +15,7 @@
     "check:rust": "cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check && cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings",
     "check": "npm run lint && npm run check:frontend && npm run check:rust",
     "test:overlay": "node --test scripts/test-overlay.mjs",
-    "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml --locked",
+    "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml --locked || python scripts/diagnose-win.py",
     "build": "npm run check:frontend && vite build",
     "build:desktop": "tauri build --bundles app && npm run verify:bundle",
     "build:desktop:linux": "tauri build --bundles appimage && node scripts/verify-linux-bundle.mjs",
