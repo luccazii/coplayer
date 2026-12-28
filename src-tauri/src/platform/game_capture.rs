@@ -1,10 +1,14 @@
-use super::{
-    CaptureMode, PlatformState, TargetState, begin, emit_platform_updated, native,
-    target::target_snapshot, worker,
-};
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use super::{PlatformState, begin, emit_platform_updated, native, target::target_snapshot, worker};
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 use crate::storage::{self, CaptureRead, PendingAttachment, StorageState};
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 use serde_json::{Value, json};
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 use tauri::{AppHandle, Emitter, Manager};
+
+#[cfg(any(test, target_os = "macos", target_os = "windows"))]
+use super::{CaptureMode, TargetState};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Grant {
@@ -14,9 +18,11 @@ pub(super) struct Grant {
     nonce: String,
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 const DISABLED: &str =
     "Captura indisponível. Selecione a janela do jogo e autorize a captura em MCP local.";
 
+#[cfg(any(test, target_os = "macos", target_os = "windows"))]
 fn authorized<'a>(target: &'a TargetState, campaign: &str) -> Option<&'a Grant> {
     let grant = target.grant.as_ref()?;
     let window = target.selected.as_ref()?;
@@ -28,10 +34,12 @@ fn authorized<'a>(target: &'a TargetState, campaign: &str) -> Option<&'a Grant> 
         .then_some(grant)
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) fn enabled(app: &AppHandle, campaign: &str) -> bool {
     target_snapshot(app).is_ok_and(|target| authorized(&target, campaign).is_some())
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 #[tauri::command]
 pub fn platform_set_mcp_capture(
     app: AppHandle,
@@ -68,6 +76,7 @@ pub fn platform_set_mcp_capture(
     Ok(())
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) async fn capture(
     app: AppHandle,
     campaign: String,
@@ -79,6 +88,7 @@ pub(crate) async fn capture(
     worker(move || capture_window(&app, &campaign, &grant)).await
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn capture_window(
     app: &AppHandle,
     campaign: &str,
@@ -143,6 +153,7 @@ fn capture_window(
     Ok((content, read))
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) fn expire(app: &AppHandle, campaign: &str) {
     let state = app.state::<PlatformState>();
     if let Ok(mut target) = state.target.lock()

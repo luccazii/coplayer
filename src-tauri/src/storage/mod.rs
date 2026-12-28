@@ -470,6 +470,7 @@ impl Store {
         self.add_scoped(source, None, pending, false, None)
     }
 
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     pub(crate) fn add_mcp_capture(
         &mut self,
         campaign: &str,

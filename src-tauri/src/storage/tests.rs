@@ -729,6 +729,7 @@ fn new_capture_requires_review_and_tampered_file_cannot_be_submitted() {
         .unwrap();
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 #[test]
 fn mcp_captures_are_shared_without_occupying_or_replacing_draft_slots() {
     let directory = TestDirectory::new();

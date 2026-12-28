@@ -517,7 +517,7 @@ impl Store {
         let cutoff_ms = before_position.map(|(ts, _)| ts);
         let knowledge = self.knowledge_snapshot_for_request(campaign_id, cutoff_ms)?;
         let game = self.campaign_game(campaign_id)?.resolve()?;
-        let mut session_report = None;
+        let mut session_report: Option<serde_json::Value> = None;
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         if cutoff_ms.is_none() {
             session_report = self.last_session_report(campaign_id)?;

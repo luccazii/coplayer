@@ -87,6 +87,7 @@ pub fn run() {
             platform::target::platform_list_windows,
             platform::target::platform_select_window,
             platform::target::platform_set_capture_mode,
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             platform::game_capture::platform_set_mcp_capture,
             platform::target::platform_auto_detect_target,
             platform::capture::platform_capture,
