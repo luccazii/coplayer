@@ -493,7 +493,7 @@ fn v1_migration_preserves_attachment_files_and_is_atomic() {
             .connection
             .pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))
             .unwrap(),
-        15
+        16
     );
 }
 
@@ -1040,7 +1040,7 @@ fn v4_migration_preserves_local_messages_without_creating_analysis_jobs() {
     store
         .connection
         .execute_batch(
-            "DROP TABLE imported_captures; DROP TABLE external_messages; DROP TRIGGER track_session_revision; DROP TABLE game_sessions; ALTER TABLE attachments DROP COLUMN mcp_capture;
+            "DROP TABLE strategy_versions; DROP TABLE imported_captures; DROP TABLE external_messages; DROP TRIGGER track_session_revision; DROP TABLE game_sessions; ALTER TABLE attachments DROP COLUMN mcp_capture;
              DROP TABLE mcp_changes;
              DROP TABLE mcp_requests;
              DROP TABLE capture_memory_commits;
@@ -2019,7 +2019,7 @@ fn v8_capture_shortcut_setting_persists_and_migration_preserves_v7_data() {
             .connection
             .pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))
             .unwrap(),
-        15
+        16
     );
     drop(store);
 
@@ -2086,7 +2086,7 @@ fn sqlite_v8_to_v9_migration_defaults_existing_analyses_and_persists_provider_se
             .connection
             .pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))
             .unwrap(),
-        15
+        16
     );
     let migrated = store.chat_analysis("camp-1", "chat-1", "msg-1").unwrap();
     assert_eq!(migrated.provider, "chatgpt");

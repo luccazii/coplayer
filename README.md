@@ -43,6 +43,10 @@ For new messages, Coplayer recognizes Codex, ChatGPT and Claude from the MCP ini
 
 To import a screenshot, enable automatic updates, attach a PNG or JPEG to the assistant and ask to save it in a named chat. If the client cannot forward the exact bytes, ask it to open the Coplayer file picker. Select one image up to 8 MiB and 4096 pixels per side. Import requires no live capture permission. It stores a local image in the chat and makes it available under the campaign’s sharing policy. The assistant should call `read_capture` for the returned ID before submitting observations. The original time can be unknown.
 
+Ask for an earlier decision or a comparison of dated observations. `get_campaign_timeline` orders saved versions by recording time and keeps game dates separate. `get_comparison_context` checks the indicator key, unit and game dates, including date precision. Use year-first numeric dates and include any reporting interval in the unit. The assistant should explain missing evidence and avoid inferring causes from timing.
+
+Ask the assistant to save an ordered plan, report progress or switch between concise advisor, teacher and strategist styles. `get_strategy_plan` retrieves the current or a numbered version. `update_strategy_plan` requires automatic updates and the current plan version. Progress requires a player report or a current observation reference. The briefing includes up to three unfinished actions. Ask to display a saved plan, priorities or comparison with `show_overlay_content`. Press Escape to dismiss the card. The side panels start collapsed and open with F1 and F2.
+
 The [voice-first MCP plan](docs/voice-mcp.md) tracks desktop trials. Voice confirmation and screenshot suggestions still need separate verification in ChatGPT and Claude.
 
 ```mermaid

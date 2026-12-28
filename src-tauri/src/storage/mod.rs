@@ -12,6 +12,10 @@ pub(crate) mod sessions;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod sharing;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
+pub(crate) mod strategy;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod timeline;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) mod updates;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use image::{ImageFormat, ImageReader, Limits};
@@ -181,7 +185,7 @@ impl Store {
         let version: u32 = connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .map_err(failure)?;
-        if version > 15 {
+        if version > 16 {
             return Err("Este banco foi criado por uma versão mais recente do Coplayer.".into());
         }
 
@@ -304,6 +308,13 @@ impl Store {
         if version < 15 {
             let tx = connection.transaction().map_err(failure)?;
             tx.execute_batch(include_str!("imports.sql"))
+                .map_err(failure)?;
+            tx.commit().map_err(failure)?;
+        }
+
+        if version < 16 {
+            let tx = connection.transaction().map_err(failure)?;
+            tx.execute_batch(include_str!("strategy.sql"))
                 .map_err(failure)?;
             tx.commit().map_err(failure)?;
         }

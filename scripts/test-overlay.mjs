@@ -147,6 +147,12 @@ async function overlay(t, handlers = {}, listen = async () => () => {}, options 
   }
   await flush();
 
+  if (!options.collapsed) {
+    document.querySelector(".tab-left")?.click();
+    document.querySelector(".tab-right")?.click();
+    await flush();
+  }
+
   return { get, click, input, create, calls, timers, frames, tick, stepFrame, unmount,
     async remount() { unmount(); stop = mount(options.info); await flush(); } };
 }
@@ -225,8 +231,9 @@ test("the first campaign needs no prior draft", async (t) => {
   await ui.click(".game-step .confirm-row:last-of-type input");
   await ui.click('.game-step button[type="submit"]');
   await settleTransition(ui);
-  assert.equal(ui.get(".campaign-name").textContent, "A");
   assert.equal(ui.get(composer).ownerDocument.activeElement, ui.get(composer));
+  await ui.click(".tab-right");
+  assert.equal(ui.get(".campaign-name").textContent, "A");
   assert.equal(created.name, "Brasil 1836");
   assert.ok(!ui.calls.includes("chat_save_draft"));
 });
@@ -1569,8 +1576,9 @@ test("onboarding auto-advances immediately under reduced motion and creates a cu
     noDlcsConfirmed: false,
   });
   assert.equal(ui.get(".overlay-stage").ownerDocument.querySelector(".onboarding-shell"), null);
-  assert.equal(ui.get(".campaign-name").textContent, "B");
   assert.equal(ui.get(composer).ownerDocument.activeElement, ui.get(composer));
+  await ui.click(".tab-right");
+  assert.equal(ui.get(".campaign-name").textContent, "B");
 });
 
 test("settings dialog switches to OpenCode Go, saves/clears key, selects model, and sends/cancels chat", async (t) => {
@@ -2004,4 +2012,29 @@ test("external conversation entry refreshes with attribution and leaves unsent t
   assert.equal(ui.get(".turn-text").textContent, "Plano de educação");
   assert.equal(ui.get(composer).value, "Meu rascunho");
   assert.ok(!ui.calls.includes("chat_send"));
+});
+
+test("advisor cards respect the active campaign, collapsed panels and draft on Escape", async (t) => {
+  let display;
+  const ui = await overlay(t, {}, async (name, handler) => {
+    if (name === "advisor-content") display = handler;
+
+    return () => {};
+  }, { collapsed: true });
+  const doc = ui.get(composer).ownerDocument;
+  assert.equal(doc.querySelector(".left-panel, .right-panel"), null);
+  await ui.input(composer, "Rascunho");
+  const card = { kind: "plan", content: { version: 2, actions: [
+    { id: "one", text: "Investir na educação", priority: 1, status: "completed" },
+  ] } };
+  display({ payload: { campaignId: "b", ...card } });
+  await flush();
+  assert.equal(doc.querySelector(".advisor"), null);
+  display({ payload: { campaignId: "a", ...card } });
+  await flush();
+  assert.match(ui.get(".advisor").textContent, /Concluída/);
+  await pressKey(ui, "Escape");
+  assert.equal(doc.querySelector(".advisor"), null);
+  assert.equal(ui.get(composer).value, "Rascunho");
+  assert.ok(!ui.calls.includes("platform_hide_overlay"));
 });

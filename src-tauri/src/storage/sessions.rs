@@ -97,6 +97,17 @@ impl Store {
             briefing[key] = json!(records);
         }
 
+        let plan = self.strategy(campaign, None)?;
+        let remaining: Vec<_> = plan["actions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|a| a["status"] != "completed")
+            .take(3)
+            .collect();
+        briefing["strategy"] =
+            json!({"style":plan["style"],"version":plan["version"],"nextActions":remaining});
+
         Ok(briefing)
     }
 

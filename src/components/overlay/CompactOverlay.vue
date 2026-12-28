@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import "./overlay.css";
-import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
+import AdvisorCard from "./AdvisorCard.vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { attachmentPolicy, type Attachment } from "../../lib/attachments";
 import {
   campaignBranchFromSave,
@@ -63,7 +64,7 @@ const onboardingActive = computed(
 const showOverlayChrome = computed(() => workspaceReady.value && !onboardingActive.value);
 
 const {
-  leftOpen, rightOpen, threadOpen, campaignMenuOpen,
+  advisor, leftOpen, rightOpen, threadOpen, campaignMenuOpen,
   onBackdropClick,
 } = useOverlayNavigation(props, error, onboardingActive);
 
@@ -78,7 +79,15 @@ const {
   platform, policy, captureStatusReady, captureStatusLabel, cameraTooltip,
   atAttachmentLimit, canCaptureNow, captureDraft, refreshPlatform,
   listenForOverlayEvents, releaseSubscriptions,
-} = useOverlayCapture(props, { workspace, target, error, notice });
+} = useOverlayCapture(props, { workspace, target, error, notice, showAdvisor(card) {
+  if (card.campaignId !== workspace.value?.campaignId) return;
+
+  threadOpen.value = false;
+  campaignMenuOpen.value = false;
+  advisor.value = card;
+} });
+
+watch(() => workspace.value?.campaignId, () => { advisor.value = null; });
 
 const historyImages = ref<Attachment[]>([]);
 const historyMessageId = ref("");
@@ -416,7 +425,7 @@ onUnmounted(() => {
         :message-count="workspace?.messages.length ?? 0"
         @create-chat="openNewChat"
         @select-chat="(id) => run(() => switchChat(id))"
-        @toggle-history="threadOpen = !threadOpen"
+        @toggle-history="advisor = null; threadOpen = !threadOpen"
       />
       <CampaignPanel
         v-model:open="rightOpen"
@@ -443,8 +452,9 @@ onUnmounted(() => {
 
       <!-- Bottom Floating Chat Dock (PR #23) -->
       <section class="bottom-dock" aria-label="Chat compacto do Coplayer">
+        <AdvisorCard v-if="advisor" :card="advisor" @close="advisor = null" />
         <ConversationHistory
-          v-if="threadOpen && activeChat && workspace"
+          v-else-if="threadOpen && activeChat && workspace"
           :campaign-name="activeCampaign?.name"
           :chat-id="activeChat.id"
           :chat-title="activeChat.title"

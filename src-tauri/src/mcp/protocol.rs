@@ -194,6 +194,32 @@ async fn call(
 ) -> Result<Value, String> {
     let lock = || store.0.lock().map_err(|_| "Armazenamento indisponível.");
 
+    if let Some(
+        name @ ("get_campaign_timeline"
+        | "get_comparison_context"
+        | "get_strategy_plan"
+        | "update_strategy_plan"
+        | "show_overlay_content"),
+    ) = params["name"].as_str()
+    {
+        let result = {
+            let db = lock()?;
+            super::advisor::execute(&db, name, params["arguments"].clone())?
+        };
+        if name == "show_overlay_content" {
+            let app = session.app.ok_or("Overlay indisponível.")?.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                crate::platform::overlay::show_advisor(&app, result)
+            })
+            .await
+            .map_err(|e| e.to_string())??;
+
+            return Ok(json!({"content":text_content(json!({"dispatched":true}))}));
+        }
+
+        return Ok(json!({"content":text_content(result)}));
+    }
+
     if params["name"] == "list_conversations" {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -514,6 +540,8 @@ async fn respond(frame: &[u8], session: &mut Session<'_>, store: &StorageState) 
         "ping" => json!({}),
         _ if !session.ready => return Some(error(id, -32600, "Initialize first")),
         "tools/list" => json!({"tools":[
+            super::advisor::tool("get_campaign_timeline"),super::advisor::tool("get_comparison_context"),
+            super::advisor::tool("get_strategy_plan"),super::advisor::tool("update_strategy_plan"),super::advisor::tool("show_overlay_content"),
             tool("list_campaigns","List local campaigns and identify the active campaign.",None),
             tool("campaign_context","Read campaign ID, memory revision, configuration, dated memory, freshness, pendingConfirmations, captureGuidance and saved capture identifiers.",None),
             tool("read_capture","Reuse a saved image only when requested or manually captured. Explicitly label it as saved and state its timestamp.",Some("id")),
@@ -594,7 +622,7 @@ mod tests {
     };
     use std::{io::Cursor, sync::Mutex};
 
-    fn campaign(store: &mut Store, name: &str) -> DraftTarget {
+    pub(super) fn campaign(store: &mut Store, name: &str) -> DraftTarget {
         let workspace = store
             .create_campaign(NewCampaign {
                 game: Default::default(),
@@ -631,7 +659,7 @@ mod tests {
             .id
     }
 
-    fn configure(db: &Store, automatic: bool, active_only: bool) {
+    pub(super) fn configure(db: &Store, automatic: bool, active_only: bool) {
         db.save_mcp_policy(crate::storage::updates::Policy {
             automatic,
             active_only,
@@ -1020,7 +1048,7 @@ mod tests {
                 .unwrap()
                 .contains("freshness")
         );
-        assert_eq!(replies[1]["tools"].as_array().unwrap().len(), 16);
+        assert_eq!(replies[1]["tools"].as_array().unwrap().len(), 21);
         assert_eq!(replies[2]["isError"], true);
         let context: Value =
             serde_json::from_str(replies[3]["content"][0]["text"].as_str().unwrap()).unwrap();
@@ -1624,5 +1652,73 @@ mod tests {
         );
         let other = campaign(&mut db, "Other");
         assert!(db.shared_capture(&other.campaign_id, id).is_err());
+    }
+}
+
+#[cfg(test)]
+mod advisor_tests {
+    use super::tests::{campaign, configure};
+    use crate::storage::Store;
+    use serde_json::json;
+
+    #[test]
+    fn dated_prices_and_versioned_strategy_survive_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Store::open(dir.path()).unwrap();
+        let target = campaign(&mut db, "Brazil");
+        let id = &target.campaign_id;
+        configure(&db, true, true);
+        assert_eq!(
+            db.comparison(id, "iron", None, None).unwrap()["status"],
+            "missing_current"
+        );
+        let cfg = db.current_campaign_configuration(id).unwrap();
+        drop(db);
+        let conn = rusqlite::Connection::open(dir.path().join("coplayer.sqlite3")).unwrap();
+        for (key, date, price, status, time) in [
+            ("a", "1836", "40", "historical", 1),
+            ("b", "1837", "30", "current", 2),
+        ] {
+            conn.execute("INSERT INTO campaign_observations(id,campaign_id,indicator_key,label,value_type,value_json,unit,source_kind,evidence_source,configuration_id,observed_at_ms,observed_in_game_date,status,created_at_ms) VALUES(?1,?2,'iron','Ferro','number',?3,'£/t','statement','player_action',?4,?5,?6,?7,?5)",
+                rusqlite::params![key,id,price,cfg.id,time,date,status]).unwrap();
+        }
+        drop(conn);
+        let db = Store::open(dir.path()).unwrap();
+        let result = db.comparison(id, "iron", None, None).unwrap();
+        assert_eq!(result["percent"], -25.0);
+        assert_eq!(result["baseline"]["gameDate"], "1836");
+        assert_eq!(result["current"]["stale"], true);
+        assert_eq!(
+            db.comparison(id, "iron", Some("missing"), None).unwrap()["status"],
+            "missing_baseline"
+        );
+        let initial = json!({"campaignId":id,"expectedVersion":0,"requestId":"first","style":"teacher","actions":[
+            {"id":"one","text":"Investir","priority":1,"status":"pending"},
+            {"id":"two","text":"Revisar","priority":2,"status":"pending"}]});
+        let apply = |v| db.update_strategy(serde_json::from_value(v).unwrap());
+        let first = apply(initial.clone()).unwrap();
+        assert_eq!(apply(initial).unwrap(), first);
+        let mut patch = json!({"campaignId":id,"expectedVersion":1,"requestId":"second","actions":[{"id":"one","text":"Investir","priority":1,"status":"completed"}]});
+        assert!(apply(patch.clone()).is_err());
+        patch["actions"][0]["playerReport"] = json!("Já investi");
+        apply(patch.clone()).unwrap();
+        patch["requestId"] = json!("stale");
+        assert!(apply(patch).is_err());
+        drop(db);
+
+        let db = Store::open(dir.path()).unwrap();
+        assert_eq!(db.strategy(id, Some(1)).unwrap(), first);
+        let briefing = db.session_briefing(id).unwrap();
+        assert_eq!(briefing["strategy"]["nextActions"][0]["id"], "two");
+        assert_eq!(
+            db.timeline(id, Some("strategy"), 5).unwrap()["events"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        configure(&db, false, true);
+        assert!(db.update_strategy(serde_json::from_value(json!({"campaignId":id,"requestId":"third","expectedVersion":2,"style":"advisor"})).unwrap()).is_err());
+        assert_eq!(db.strategy(id, None).unwrap()["version"], 2);
     }
 }

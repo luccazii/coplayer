@@ -13,9 +13,9 @@ The implementing LLM owns sequencing, validation timing and the handoff. The pla
 | [03 On-demand capture](#03-on-demand-capture) | P0 | Existing capture and MCP reads | [x] implemented | [ ] |
 | [04 Sessions and provider handoff](#04-sessions-and-provider-handoff) | P0 | 02, 03 for visual handoff | [x] closed | [x] ChatGPT macOS flow, handoff deferred |
 | [05 Campaign conversations](#05-campaign-conversations) | P0 | 02, 04 for session routing | [x] closed | [x] ChatGPT macOS flow, Claude deferred |
-| [06 External images](#06-external-images) | P1 | 03, 05 | [x] implemented | [ ] |
-| [07 History and comparisons](#07-history-and-comparisons) | P1 | 02, 03 | [ ] | [ ] |
-| [08 Strategy and overlay](#08-strategy-and-overlay) | P1 | 04, 05, 07 | [ ] | [ ] |
+| [06 External images](#06-external-images) | P1 | 03, 05 | [x] closed | [x] direct ChatGPT macOS flow, picker deferred |
+| [07 History and comparisons](#07-history-and-comparisons) | P1 | 02, 03 | [x] implemented | [ ] |
+| [08 Strategy and overlay](#08-strategy-and-overlay) | P1 | 04, 05, 07 | [x] implemented | [ ] |
 
 ### Working agreement
 
@@ -127,18 +127,24 @@ The implementing LLM owns sequencing, validation timing and the handoff. The pla
 
 **Acceptance.** Import the original trial's equivalent synthetic PNG into a campaign with no captures. Verify attribution after restart, replay safety, invalid input handling and isolation. Record attachment support separately for each client.
 
+**Trial result.** ChatGPT/Codex forwarded the original synthetic PNG as an attachment on macOS. The stored hash matched the original, the active economy conversation recorded Codex as author, and four observations referenced the same image with no pending changes. Picker, Claude and Windows trials remain open.
+
 ## 07 History and comparisons
 
-- [ ] Provide `get_campaign_timeline` and `get_comparison_context` over versioned observations, decisions, their reasons and outcomes. Keep in-game dates separate from wall-clock timestamps. Retrieve only relevant evidence.
-- [ ] Match comparable metrics, units and periods. Identify missing or outdated observations and avoid attributing causality from timing alone.
+- [x] Provide `get_campaign_timeline` and `get_comparison_context` over versioned observations, decisions, their reasons and outcomes. Keep in-game dates separate from wall-clock timestamps. Retrieve only relevant evidence.
+- [x] Match comparable metrics, units and periods. Identify missing or outdated observations and avoid attributing causality from timing alone.
+
+**Trial.** Ask for changes since the prior financial snapshot. With one observation, expect a missing baseline. Supply two dated prices with the same key and unit and ask for the difference. Check both game dates, stale flags and absence of inferred causes. Ask for the previous priority order and compare it with the current one.
 
 **Acceptance.** Compare two dated iron prices, recover the earlier strategy after a revision and explain when a missing baseline prevents comparison.
 
 ## 08 Strategy and overlay
 
-- [ ] Add `get_strategy_plan` and `update_strategy_plan` for ordered actions, priorities and evidence-backed or player-reported progress. Preserve previous versions and unresolved tasks.
-- [ ] Allow `show_overlay_content` to display approved structured plans, comparisons or priorities on request. Keep chat at the bottom and side panels hidden by default. Show verified capture or save status only. A connection cannot indicate microphone activity.
-- [ ] Offer concise advisor, teacher and strategist preferences. Lead with the recommendation, normally limit speech to three actions, and leave detailed tables in Coplayer. Keep speech synthesis, microphone handling, unsolicited alerts and game control outside this plan.
+- [x] Add `get_strategy_plan` and `update_strategy_plan` for ordered actions, priorities and evidence-backed or player-reported progress. Preserve previous versions and unresolved tasks.
+- [x] Allow `show_overlay_content` to display approved structured plans, comparisons or priorities on request. Keep chat at the bottom and side panels hidden by default. Show verified capture or save status only. A connection cannot indicate microphone activity.
+- [x] Offer concise advisor, teacher and strategist preferences. Lead with the recommendation, normally limit speech to three actions, and leave detailed tables in Coplayer. Keep speech synthesis, microphone handling, unsolicited alerts and game control outside this plan.
+
+**Trial.** Ask for a three-step plan, approve saving it and request it on screen. Dismiss the card with Escape. Report completing the first action by voice. Check the prior version, then resume in another client and confirm only remaining steps are suggested. Request teacher mode and verify the next briefing. Retry an older version and verify that the committed plan is intact.
 
 **Acceptance.** Request a plan by voice, review it in the native overlay, mark one action complete and resume with the remaining actions in another client. Confirm focus, panel dismissal and recovery after failed writes.
 

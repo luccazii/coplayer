@@ -1,3 +1,4 @@
+mod advisor;
 mod package;
 mod protocol;
 #[cfg(windows)]

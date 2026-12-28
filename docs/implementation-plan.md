@@ -160,7 +160,19 @@ SQLite v15 records an external source and optional original timestamp alongside 
 
 **Verification.** Formatting, Clippy, lint, 132 Rust tests, 61 overlay tests and macOS bundle verification passed. A synthetic image round trip covered client identification, retry, malformed input, restart, attachment visibility and campaign isolation. The signed macOS test app announced sixteen tools. A 70,000-byte invalid image reached the native decoder and was rejected without changing the conversation list.
 
-**Next step.** Run the [external image trial](voice-mcp.md#06-external-images) with ChatGPT. Record byte forwarding and picker behavior separately. Live client acceptance, Claude and Windows remain pending.
+**Phase 06 closure.** The player used ChatGPT/Codex to forward the synthetic PNG directly on macOS. The stored hash matched and four current financial observations referenced the imported image. The receipt showed four applied and zero pending. The picker, Claude and Windows trials remain open.
+
+### Phase 07 history and comparisons
+
+Timeline queries expose up to 50 versioned records, their original statements when available, and session reports. Recording times are distinct from in-game dates. Comparison uses the latest 50 matching records, exact units including reporting intervals, and distinct ordered year-first dates of equal precision. Missing baselines and mismatched units or periods return a reason. A zero baseline omits percentage change. Stale readings remain labeled historical evidence.
+
+### Phase 08 strategy and overlay
+
+SQLite v16 stores immutable strategy versions per campaign, idempotent requests and the selected speaking style. The current version guards edits. Unmentioned tasks survive patches. Progress requires a player report or an observation ID from the same campaign and configuration. The client assesses relevance. The briefing carries the next three unfinished actions. Explicit display requests select saved content only. Escape dismisses the card and F1/F2 open the collapsed side panels.
+
+**Verification.** Formatting, Clippy, lint, 133 Rust tests, 62 overlay tests and macOS bundle verification passed. Tests cover two dated iron prices, missing baselines, prior plan recovery, rejected writes, progress after restart, campaign isolation and preserving the composer. The signed macOS voice profile announced 21 tools. Local MCP calls returned both priority versions and a missing baseline for each of four indicators. The native panel displayed both current priorities with collapsed sides. Escape restored the chat.
+
+**Next step.** Run the [history trial](voice-mcp.md#07-history-and-comparisons) and [strategy trial](voice-mcp.md#08-strategy-and-overlay) with ChatGPT. Voice style adherence, live progress handoff, game focus and Windows remain pending.
 
 ### Custom capture shortcut (2026-12-26)
 

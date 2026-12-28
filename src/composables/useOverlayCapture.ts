@@ -1,3 +1,4 @@
+import type { AdvisorContent } from "../components/overlay/AdvisorCard.vue";
 import { computed, onUnmounted, ref, type Ref } from "vue";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
@@ -7,6 +8,7 @@ import type { AppInfo } from "../lib/desktop";
 import { platformStatus, type PlatformStatus } from "../lib/platform";
 
 interface CaptureContext {
+  showAdvisor: (card: AdvisorContent) => void;
   workspace: Ref<Workspace | null>;
   target: Readonly<Ref<DraftTarget | null>>;
   error: Ref<string>;
@@ -15,7 +17,7 @@ interface CaptureContext {
 
 export function useOverlayCapture(
   props: { desktop: boolean; info: AppInfo | null },
-  { workspace, target, error, notice }: CaptureContext,
+  { workspace, target, error, notice, showAdvisor }: CaptureContext,
 ) {
   const platform = ref<PlatformStatus | null>(null);
   const policy = ref<AttachmentPolicy | null>(null);
@@ -135,6 +137,7 @@ export function useOverlayCapture(
       () => webview.listen<ChatCaptureEvent>("chat-capture", (event) => rememberCapture(event.payload)),
       () => webview.listen<string>("chat-capture-error", (event) => { error.value = event.payload; }),
       () => webview.listen<string>("platform-error", (event) => { error.value = event.payload; }),
+      () => webview.listen<AdvisorContent>("advisor-content", ({ payload }) => showAdvisor(payload)),
       () => webview.listen<boolean>("mcp-capturing", (event) => { capturing.value = event.payload; }),
       () => webview.listen("platform-updated", () => { void refreshPlatform(); }),
     ];
