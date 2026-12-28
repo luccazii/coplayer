@@ -84,6 +84,7 @@ pub enum EvidenceSource {
     CurrentImage,
     HistoricalMessage,
     HistoricalImage,
+    ExternalStatement,
 }
 
 impl EvidenceSource {
@@ -93,6 +94,7 @@ impl EvidenceSource {
             Self::CurrentImage => "current_image",
             Self::HistoricalMessage => "historical_message",
             Self::HistoricalImage => "historical_image",
+            Self::ExternalStatement => "player_action",
         }
     }
 }
@@ -415,7 +417,9 @@ fn classify_disposition(
 
     if matches!(
         raw.evidence_source,
-        EvidenceSource::CurrentMessage | EvidenceSource::HistoricalMessage
+        EvidenceSource::CurrentMessage
+            | EvidenceSource::HistoricalMessage
+            | EvidenceSource::ExternalStatement
     ) && origin
         .player_text
         .as_deref()

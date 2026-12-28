@@ -10,5 +10,13 @@ fn main() {
         }
         println!("cargo:rerun-if-changed=src/platform/macos.m");
     }
-    tauri_build::build()
+
+    tauri_build::build();
+
+    if std::env::var("TARGET").as_deref() == Ok("x86_64-pc-windows-msvc") {
+        println!(
+            "cargo:rustc-link-search=native={}",
+            std::env::var("OUT_DIR").unwrap()
+        );
+    }
 }

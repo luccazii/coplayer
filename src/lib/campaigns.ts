@@ -161,6 +161,8 @@ export interface DraftTarget {
 }
 
 export interface LocalMessage {
+  externalAuthor?: "codex" | "chatgpt" | "claude" | "player" | "other" | null;
+  externalKind?: "note" | "summary" | "answer" | "question" | null;
   id: string;
   campaignId: string;
   chatId: string;
@@ -220,6 +222,11 @@ const reasonLabels: Record<string, string> = {
   priority_change_requires_confirmation: "Alteração de prioridades requer confirmação",
   goal_conflict: "Conflito entre objetivos requer decisão do jogador",
   country_change_requires_confirmation: "Mudança de país requer confirmação",
+  mcp_review: "Revisão solicitada nas permissões do MCP",
+  configuration_confirmation: "Confirme a versão do jogo e as DLCs ativas",
+  context_confirmation: "Confirme o país ou a data da campanha",
+  mcp_sensitive: "Alteração sensível ou informação externa",
+  mcp_uncertain: "Informação incerta na conversa",
   uncertain_reading: "Leitura incerta na captura",
   suggestion_requires_confirmation: "Sugestão do copiloto aguarda confirmação",
   stale_conflict: "Conflito com atualização mais recente da campanha",

@@ -113,6 +113,77 @@ Testes automatizados focam regras e contratos; simuladores servem a cenários de
 - The settings tab offers separate prompts for ChatGPT, Claude, and other stdio clients on macOS and Windows. Each prompt uses the catalog, extension, or stdio command from `mcp_settings` and supports independent editing, copying, and restoration. An existing edit to the original shared prompt remains available through a copy button.
 - The frontend build, lint, Rust checks, 115 Rust tests, 58 overlay tests, and 7 Markdown tests passed on macOS. The overlay tests cover client-specific prompts on both platforms, saved edits, copying, and restoration. A native macOS debug bundle displayed the three prompts with paths from its isolated profile. On-device Windows validation and installation in the external clients remain pending.
 
+### Local MCP voice and campaign memory plan
+
+**Current behavior.** The campaign trial exposed `list_campaigns`, `campaign_context`, `read_capture`, `search_game_rules`, and `propose_capture_memory`. Memory proposals require a saved Coplayer capture read on the same MCP connection and must cite that capture as evidence. The trial campaign had zero saved captures, and the client could not attach an external PNG through MCP.
+
+The [eight-phase voice and campaign memory plan](voice-mcp.md) covers desktop voice trials, automatic updates by the player's LLM, on-demand game capture, resumable sessions, conversation history and messages, external images, comparisons and the strategy overlay. MCP 02 implementation is available for voice trials. The implementing LLM chooses when to validate and may group checks across phases.
+
+**MCP 01 macOS trial closed at player request (2026-12-27).** In the isolated voice profile, the player confirmed ChatGPT Desktop identified Brasil Voz as active and Controle Voz as the second campaign by text. Voice read the explicitly requested historical image after the fixture timestamp triggered a stale warning. SQLite showed four matching observations linked to that image and zero pending confirmations. The player confirmed a new voice conversation recovered all four values. The receipt alone cannot establish whether submission preceded the explicit save request.
+
+**Claude Desktop on macOS.** The player reported that Claude identified Brasil Voz and recovered all four economic values by voice when asked to consult memory without opening images. This demonstrates cross-provider recall in the trial. Tool calls were not independently traced.
+
+**Deferred evidence.** Claude image interpretation and writes, interruption, game focus, reconnect, optional rules retrieval, latency and Windows remain unverified. The player ended the trial here. Keep full acceptance open.
+
+**MCP 02 implementation delivered, voice acceptance pending.** Schema v11 stores the global MCP policy, per-campaign request receipts and attributed change history. Conversation writes are opt-in and require the active campaign, current configuration and matching memory revision. Both write paths default to off. They reuse the memory classifier, pending confirmations and change notifications. Historical image evidence still requires a same-connection read. The automatic update switch saves immediately. Advanced privacy limits shared campaigns independently. Legacy category settings retain their sharing scope and require fresh opt-in for writes. No audio is recorded by Coplayer.
+
+**Verification on macOS.** Frontend build, ESLint, Rust formatting and Clippy, 121 Rust tests and 59 overlay tests passed. An isolated debug bundle with a temporary WebView test script created an empty campaign and saved an automatic policy via Tauri IPC. A local MCP client submitted a goal and a constraint without images. Both applied. The WebView read history, undid the constraint and changed the policy to read-only. The same MCP connection then returned only the goal and refused a further write. The script is excluded from the player bundle. Automated tests cover denied categories, scope changes, stale edits and reviews, duplicate retries after restart, rollback, undo, hypothetical statements and review routing.
+
+**Simplified settings.** Rust checks, 122 Rust tests, lint and 59 overlay tests passed. Coverage includes legacy scope retention, immediate changes to the single write permission, independent privacy settings and undo.
+
+**Phase 02 follow-up.** In the macOS Claude trial the player reported a voice conversation and local receipts confirmed one goal and two constraints without an image. A hypothetical war left the constraint intact. A later strategic reversal produced a pending cancellation. The country was also pending. The new `resolve_campaign_confirmation` tool accepts a client-reported explicit decision for an eligible active-campaign item at the reviewed revision. The first trial required in-app country approval. The expanded voice flow below supersedes that restriction. Context now suggests game screens and tells the client to check for a new capture after the player says they are ready.
+
+**Verification.** 124 Rust tests, 59 overlay tests, Clippy, formatting, lint and the macOS desktop build and bundle verification passed. The reopened isolated native app reported one voice-eligible cancellation, one manual country confirmation and Victoria 3 screen suggestions. Both changes were left pending. Claude Desktop advertised seven tools after restart.
+
+**Expanded voice review.** The player confirmed the strategic cancellation through Claude. The campaign reached revision 9 with country pending. The next build accepts explicit country and in-game date confirmations. The new `propose_campaign_configuration` tool stages a full version and active DLC snapshot for a separate answer through the existing queue. Confirmation creates an immutable configuration using the same transaction rules as local edits. An outdated configuration cannot overwrite a newer one. Destructive actions, privacy and security settings stay manual. The MCP client reports the decision and Coplayer does not verify speech.
+
+**Verification.** 127 Rust tests, 59 overlay tests, formatting, Clippy, lint and macOS bundle verification passed. The isolated native app preserved revision 9 and reported the pending country as voice-eligible. Claude Desktop advertised all eight tools. Tests covered country and date, restart, explicit empty DLC lists, single-field changes, dismissal, duplicate proposals, stale revisions and superseded configurations.
+
+### Phase 03 on-demand game window capture
+
+The MCP tool accepts a client-reported direct request or readiness after a specific offer. Only the local UI can grant access. The grant binds the active campaign, process and window and is checked again before saving. Re-enabling creates a new grant. ScreenCaptureKit and PrintWindow isolate the selected surface to exclude the overlay without hiding and reactivating windows. Windows rejects a failed isolated capture instead of copying screen pixels. The panel and floating icon indicate capture when visible. SQLite v12 keeps saved images outside manual draft limits. Each response includes image data, ID, source and time and registers evidence on the calling connection.
+
+**Verification.** 129 Rust tests and 60 overlay tests passed with formatting, Clippy, lint, frontend build and macOS bundle verification. The native macOS test profile preserved the selected campaign. It rejected an invalid trigger and both valid triggers with the grant off. Claude Desktop announced nine tools after restart. No live screenshot or voice acceptance is inferred from these checks.
+
+### Phase 04 sessions and provider handoff
+
+SQLite v13 records one open session per campaign with the original chat reference and tracks each committed memory revision. A reconnect reads current permissions. Starting again returns the open session and indicates a missing closing report. The external assistant reconciles missing facts using existing validated tools before an explicit close. Coplayer cannot recover unsent speech. Close checks the revision, stores bounded historical notes once and expires the game capture grant. New internal chat requests include the latest closed report within the context budget. Historical retries omit it.
+
+**Verification.** Formatting, Clippy, lint, 130 Rust tests, 60 overlay tests and macOS bundle verification passed. Storage tests cover restart, revision tracking, revoked updates, stale closure, identical retry and cross-campaign isolation. Two independent connections to the signed macOS voice build returned the same active campaign and revision with no open session. Claude Desktop announced twelve tools. Run the [session trial](voice-mcp.md#04-sessions-and-provider-handoff) next. Actual voice handoffs in both directions, internal chat recall and Windows acceptance remain pending.
+
+**Phase 04 closure.** The player completed the ChatGPT macOS flow. The same session advanced from revision 10 to 13 after a confirmed priority change and a time-limited constraint. SQLite contained one closing report with two outcomes and the next action. There were no open sessions. The player deferred the cross-assistant check. Internal chat recall and Windows remain unverified.
+
+### Phase 05 campaign conversations
+
+Schema v14 links external attribution and a campaign-scoped request ID to a local message. External entries use negative generations so saving one never consumes a native draft or its attachments. Listing includes selected and session-default flags. Reads use a chat-scoped message cursor ordered by recording time and row ID. Writes require an active campaign, a matching chat and automatic updates. The assistant supplies the author and type. The native history refreshes through the existing campaign event. Only a separate player action can send the saved message to a provider.
+
+**Verification.** Formatting, Clippy, lint, 131 Rust tests, 61 overlay tests and macOS bundle verification passed. Tests cover restart, duplicate requests, conflicting reuse, inactive campaigns, mismatched chats, pagination, draft preservation, attribution and no generated answer. The signed macOS voice build preserved the previous closing report and returned the selected economy chat with its two messages. Claude Desktop advertised 15 tools.
+
+**Phase 05 closure.** ChatGPT/Codex saved the full economic strategy once in the selected chat with no internal answer. A fresh conversation recovered the plan and construction thresholds. The original receipt identified the client as other. New messages derive assistant attribution from the MCP client name where recognized. Player quotations retain their explicit author. The client name is self-reported. Existing messages remain unchanged. Live label verification and Claude handoff remain pending.
+
+### Phase 06 external images
+
+SQLite v15 records an external source and optional original timestamp alongside the attachment’s import timestamp. The existing campaign update switch controls writes. The tool checks the active campaign and chat and uses exact base64 bytes or a native single-file picker. It accepts no client paths. The attachment, message, attribution and request ID commit together. The standard image validator enforces PNG or JPEG, 8 MiB and 4096 pixels per side. Imports use a larger bounded transport frame. The assistant must read the saved capture on the same connection before proposing observations. Unknown original time prompts a freshness check.
+
+**Verification.** Formatting, Clippy, lint, 132 Rust tests, 61 overlay tests and macOS bundle verification passed. A synthetic image round trip covered client identification, retry, malformed input, restart, attachment visibility and campaign isolation. The signed macOS test app announced sixteen tools. A 70,000-byte invalid image reached the native decoder and was rejected without changing the conversation list.
+
+**Phase 06 closure.** The player used ChatGPT/Codex to forward the synthetic PNG directly on macOS. The stored hash matched and four current financial observations referenced the imported image. The receipt showed four applied and zero pending. The picker, Claude and Windows trials remain open.
+
+### Phase 07 history and comparisons
+
+Timeline queries expose up to 50 versioned records, their original statements when available, and session reports. Recording times are distinct from in-game dates. Comparison uses the latest 50 matching records, exact units including reporting intervals, and distinct ordered year-first dates of equal precision. Missing baselines and mismatched units or periods return a reason. A zero baseline omits percentage change. Stale readings remain labeled historical evidence.
+
+### Phase 08 strategy and overlay
+
+SQLite v16 stores immutable strategy versions per campaign, idempotent requests and the selected speaking style. The current version guards edits. Unmentioned tasks survive patches. Progress requires a player report or an observation ID from the same campaign and configuration. The client assesses relevance. The briefing carries the next three unfinished actions. Explicit display requests select saved content only. Escape dismisses the card and F1/F2 open the collapsed side panels.
+
+**Verification.** Formatting, Clippy, lint, 133 Rust tests, 62 overlay tests and macOS bundle verification passed. Tests cover two dated iron prices, missing baselines, prior plan recovery, rejected writes, progress after restart, campaign isolation and preserving the composer. The signed macOS voice profile announced 21 tools. Local MCP calls returned both priority versions and a missing baseline for each of four indicators. The native panel displayed both current priorities with collapsed sides. Escape restored the chat.
+
+**Phase 07 closure.** ChatGPT recovered the previous and current political priorities, the change in military strategy and the time-limited restriction on wars. It distinguished a proposed economic plan from approved decisions. With a single undated test image, it reported all four financial values and declined to infer a trend. The two-date comparison was verified in Rust with iron prices of 40 and 30, a 25% decrease.
+
+**Phase 08 closure.** The player confirmed that ChatGPT displayed a five-action plan on the macOS overlay. SQLite retained version 1 with five pending actions and version 2 with the first completed, the second in progress and the remaining three unchanged. Both versions preserved the strategist preference, task IDs and priority order. The player then confirmed that a new ChatGPT conversation retrieved and displayed the updated plan. Cross-client handoff, focus during gameplay and Windows remain separate follow-up checks.
+
+
 ### Custom capture shortcut (2026-12-26)
 
 - **Scope:** Settings → Captura e overlay now lets the player record a custom global shortcut for taking screenshots, cancel with Esc, validate the combination, and restore the default (`⌘⇧9` on macOS, `Ctrl+Shift+9` on Windows). The panel shortcut and combinations without Ctrl/⌘/Alt remain rejected.

@@ -147,6 +147,12 @@ async function overlay(t, handlers = {}, listen = async () => () => {}, options 
   }
   await flush();
 
+  if (!options.collapsed) {
+    document.querySelector(".tab-left")?.click();
+    document.querySelector(".tab-right")?.click();
+    await flush();
+  }
+
   return { get, click, input, create, calls, timers, frames, tick, stepFrame, unmount,
     async remount() { unmount(); stop = mount(options.info); await flush(); } };
 }
@@ -225,8 +231,9 @@ test("the first campaign needs no prior draft", async (t) => {
   await ui.click(".game-step .confirm-row:last-of-type input");
   await ui.click('.game-step button[type="submit"]');
   await settleTransition(ui);
-  assert.equal(ui.get(".campaign-name").textContent, "A");
   assert.equal(ui.get(composer).ownerDocument.activeElement, ui.get(composer));
+  await ui.click(".tab-right");
+  assert.equal(ui.get(".campaign-name").textContent, "A");
   assert.equal(created.name, "Brasil 1836");
   assert.ok(!ui.calls.includes("chat_save_draft"));
 });
@@ -1417,7 +1424,7 @@ test("MCP settings show and remember a separate setup prompt for each client", a
   for (const [client, path] of Object.entries(clientPaths)) {
     await selectMcpClient(ui, client);
     assert.deepEqual(Object.values(paths).filter((candidate) => prompt.value.includes(candidate)), [path]);
-    for (const tool of ["list_campaigns", "campaign_context", "propose_capture_memory"]) {
+    for (const tool of ["list_campaigns", "campaign_context", "propose_capture_memory", "update_campaign_memory", "resolve_campaign_confirmation", "propose_campaign_configuration", "in_game_date", "captureGuidance", "capture_game_screen"]) {
       assert.ok(prompt.value.includes(tool));
     }
 
@@ -1638,8 +1645,9 @@ test("onboarding auto-advances immediately under reduced motion and creates a cu
     noDlcsConfirmed: false,
   });
   assert.equal(ui.get(".overlay-stage").ownerDocument.querySelector(".onboarding-shell"), null);
-  assert.equal(ui.get(".campaign-name").textContent, "B");
   assert.equal(ui.get(composer).ownerDocument.activeElement, ui.get(composer));
+  await ui.click(".tab-right");
+  assert.equal(ui.get(".campaign-name").textContent, "B");
 });
 
 test("settings dialog switches to OpenCode Go, saves/clears key, selects model, and sends/cancels chat", async (t) => {
@@ -1984,4 +1992,118 @@ test("model selector configures an unavailable provider and keeps its menu acces
 
   assert.equal(activeProvider, "opencode_go");
   assert.ok(ui.get(".settings-dialog").open);
+});
+
+test("MCP automatic updates save immediately and undo targets the displayed campaign", async (t) => {
+  const policy = { automatic: false, activeOnly: false };
+  const entry = { id: "entry", campaignId: "brazil", label: "Paz", source: "player_statement", current: true, at: 1 };
+  let saved;
+  let undone;
+  const ui = await overlay(t, {
+    mcp_settings: () => ({ endpoint: "/test", catalog: "/catalog", stdio: {} }),
+    mcp_preferences: () => ({ policy, history: undone ? [] : [entry] }),
+    mcp_save_policy: (args) => { saved = args.policy; },
+    mcp_undo: (args) => { undone = args; },
+  }, undefined, { info: { platform: "macos" } });
+
+  await ui.click('[aria-label="Configurações do overlay"]');
+  await ui.click(".settings-tabs button:last-child");
+  await ui.click("#mcp-automatic");
+  assert.equal(saved.automatic, true);
+  assert.equal(saved.activeOnly, false);
+
+  await ui.click(".memory-policy details summary");
+  await ui.click("#mcp-active-only");
+  assert.equal(saved.activeOnly, true);
+  assert.equal(saved.automatic, true);
+
+  await ui.click("#mcp-automatic");
+  assert.equal(saved.automatic, false);
+  assert.equal(saved.activeOnly, true);
+
+  await ui.click(".memory-policy details:last-child summary");
+  await ui.click(".memory-policy article button");
+  assert.equal(undone.campaignId, "brazil");
+  assert.equal(undone.id, "entry");
+});
+
+test("MCP capture switch grants only the displayed window and supports revocation", async (t) => {
+  let refresh;
+  let enabled = false;
+  const requests = [];
+  const ui = await overlay(t, {
+    mcp_settings: () => ({ endpoint: "socket", stdio: {} }),
+    platform_status: () => ({
+      supported: true, permissionGranted: true, captureMode: "window", mcpCapture: enabled,
+      selected: { id: 42, pid: 17, appName: "Fixture", title: "Budget" },
+    }),
+    platform_set_mcp_capture(args) {
+      requests.push({ ...args });
+      enabled = args.enabled;
+      refresh();
+    },
+  }, async (name, handler) => {
+    if (name === "platform-updated") refresh = handler;
+
+    return () => {};
+  }, { info: { platform: "macos" } });
+
+  await ui.click('[aria-label="Configurações do overlay"]');
+  await ui.click(".settings-tabs button:last-child");
+  assert.equal(ui.get("#mcp-capture").checked, false);
+  await ui.click("#mcp-capture");
+  assert.equal(ui.get("#mcp-capture").checked, true);
+  await ui.click("#mcp-capture");
+  assert.equal(ui.get("#mcp-capture").checked, false);
+  assert.deepEqual(requests, [
+    { enabled: true, windowId: 42, pid: 17 },
+    { enabled: false, windowId: 42, pid: 17 },
+  ]);
+});
+
+test("external conversation entry refreshes with attribution and leaves unsent text intact", async (t) => {
+  const current = workspace();
+  let refresh;
+  const ui = await overlay(t, { campaign_workspace: () => current }, async (name, handler) => {
+    if (name === "campaign-memory-updated") refresh = handler;
+
+    return () => {};
+  });
+  await ui.input(composer, "Meu rascunho");
+  current.messages = [{
+    id: "external", campaignId: "a", chatId: "chat-a", text: "Plano de educação",
+    externalKind: "summary", externalAuthor: "claude", analysis: null,
+  }];
+  refresh({ payload: { campaignId: "a" } });
+  await flush();
+  await ui.click(".history-btn");
+  assert.match(ui.get(".thread-list").textContent, /Resumo · Claude via MCP/);
+  assert.equal(ui.get(".turn-text").textContent, "Plano de educação");
+  assert.equal(ui.get(composer).value, "Meu rascunho");
+  assert.ok(!ui.calls.includes("chat_send"));
+});
+
+test("advisor cards respect the active campaign, collapsed panels and draft on Escape", async (t) => {
+  let display;
+  const ui = await overlay(t, {}, async (name, handler) => {
+    if (name === "advisor-content") display = handler;
+
+    return () => {};
+  }, { collapsed: true });
+  const doc = ui.get(composer).ownerDocument;
+  assert.equal(doc.querySelector(".left-panel, .right-panel"), null);
+  await ui.input(composer, "Rascunho");
+  const card = { kind: "plan", content: { version: 2, actions: [
+    { id: "one", text: "Investir na educação", priority: 1, status: "completed" },
+  ] } };
+  display({ payload: { campaignId: "b", ...card } });
+  await flush();
+  assert.equal(doc.querySelector(".advisor"), null);
+  display({ payload: { campaignId: "a", ...card } });
+  await flush();
+  assert.match(ui.get(".advisor").textContent, /Concluída/);
+  await pressKey(ui, "Escape");
+  assert.equal(doc.querySelector(".advisor"), null);
+  assert.equal(ui.get(composer).value, "Rascunho");
+  assert.ok(!ui.calls.includes("platform_hide_overlay"));
 });

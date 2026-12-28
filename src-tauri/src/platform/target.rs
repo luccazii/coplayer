@@ -58,6 +58,7 @@ fn process_matchers(game: Option<&crate::game::ResolvedGame>) -> Vec<String> {
 }
 
 fn invalidate_auto_target(target: &mut TargetState) {
+    target.grant = None;
     target.campaign_generation = target.campaign_generation.wrapping_add(1);
     if target.auto_detected {
         target.selected = None;
@@ -190,6 +191,12 @@ pub(super) fn refresh_auto_target_locked(
     }
 
     if let Some(found) = pick_auto_target(&matchers, &live_windows, frontmost_pid) {
+        if target.selected.as_ref().is_none_or(|old| {
+            old.id != found.id || old.pid != found.pid || old.app_name != found.app_name
+        }) {
+            target.grant = None;
+        }
+
         target.selected = Some(found.clone());
         target.auto_detected = true;
     } else if force
@@ -200,6 +207,7 @@ pub(super) fn refresh_auto_target_locked(
                     .any(|w| w.id == prev.id && w.pid == prev.pid)
             }))
     {
+        target.grant = None;
         target.selected = None;
         target.auto_detected = false;
     }
@@ -228,6 +236,7 @@ pub async fn platform_select_window(
 
         {
             let mut target = state.target.lock().map_err(|e| e.to_string())?;
+            target.grant = None;
             target.selected = Some(selected.clone());
             target.auto_detected = false;
         }
@@ -245,7 +254,15 @@ pub async fn platform_select_window(
 pub fn platform_set_capture_mode(app: AppHandle, mode: CaptureMode) -> Result<CaptureMode, String> {
     let state = app.state::<PlatformState>();
     let _guard = begin(&state)?;
-    state.target.lock().map_err(|e| e.to_string())?.capture_mode = mode;
+    {
+        let mut target = state.target.lock().map_err(|e| e.to_string())?;
+        if mode != target.capture_mode {
+            target.grant = None;
+        }
+
+        target.capture_mode = mode;
+    }
+
     emit_platform_updated(&app);
     Ok(mode)
 }

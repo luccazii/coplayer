@@ -13,6 +13,9 @@ import OverlayIcons from "./OverlayIcons.vue";
 import ReasoningDisclosure from "./ReasoningDisclosure.vue";
 import { analysisActive, analysisLabels } from "../../lib/analysis";
 
+const authors = { codex: "Codex", chatgpt: "ChatGPT", claude: "Claude", player: "Jogador", other: "Outro assistente" };
+const kinds = { note: "Nota", summary: "Resumo", answer: "Resposta", question: "Pergunta" };
+
 interface Props {
   campaignName?: string;
   chatId: string;
@@ -110,9 +113,12 @@ watch(
     <ol v-if="messages.length" ref="threadListEl" class="thread-list">
       <li v-for="message in messages" :key="message.id" class="thread-item">
         <div class="user-turn">
+          <span v-if="message.externalAuthor && message.externalKind" class="muted-tag">
+            {{ kinds[message.externalKind] }} · {{ authors[message.externalAuthor] }} via MCP
+          </span>
           <p class="turn-text">{{ message.text || "Mensagem com capturas" }}</p>
           <div class="turn-meta">
-            <span v-if="!message.analysis" class="muted-tag">
+            <span v-if="!message.analysis && !message.externalAuthor" class="muted-tag">
               Registrada apenas neste dispositivo
             </span>
             <button

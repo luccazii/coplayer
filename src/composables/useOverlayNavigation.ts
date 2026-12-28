@@ -1,4 +1,5 @@
 import { onMounted, onUnmounted, ref, type Ref } from "vue";
+import type { AdvisorContent } from "../components/overlay/AdvisorCard.vue";
 import { hideOverlay } from "../lib/platform";
 
 function hasOpenModal(): boolean {
@@ -10,8 +11,9 @@ export function useOverlayNavigation(
   error: Ref<string>,
   onboardingActive?: Ref<boolean>,
 ) {
-  const leftOpen = ref(true);
-  const rightOpen = ref(true);
+  const advisor = ref<AdvisorContent | null>(null);
+  const leftOpen = ref(false);
+  const rightOpen = ref(false);
   const threadOpen = ref(false);
   const campaignMenuOpen = ref(false);
 
@@ -28,6 +30,11 @@ export function useOverlayNavigation(
   function dismissLayer() {
     if (campaignMenuOpen.value) {
       campaignMenuOpen.value = false;
+      return;
+    }
+
+    if (advisor.value) {
+      advisor.value = null;
       return;
     }
 
@@ -72,7 +79,7 @@ export function useOverlayNavigation(
   onUnmounted(() => window.removeEventListener("keydown", onWindowKeydown));
 
   return {
-    leftOpen, rightOpen, threadOpen, campaignMenuOpen,
+    advisor, leftOpen, rightOpen, threadOpen, campaignMenuOpen,
     onBackdropClick,
   };
 }

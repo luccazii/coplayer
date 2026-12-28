@@ -1,3 +1,14 @@
+// Tauri embeds Common Controls v6 in the app binary, but the library tests
+// also load the desktop UI through the MCP protocol.
+#[cfg(all(
+    test,
+    target_os = "windows",
+    target_env = "msvc",
+    target_arch = "x86_64"
+))]
+#[link(name = "resource", kind = "dylib")]
+unsafe extern "C" {}
+
 mod campaign;
 mod commands;
 mod game;
@@ -47,6 +58,12 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             mcp::mcp_settings,
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            mcp::mcp_preferences,
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            mcp::mcp_save_policy,
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            mcp::mcp_undo,
             commands::get_app_info,
             commands::app_quit,
             commands::game_catalog,
@@ -82,6 +99,8 @@ pub fn run() {
             platform::target::platform_list_windows,
             platform::target::platform_select_window,
             platform::target::platform_set_capture_mode,
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
+            platform::game_capture::platform_set_mcp_capture,
             platform::target::platform_auto_detect_target,
             platform::capture::platform_capture,
             platform::overlay::platform_toggle_panel,

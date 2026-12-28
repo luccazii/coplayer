@@ -127,6 +127,8 @@ pub struct ContextFactEntry {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CampaignContextPacket {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_closed_session: Option<Value>,
     pub country: Option<ContextFactEntry>,
     pub in_game_date: Option<ContextFactEntry>,
     pub priorities: Vec<String>,

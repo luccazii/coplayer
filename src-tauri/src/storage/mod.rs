@@ -1,10 +1,23 @@
 //! Local attachment ownership. No platform or provider API belongs in this module.
 mod campaigns;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub(crate) mod configuration_proposals;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub(crate) mod conversations;
 mod fork;
+pub(crate) mod imports;
 mod memory;
 mod messages;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
+pub(crate) mod sessions;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 mod sharing;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub(crate) mod strategy;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod timeline;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub(crate) mod updates;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use image::{ImageFormat, ImageReader, Limits};
 pub(crate) use messages::PreparedAnalysis;
@@ -185,7 +198,7 @@ impl Store {
         let version: u32 = connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .map_err(failure)?;
-        if version > 10 {
+        if version > 16 {
             return Err("Este banco foi criado por uma versão mais recente do Coplayer.".into());
         }
 
@@ -273,6 +286,48 @@ impl Store {
         if version < 10 {
             let tx = connection.transaction().map_err(failure)?;
             tx.execute_batch(include_str!("capture_memory.sql"))
+                .map_err(failure)?;
+            tx.commit().map_err(failure)?;
+        }
+
+        if version < 11 {
+            let tx = connection.transaction().map_err(failure)?;
+            tx.execute_batch(include_str!("mcp_memory.sql"))
+                .map_err(failure)?;
+            tx.commit().map_err(failure)?;
+        }
+
+        if version < 12 {
+            let tx = connection.transaction().map_err(failure)?;
+            tx.execute_batch("ALTER TABLE attachments ADD COLUMN mcp_capture INTEGER NOT NULL DEFAULT 0 CHECK(mcp_capture IN (0,1));
+                              PRAGMA user_version = 12;").map_err(failure)?;
+            tx.commit().map_err(failure)?;
+        }
+
+        if version < 13 {
+            let tx = connection.transaction().map_err(failure)?;
+            tx.execute_batch(include_str!("game_sessions.sql"))
+                .map_err(failure)?;
+            tx.commit().map_err(failure)?;
+        }
+
+        if version < 14 {
+            let tx = connection.transaction().map_err(failure)?;
+            tx.execute_batch(include_str!("conversations.sql"))
+                .map_err(failure)?;
+            tx.commit().map_err(failure)?;
+        }
+
+        if version < 15 {
+            let tx = connection.transaction().map_err(failure)?;
+            tx.execute_batch(include_str!("imports.sql"))
+                .map_err(failure)?;
+            tx.commit().map_err(failure)?;
+        }
+
+        if version < 16 {
+            let tx = connection.transaction().map_err(failure)?;
+            tx.execute_batch(include_str!("strategy.sql"))
                 .map_err(failure)?;
             tx.commit().map_err(failure)?;
         }
@@ -368,7 +423,7 @@ impl Store {
         message_id: Option<&str>,
     ) -> Result<Vec<(Attachment, String)>, String> {
         let mut statement = self.connection.prepare(
-            "SELECT id, name, mime, byte_count, width, height, created_at_ms, sha256 FROM attachments WHERE (?1 IS NULL OR source = ?1) AND owner_chat_id IS ?2 AND message_id IS ?3 AND deleted = 0 ORDER BY created_at_ms, rowid"
+            "SELECT id, name, mime, byte_count, width, height, created_at_ms, sha256 FROM attachments WHERE (?1 IS NULL OR source = ?1) AND owner_chat_id IS ?2 AND message_id IS ?3 AND (mcp_capture=0 OR ?3 IS NOT NULL) AND deleted = 0 ORDER BY created_at_ms, rowid"
         ).map_err(failure)?;
         statement
             .query_map(
@@ -425,7 +480,31 @@ impl Store {
         source: Source,
         pending: Vec<PendingAttachment>,
     ) -> Result<Vec<Attachment>, String> {
-        self.add_scoped(source, None, pending)
+        self.add_scoped(source, None, pending, false, None)
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    pub(crate) fn add_mcp_capture(
+        &mut self,
+        campaign: &str,
+        pending: PendingAttachment,
+    ) -> Result<Attachment, String> {
+        let target = self.selected_draft()?;
+        if target.campaign_id != campaign {
+            return Err("A campanha ativa mudou.".into());
+        }
+
+        self.check_scope(campaign)?;
+
+        self.add_scoped(
+            Source::Capture,
+            Some(&target.chat_id),
+            vec![pending],
+            true,
+            None,
+        )?
+        .pop()
+        .ok_or_else(|| "Captura indisponível.".into())
     }
 
     fn add_scoped(
@@ -433,16 +512,23 @@ impl Store {
         source: Source,
         chat_id: Option<&str>,
         pending: Vec<PendingAttachment>,
+        mcp_capture: bool,
+        import: Option<&imports::Import>,
     ) -> Result<Vec<Attachment>, String> {
-        let existing = self.scoped_rows(
-            if chat_id.is_some() {
-                None
-            } else {
-                Some(source)
-            },
-            chat_id,
-            None,
-        )?;
+        let existing = if mcp_capture {
+            Vec::new()
+        } else {
+            self.scoped_rows(
+                if chat_id.is_some() {
+                    None
+                } else {
+                    Some(source)
+                },
+                chat_id,
+                None,
+            )?
+        };
+
         if existing.len() + pending.len() > MAX_ATTACHMENTS {
             return Err("São permitidos até 4 anexos; remova um antes de continuar.".into());
         }
@@ -488,8 +574,12 @@ impl Store {
                 file.write_all(bytes)
                     .and_then(|_| file.sync_all())
                     .map_err(failure)?;
-                tx.execute("INSERT INTO attachments (id, source, name, mime, byte_count, width, height, sha256, created_at_ms, owner_chat_id) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
-                    params![item.id, source.value(), item.name, item.mime, item.bytes as i64, item.width, item.height, digest(bytes), item.created_at_ms, chat_id]).map_err(failure)?;
+                tx.execute("INSERT INTO attachments (id, source, name, mime, byte_count, width, height, sha256, created_at_ms, owner_chat_id,mcp_capture) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+                    params![item.id, source.value(), item.name, item.mime, item.bytes as i64, item.width, item.height, digest(bytes), item.created_at_ms, chat_id,mcp_capture]).map_err(failure)?;
+
+                if let Some(input) = import {
+                    input.attach(&tx, item)?;
+                }
             }
 
             // Persist directory entries before committing metadata that references them.
@@ -523,7 +613,7 @@ impl Store {
         let found: Option<(String, String)> = self
             .connection
             .query_row(
-                "SELECT source, mime FROM attachments WHERE id = ?1 AND owner_chat_id IS ?2 AND message_id IS NULL",
+                "SELECT source, mime FROM attachments WHERE id = ?1 AND owner_chat_id IS ?2 AND message_id IS NULL AND mcp_capture=0",
                 params![id, chat_id],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )

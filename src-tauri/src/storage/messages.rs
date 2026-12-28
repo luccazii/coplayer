@@ -70,9 +70,15 @@ impl Store {
         pending: PendingAttachment,
     ) -> Result<Attachment, String> {
         self.validate_draft(target)?;
-        self.add_scoped(Source::Capture, Some(&target.chat_id), vec![pending])?
-            .pop()
-            .ok_or("Nenhuma captura foi armazenada.".into())
+        self.add_scoped(
+            Source::Capture,
+            Some(&target.chat_id),
+            vec![pending],
+            false,
+            None,
+        )?
+        .pop()
+        .ok_or("Nenhuma captura foi armazenada.".into())
     }
 
     pub fn remove_chat_attachment(
@@ -91,8 +97,10 @@ impl Store {
                     CASE WHEN a.message_id IS NULL THEN m.status ELSE 'analysis_requested' END, m.created_at_ms,
                     (SELECT count(*) FROM attachments WHERE message_id=m.id),
                     a.status, a.provider, a.model, a.response, a.detail,
-                    a.retrieval_status, a.retrieval_detail, a.retrieval_snapshot_id, a.retrieval_evidence_count
+                    a.retrieval_status, a.retrieval_detail, a.retrieval_snapshot_id, a.retrieval_evidence_count,
+                    e.author,e.kind
              FROM messages m LEFT JOIN chat_analyses a ON a.message_id=m.id
+             LEFT JOIN external_messages e ON e.message_id=m.id
              WHERE m.chat_id=?1 ORDER BY m.created_at_ms, m.rowid",
         ).map_err(failure)?;
         let messages = statement
@@ -115,6 +123,8 @@ impl Store {
                     })
                     .transpose()?;
                 Ok(LocalMessage {
+                    external_author: row.get(17)?,
+                    external_kind: row.get(18)?,
                     id: row.get(0)?,
                     campaign_id: row.get(1)?,
                     chat_id: row.get(2)?,
@@ -508,12 +518,25 @@ impl Store {
         let cutoff_ms = before_position.map(|(ts, _)| ts);
         let knowledge = self.knowledge_snapshot_for_request(campaign_id, cutoff_ms)?;
         let game = self.campaign_game(campaign_id)?.resolve()?;
-        let campaign_context = select_campaign_context(
-            text,
-            &game.preset.memory,
-            &knowledge,
-            budget.reserved_campaign_context_tokens,
-        );
+        let mut session_report: Option<serde_json::Value> = None;
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        if cutoff_ms.is_none() {
+            session_report = self.last_session_report(campaign_id)?;
+        }
+
+        let mut available = budget.reserved_campaign_context_tokens;
+        if let Some(report) = &session_report {
+            let cost = crate::memory::budget::estimate_text_tokens(&report.to_string());
+            if cost <= available / 2 {
+                available -= cost;
+            } else {
+                session_report = None;
+            }
+        }
+
+        let mut campaign_context =
+            select_campaign_context(text, &game.preset.memory, &knowledge, available);
+        campaign_context.last_closed_session = session_report;
 
         let (candidates, total_prior, extra_omitted_images) =
             self.prior_completed_exchanges(campaign_id, chat_id, before_position)?;
@@ -768,7 +791,7 @@ impl Store {
 
         for attachment in &input.attachment_ids {
             tx.execute(
-                "UPDATE attachments SET message_id=?1 WHERE id=?2 AND owner_chat_id=?3 AND message_id IS NULL AND deleted=0",
+                "UPDATE attachments SET message_id=?1 WHERE id=?2 AND owner_chat_id=?3 AND message_id IS NULL AND mcp_capture=0 AND deleted=0",
                 params![id, attachment, target.chat_id],
             )
             .map_err(failure)?;

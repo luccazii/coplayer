@@ -1,8 +1,26 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { onMounted, onUnmounted, ref } from "vue";
 import { dragIcon, openPanelWithCapture } from "../../lib/platform";
 
 const error = ref("");
+const capturing = ref(false);
+let unlisten: UnlistenFn | undefined;
+let timer: ReturnType<typeof setTimeout> | undefined;
+
+onMounted(async () => {
+  unlisten = await listen<boolean>("mcp-capturing", ({ payload }) => {
+    clearTimeout(timer);
+    if (payload) capturing.value = true;
+    else timer = setTimeout(() => { capturing.value = false; }, 1200);
+  });
+});
+
+onUnmounted(() => {
+  unlisten?.();
+  clearTimeout(timer);
+});
+
 let origin: { x: number; y: number } | undefined;
 let dragged = false;
 
@@ -46,7 +64,8 @@ async function run(action: () => Promise<void>) {
     @click="($event.detail === 0 || !dragged) && run(openPanelWithCapture)"
   >
     <img src="/coplayer-floating.png" alt="" width="38" height="38" draggable="false" />
-    <span v-if="error" role="alert">!</span>
+    <span v-if="capturing" role="status" aria-label="Captura via MCP">●</span>
+    <span v-else-if="error" role="alert">!</span>
   </button>
 </template>
 

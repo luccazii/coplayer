@@ -1,6 +1,7 @@
 pub(crate) mod browser;
 pub(crate) mod capture;
 pub(crate) mod clipboard;
+pub(crate) mod game_capture;
 mod native;
 pub(crate) mod overlay;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
@@ -42,6 +43,7 @@ pub enum CaptureMode {
 
 #[derive(Clone, Debug, Default)]
 struct TargetState {
+    grant: Option<game_capture::Grant>,
     campaign_generation: u64,
     selected: Option<WindowTarget>,
     auto_detected: bool,
@@ -74,6 +76,7 @@ pub struct PlatformStatus {
     selected: Option<WindowTarget>,
     auto_detected: bool,
     capture_mode: CaptureMode,
+    mcp_capture: bool,
     captures: Vec<CaptureArtifact>,
     busy: bool,
     icon_visible: bool,
@@ -122,6 +125,7 @@ pub async fn platform_status(app: AppHandle) -> Result<PlatformStatus, String> {
         Ok(PlatformStatus {
             supported: status["supported"].as_bool().unwrap_or(false),
             permission_granted: status["permissionGranted"].as_bool().unwrap_or(false),
+            mcp_capture: snapshot.grant.is_some(),
             selected: snapshot.selected,
             auto_detected: snapshot.auto_detected,
             capture_mode: snapshot.capture_mode,

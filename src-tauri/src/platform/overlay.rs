@@ -202,6 +202,28 @@ fn show_panel_surface(
     Ok(())
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub(crate) fn show_advisor(app: &AppHandle, content: Value) -> Result<(), String> {
+    let state = app.state::<PlatformState>();
+    let _guard = begin(&state)?;
+    let panel = app
+        .get_webview_window("main")
+        .ok_or("Painel indisponível.")?;
+    if !panel.is_visible().map_err(|e| e.to_string())? {
+        let resolved = refresh_auto_target_locked(app, false).ok().flatten();
+        show_panel_surface(app, &panel, resolved.as_ref())?;
+    }
+
+    app.state::<StorageState>()
+        .0
+        .lock()
+        .map_err(|e| e.to_string())?
+        .active_strategy(content["campaignId"].as_str().ok_or("Campanha inválida.")?)?;
+
+    app.emit_to("main", "advisor-content", content)
+        .map_err(|e| e.to_string())
+}
+
 pub(super) fn toggle_panel(app: &AppHandle) -> Result<(), String> {
     let state = app.state::<PlatformState>();
     let _guard = begin(&state)?;
