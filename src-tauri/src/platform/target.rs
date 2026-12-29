@@ -37,12 +37,6 @@ fn matches_game_process(app_name: &str, matchers: &[String]) -> bool {
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux", test))]
-fn matches_game_window(window: &WindowTarget, matchers: &[String]) -> bool {
-    matches_game_process(&window.app_name, matchers)
-        || (cfg!(target_os = "linux") && matches_game_process(&window.title, matchers))
-}
-
-#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux", test))]
 fn process_matchers(game: Option<&crate::game::ResolvedGame>) -> Vec<String> {
     if let Some(game) = game {
         if game.view.game_id.is_none() {
@@ -111,15 +105,17 @@ fn pick_auto_target(
         && let Some(best) = pick_largest_window(
             windows
                 .iter()
-                .filter(|w| w.pid == pid && matches_game_window(w, matchers)),
+                .filter(|w| w.pid == pid && matches_game_process(&w.app_name, matchers)),
         )
     {
         return Some(best);
     }
 
-    if let Some(best) =
-        pick_largest_window(windows.iter().filter(|w| matches_game_window(w, matchers)))
-    {
+    if let Some(best) = pick_largest_window(
+        windows
+            .iter()
+            .filter(|w| matches_game_process(&w.app_name, matchers)),
+    ) {
         return Some(best);
     }
 
@@ -202,7 +198,7 @@ pub(super) fn refresh_auto_target_locked(
     #[cfg(target_os = "linux")]
     let live_windows: Vec<_> = live_windows
         .into_iter()
-        .filter(|window| matchers.is_empty() || matches_game_window(window, &matchers))
+        .filter(|window| matchers.is_empty() || matches_game_process(&window.app_name, &matchers))
         .collect();
 
     let state = app.state::<PlatformState>();
