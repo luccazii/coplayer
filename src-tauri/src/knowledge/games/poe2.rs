@@ -1,0 +1,408 @@
+use super::{contains_phrase, fold_text};
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    env, fs,
+    path::{Path, PathBuf},
+    sync::{Arc, LazyLock, Mutex},
+    time::SystemTime,
+};
+
+type Labels = BTreeMap<String, Vec<String>>;
+const PILOT_PATCH: &str = "1.0.0";
+const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
+
+static PILOT: LazyLock<Arc<Vocabulary>> = LazyLock::new(|| {
+    let labels = serde_json::from_str(include_str!("poe2.json")).expect("checked PoE2 vocabulary");
+
+    Arc::new(Vocabulary::index(labels, BTreeSet::new()).expect("checked pilot aliases"))
+});
+
+static CACHE: Mutex<Option<CachedVocabulary>> = Mutex::new(None);
+
+#[derive(Deserialize)]
+struct Export {
+    schema_version: u32,
+    game_id: String,
+    version: String,
+    digest: String,
+    aliases: Labels,
+    #[serde(default)]
+    gem_keys: BTreeSet<String>,
+}
+
+impl Export {
+    fn into_vocabulary(self, version: &str) -> Option<Vocabulary> {
+        if self.schema_version != 1 || self.game_id != "poe2" || self.version != version {
+            return None;
+        }
+
+        let digest = Sha256::digest(serde_json::to_vec(&self.aliases).ok()?);
+
+        if self.digest != format!("sha256:{digest:x}") {
+            return None;
+        }
+
+        Vocabulary::index(self.aliases, self.gem_keys)
+    }
+}
+
+fn normalize(text: &str) -> String {
+    fold_text(&text.replace(['(', ')'], " "))
+        .split_whitespace()
+        .map(|word| match word {
+            "1" => "i",
+            "2" => "ii",
+            "3" => "iii",
+            other => other,
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[derive(Default)]
+struct Phrase {
+    children: HashMap<String, Phrase>,
+    keys: BTreeSet<String>,
+}
+
+#[derive(Default)]
+struct Vocabulary {
+    root: Phrase,
+    gem_keys: BTreeSet<String>,
+}
+
+impl Vocabulary {
+    fn index(labels: Labels, gem_keys: BTreeSet<String>) -> Option<Self> {
+        if labels.is_empty() || !gem_keys.iter().all(|key| labels.contains_key(key)) {
+            return None;
+        }
+
+        let mut root = Phrase::default();
+        for (key, names) in labels {
+            if key.is_empty()
+                || key.len() > 256
+                || names.is_empty()
+                || !key
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+            {
+                return None;
+            }
+
+            for name in names.iter().chain(std::iter::once(&key)) {
+                let label = normalize(name);
+
+                if label.is_empty() || label.len() > 512 || label.split_whitespace().count() > 64 {
+                    return None;
+                }
+
+                let mut node = &mut root;
+                for word in label.split_whitespace() {
+                    node = node.children.entry(word.into()).or_default();
+                }
+                node.keys.insert(key.clone());
+            }
+        }
+
+        Some(Self { root, gem_keys })
+    }
+
+    fn matches(&self, question: &str) -> Vec<String> {
+        let words: Vec<_> = question.split_whitespace().collect();
+        let mut found = BTreeSet::new();
+        let mut start = 0;
+        while start < words.len() {
+            let mut node = &self.root;
+            let mut longest = None;
+            for (index, word) in words[start..].iter().enumerate() {
+                let Some(next) = node.children.get(*word) else {
+                    break;
+                };
+                node = next;
+
+                if !node.keys.is_empty() {
+                    longest = Some((index + 1, &node.keys));
+                }
+            }
+
+            // Never resolve a shorter label inside an ambiguous multi-word name.
+            if let Some((length, keys)) = longest {
+                if keys.len() != 1 {
+                    return Vec::new();
+                }
+
+                found.extend(keys.iter().cloned());
+                start += length;
+            } else {
+                start += 1;
+            }
+        }
+
+        if found.iter().any(|key| self.gem_keys.contains(key))
+            && let Some(level) = explicit_level(question)
+        {
+            found.insert(format!("gem_level_{level}"));
+        }
+
+        found.into_iter().collect()
+    }
+}
+
+fn explicit_level(question: &str) -> Option<u8> {
+    let mut words = question.split_whitespace().peekable();
+    let mut level = None;
+    while let Some(word) = words.next() {
+        if !matches!(word, "nivel" | "level" | "lvl") {
+            continue;
+        }
+
+        let value = match words.peek().copied()? {
+            "i" => 1,
+            "ii" => 2,
+            "iii" => 3,
+            number => number.parse::<u8>().ok()?,
+        };
+
+        if value == 0 || level.is_some_and(|old| old != value) {
+            return None;
+        }
+
+        level = Some(value);
+    }
+
+    level
+}
+
+struct CachedVocabulary {
+    path: PathBuf,
+    modified: SystemTime,
+    size: u64,
+    #[cfg(unix)]
+    inode: u64,
+    vocabulary: Arc<Vocabulary>,
+}
+
+fn vocabulary_root() -> Option<PathBuf> {
+    if let Some(root) = env::var_os("COPLAYER_POE2_DIR") {
+        let path = PathBuf::from(root);
+
+        return path.is_absolute().then_some(path);
+    }
+
+    #[cfg(target_os = "macos")]
+    let data = env::home_dir()?.join("Library/Application Support");
+    #[cfg(target_os = "windows")]
+    let data = PathBuf::from(env::var_os("APPDATA")?);
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let data = env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| env::home_dir().map(|home| home.join(".local/share")))?;
+
+    Some(data.join("Coplayer/poe2"))
+}
+
+pub(crate) fn patch_supported(version: &str) -> bool {
+    let numeric = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+    let parts: Vec<_> = version.split('.').collect();
+
+    match parts.as_slice() {
+        [major, minor, patch] => {
+            let base = patch
+                .strip_suffix(|ch: char| ch.is_ascii_lowercase())
+                .unwrap_or(patch);
+
+            numeric(major) && numeric(minor) && numeric(base)
+        }
+        [_, _, _, _, _] => parts.iter().all(|part| numeric(part)),
+        _ => false,
+    }
+}
+
+fn load(
+    root: &Path,
+    version: &str,
+    cache: &Mutex<Option<CachedVocabulary>>,
+) -> Option<Arc<Vocabulary>> {
+    #[cfg(unix)]
+    use std::os::unix::fs::MetadataExt;
+
+    if !patch_supported(version) {
+        return None;
+    }
+
+    let path = root.join(version).join("vocabulary.json");
+    let metadata = match fs::symlink_metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && version == PILOT_PATCH => {
+            return Some(Arc::clone(&PILOT));
+        }
+        Err(_) => return None,
+    };
+    let modified = metadata.modified().ok()?;
+    let size = metadata.len();
+
+    if !metadata.is_file() || size > MAX_FILE_BYTES {
+        return None;
+    }
+
+    let mut cached = cache.lock().ok()?;
+    if let Some(entry) = cached.as_ref()
+        && entry.path == path
+        && entry.modified == modified
+        && entry.size == size
+    {
+        #[cfg(unix)]
+        let same_file = entry.inode == metadata.ino();
+        #[cfg(not(unix))]
+        let same_file = true;
+
+        if same_file {
+            return Some(Arc::clone(&entry.vocabulary));
+        }
+    }
+
+    let export: Export = serde_json::from_slice(&fs::read(&path).ok()?).ok()?;
+    let vocabulary = Arc::new(export.into_vocabulary(version)?);
+    *cached = Some(CachedVocabulary {
+        path,
+        modified,
+        size,
+        #[cfg(unix)]
+        inode: metadata.ino(),
+        vocabulary: Arc::clone(&vocabulary),
+    });
+
+    Some(vocabulary)
+}
+
+pub(super) fn resolve(version: &str, text: &str) -> Vec<String> {
+    let question = normalize(text);
+
+    if ["poe i", "poe1", "path of exile i"]
+        .iter()
+        .any(|pattern| contains_phrase(&question, pattern))
+    {
+        return Vec::new();
+    }
+
+    let Some(root) = vocabulary_root() else {
+        return Vec::new();
+    };
+
+    load(&root, version.trim(), &CACHE)
+        .map(|vocabulary| vocabulary.matches(&question))
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn install(root: &Path, version: &str, label: &str) -> PathBuf {
+        let path = root.join(version).join("vocabulary.json");
+        let aliases = BTreeMap::from([
+            ("ice", vec!["Ice"]),
+            ("ice_arrow", vec![label, "Flecha de Gelo", "Arrow"]),
+            ("second_arrow", vec!["Arrow"]),
+            ("place", vec!["Clearfell"]),
+            ("passive_42", vec!["Ice Nova Mastery", "Maestria de Gelo"]),
+            (
+                "ascendancy_frost",
+                vec!["Frost Knight", "Cavaleiro do Gelo"],
+            ),
+            ("unique_crown", vec!["Knight's Crown", "Coroa do Cavaleiro"]),
+        ]);
+        let digest = Sha256::digest(serde_json::to_vec(&aliases).unwrap());
+        let file = json!({
+            "schema_version":1, "game_id":"poe2", "version":version, "digest":format!("sha256:{digest:x}"),
+            "aliases":aliases, "gem_keys":["ice", "ice_arrow", "second_arrow"]
+        });
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+
+        path
+    }
+
+    #[test]
+    fn vocabulary_resolves_longest_phrases_levels_and_ambiguity() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = Mutex::new(None);
+        install(dir.path(), "1.0.1.2.2", "Ice Arrow");
+        let terms = load(dir.path(), "1.0.1.2.2", &cache).unwrap();
+        assert_eq!(
+            terms.matches("ice arrow level 12"),
+            ["gem_level_12", "ice_arrow"]
+        );
+        assert_eq!(
+            terms.matches(&normalize("Flecha de Gelo nível 2")),
+            ["gem_level_2", "ice_arrow"]
+        );
+        assert!(terms.matches("arrow level 2").is_empty());
+        assert!(terms.matches("arrow clearfell").is_empty());
+        assert_eq!(terms.matches("clearfell level 3"), ["place"]);
+        assert_eq!(terms.matches("ice level 7 level 9"), ["ice"]);
+        assert_eq!(terms.matches("ice level 0"), ["ice"]);
+        assert!(load(dir.path(), "1.0.1", &cache).is_none());
+        assert!(load(dir.path(), "1.0.1.2", &cache).is_none());
+        assert!(load(dir.path(), "1.0.1.2.2a", &cache).is_none());
+        assert!(load(dir.path(), "../1.0.1.2.2", &cache).is_none());
+    }
+
+    #[test]
+    fn passive_ascendancy_and_unique_phrases_never_request_gem_progression_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = Mutex::new(None);
+        install(dir.path(), "1.0.1.2.2", "Ice Arrow");
+        let terms = load(dir.path(), "1.0.1.2.2", &cache).unwrap();
+
+        for question in [
+            "Frost Knight level 12, Ice Nova Mastery and Knight’s Crown",
+            "Maestria de Gelo e Coroa do Cavaleiro no Cavaleiro do Gelo nível 12",
+            "passive_42 ascendancy_frost unique_crown",
+        ] {
+            assert_eq!(
+                terms.matches(&normalize(question)),
+                ["ascendancy_frost", "passive_42", "unique_crown"]
+            );
+        }
+
+        assert_eq!(
+            terms.matches(&normalize("Ice Arrow nível 9 com Coroa do Cavaleiro")),
+            ["gem_level_9", "ice_arrow", "unique_crown"]
+        );
+    }
+
+    #[test]
+    fn exact_patch_cache_reloads_and_rejects_incomplete_or_mismatched_exports() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let cache = Mutex::new(None);
+        let pilot = load(root, "1.0.0", &cache).unwrap();
+        assert_eq!(pilot.matches("multishot i level 20"), ["multishot_i"]);
+        assert!(load(root, "1.0.0a", &cache).is_none());
+
+        install(root, "1.0.0a", "Ice Arrow");
+        let before = load(root, "1.0.0a", &cache).unwrap();
+        assert!(Arc::ptr_eq(&before, &load(root, "1.0.0a", &cache).unwrap()));
+        let path = install(root, "1.0.0a", "Glacier Shot");
+        let after = load(root, "1.0.0a", &cache).unwrap();
+        assert_eq!(after.matches("glacier shot"), ["ice_arrow"]);
+        assert!(!Arc::ptr_eq(&before, &after));
+
+        let mut malformed: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        malformed["aliases"]["ice"] = json!(["Tampered label"]);
+        fs::write(&path, serde_json::to_vec(&malformed).unwrap()).unwrap();
+        assert!(load(root, "1.0.0a", &cache).is_none());
+
+        let pilot_path = install(root, "1.0.0", "Ice Arrow");
+        fs::copy(&pilot_path, &path).unwrap();
+        assert!(load(root, "1.0.0a", &cache).is_none());
+        fs::write(pilot_path, b"{").unwrap();
+        assert!(load(root, "1.0.0", &cache).is_none());
+    }
+}

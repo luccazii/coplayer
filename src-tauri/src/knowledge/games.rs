@@ -2,6 +2,10 @@
 //! No HTTP or SQLite dependencies belong in this module.
 use serde::Serialize;
 
+mod poe2;
+
+pub(crate) use poe2::patch_supported as poe2_patch_supported;
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DlcOption {
@@ -190,6 +194,12 @@ pub fn known_games() -> Vec<KnownGame> {
             ],
         },
         KnownGame {
+            game_id: crate::game::poe2::PRESET.id.into(),
+            display_name: crate::game::poe2::PRESET.display_name.into(),
+            supported_for_retrieval: true,
+            optional_dlcs: Vec::new(),
+        },
+        KnownGame {
             game_id: "frontier_ledger".into(),
             display_name: "Frontier Ledger (Sintético)".into(),
             supported_for_retrieval: true,
@@ -227,7 +237,7 @@ pub fn display_name(game_id: Option<&str>) -> Option<String> {
 }
 
 pub fn is_supported_for_retrieval(game_id: &str) -> bool {
-    matches!(game_id, "victoria_3" | "frontier_ledger")
+    matches!(game_id, "victoria_3" | "poe2" | "frontier_ledger")
 }
 
 pub fn normalize_dlcs(
@@ -264,8 +274,9 @@ pub fn normalize_dlcs(
     Some(normalized)
 }
 
-pub fn resolve_terms(game_id: &str, player_text: &str) -> Vec<String> {
+pub fn resolve_terms(game_id: &str, version: &str, player_text: &str) -> Vec<String> {
     let rules = match game_id {
+        "poe2" => return poe2::resolve(version, player_text),
         "victoria_3" => VICTORIA_3_ALIASES,
         "frontier_ledger" => FRONTIER_LEDGER_ALIASES,
         _ => return Vec::new(),

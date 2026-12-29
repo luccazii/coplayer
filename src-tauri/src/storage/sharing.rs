@@ -67,6 +67,16 @@ struct SharedConfirmation {
 }
 
 fn capture_guidance(game: &str, captures: &[CaptureChoice]) -> Value {
+    if game == "poe2" {
+        return json!({
+            "latestCaptureId":captures.first().map(|c|&c.id),
+            "manualOnly":true,
+            "when":"Ask for a description or one manually triggered screenshot. Never offer or enable voice capture for Path of Exile 2.",
+            "afterReady":"Refresh context and read only the newly saved capture.",
+            "screen":"Ask for the relevant tooltip, passive tree, character sheet or quest panel as applicable."
+        });
+    }
+
     let mut guidance = json!({
         "latestCaptureId":captures.first().map(|c|&c.id),
         "when":"Only when current observable facts are missing, outdated or contradictory. Offer to capture one specific view yourself with capture_game_screen if canCapture. Otherwise explain how to enable it in MCP local, or offer manual capture or speech.",

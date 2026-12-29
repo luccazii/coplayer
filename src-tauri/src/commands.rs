@@ -697,3 +697,378 @@ pub fn campaign_branch_from_save(
 
     Ok(workspace)
 }
+
+#[tauri::command]
+pub fn poe2_campaign_checklist(
+    campaign_id: String,
+    current_act: Option<u8>,
+    include_future_acts: Option<bool>,
+    state: State<'_, StorageState>,
+) -> Result<crate::game::poe2_campaign::CampaignChecklistReport, String> {
+    let store = state.0.lock().map_err(|e| e.to_string())?;
+    let game = store.campaign_game(&campaign_id)?.resolve()?;
+    if game.preset.id != "poe2" {
+        return Err(crate::i18n::pick(
+            "Campaign checklist is available only for Path of Exile 2 campaigns.",
+            "O checklist de campanha está disponível apenas para campanhas de Path of Exile 2.",
+        )
+        .into());
+    }
+
+    let config = store.current_campaign_configuration(&campaign_id)?;
+    let snapshot = store.knowledge_snapshot_for_request(&campaign_id, None)?;
+    let locale = crate::i18n::current();
+
+    Ok(crate::game::poe2_campaign::build_checklist(
+        &campaign_id,
+        &config.game_version,
+        &snapshot,
+        current_act,
+        include_future_acts.unwrap_or(false),
+        locale,
+    ))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Poe2CompareInput {
+    pub campaign_id: String,
+    #[serde(default)]
+    pub equipped_text: Option<String>,
+    #[serde(default)]
+    pub candidate_text: Option<String>,
+    #[serde(default)]
+    pub character: crate::game::poe2_comparison::CharacterTotalsInput,
+    #[serde(default)]
+    pub threat: Option<crate::game::poe2_comparison::ThreatInput>,
+    #[serde(default)]
+    pub capture_stale: bool,
+    #[serde(default)]
+    pub unknown_buffs: bool,
+}
+
+#[tauri::command]
+pub fn poe2_compare_equipment(
+    input: Poe2CompareInput,
+    state: State<'_, StorageState>,
+) -> Result<crate::game::poe2_comparison::EquipmentComparisonReport, String> {
+    let store = state.0.lock().map_err(|e| e.to_string())?;
+    let game = store.campaign_game(&input.campaign_id)?.resolve()?;
+    if game.preset.id != "poe2" {
+        return Err(crate::i18n::pick(
+            "Equipment comparison is available only for Path of Exile 2 campaigns.",
+            "A comparação de equipamentos está disponível apenas para campanhas de Path of Exile 2.",
+        )
+        .into());
+    }
+
+    let config = store.current_campaign_configuration(&input.campaign_id)?;
+    let crafting = crate::game::poe2_comparison::load_local_crafting(&config.game_version);
+    let request = crate::game::poe2_comparison::ComparisonRequest {
+        campaign_id: input.campaign_id,
+        release_version: config.game_version,
+        equipped_text: input.equipped_text,
+        candidate_text: input.candidate_text,
+        character: input.character,
+        threat: input.threat,
+        capture_stale: input.capture_stale,
+        unknown_buffs: input.unknown_buffs,
+    };
+
+    Ok(crate::game::poe2_comparison::compare_equipment(
+        &request,
+        crafting.as_ref(),
+        crate::i18n::current(),
+    ))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Poe2MapHazardInput {
+    pub campaign_id: String,
+    #[serde(flatten)]
+    pub request: crate::game::poe2_endgame::MapHazardRequest,
+}
+
+#[tauri::command]
+pub fn poe2_analyze_map_hazards(
+    input: Poe2MapHazardInput,
+    state: State<'_, StorageState>,
+) -> Result<crate::game::poe2_endgame::MapHazardReport, String> {
+    let store = state.0.lock().map_err(|e| e.to_string())?;
+    let game = store.campaign_game(&input.campaign_id)?.resolve()?;
+    if game.preset.id != "poe2" {
+        return Err(crate::i18n::pick(
+            "Map hazard analysis is available only for Path of Exile 2 campaigns.",
+            "A análise de riscos de mapa está disponível apenas para campanhas de Path of Exile 2.",
+        )
+        .into());
+    }
+
+    let config = store.current_campaign_configuration(&input.campaign_id)?;
+
+    Ok(crate::game::poe2_endgame::analyze_map_hazards(
+        &input.campaign_id,
+        &config.game_version,
+        &input.request,
+        crate::i18n::current(),
+    ))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Poe2AtlasRouteInput {
+    pub campaign_id: String,
+    #[serde(flatten)]
+    pub request: crate::game::poe2_endgame::AtlasRouteRequest,
+}
+
+#[tauri::command]
+pub fn poe2_atlas_reachable_nodes(
+    input: Poe2AtlasRouteInput,
+    state: State<'_, StorageState>,
+) -> Result<crate::game::poe2_endgame::AtlasRouteReport, String> {
+    let store = state.0.lock().map_err(|e| e.to_string())?;
+    let game = store.campaign_game(&input.campaign_id)?.resolve()?;
+    if game.preset.id != "poe2" {
+        return Err(crate::i18n::pick(
+            "Atlas route planning is available only for Path of Exile 2 campaigns.",
+            "O planejamento de rotas do Atlas está disponível apenas para campanhas de Path of Exile 2.",
+        )
+        .into());
+    }
+
+    let config = store.current_campaign_configuration(&input.campaign_id)?;
+
+    Ok(crate::game::poe2_endgame::plan_atlas_route(
+        &input.campaign_id,
+        &config.game_version,
+        &input.request,
+        crate::i18n::current(),
+    ))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Poe2EncounterGuideInput {
+    pub campaign_id: String,
+    #[serde(flatten)]
+    pub request: crate::game::poe2_encounters::EncounterGuideRequest,
+}
+
+#[tauri::command]
+pub fn poe2_encounter_guide(
+    input: Poe2EncounterGuideInput,
+    state: State<'_, StorageState>,
+) -> Result<crate::game::poe2_encounters::EncounterGuideReport, String> {
+    let store = state.0.lock().map_err(|e| e.to_string())?;
+    let game = store.campaign_game(&input.campaign_id)?.resolve()?;
+    if game.preset.id != "poe2" {
+        return Err(crate::i18n::pick(
+            "Encounter guides are available only for Path of Exile 2 campaigns.",
+            "Os guias de encontros estão disponíveis apenas para campanhas de Path of Exile 2.",
+        )
+        .into());
+    }
+
+    let config = store.current_campaign_configuration(&input.campaign_id)?;
+    let snapshot = store
+        .knowledge_snapshot_for_request(&input.campaign_id, None)
+        .ok();
+
+    Ok(crate::game::poe2_encounters::query_encounter_guide(
+        &input.campaign_id,
+        &config.game_version,
+        &input.request,
+        snapshot.as_ref(),
+        crate::i18n::current(),
+    ))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Poe2BuildPreviewInput {
+    pub campaign_id: String,
+    #[serde(flatten)]
+    pub request: crate::game::poe2_builds::BuildImportRequest,
+}
+
+#[tauri::command]
+pub fn poe2_preview_build_import(
+    input: Poe2BuildPreviewInput,
+    state: State<'_, StorageState>,
+) -> Result<crate::game::poe2_builds::BuildImportPreview, String> {
+    let store = state.0.lock().map_err(|e| e.to_string())?;
+    let game = store.campaign_game(&input.campaign_id)?.resolve()?;
+    if game.preset.id != "poe2" {
+        return Err(crate::i18n::pick(
+            "Build import is available only for Path of Exile 2 campaigns.",
+            "A importação de builds está disponível apenas para campanhas de Path of Exile 2.",
+        )
+        .into());
+    }
+
+    let config = store.current_campaign_configuration(&input.campaign_id)?;
+
+    crate::game::poe2_builds::preview_build_import(
+        &input.campaign_id,
+        &config.game_version,
+        &input.request,
+        crate::i18n::current(),
+    )
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Poe2SaveBuildInput {
+    pub campaign_id: String,
+    #[serde(flatten)]
+    pub request: crate::game::poe2_builds::SaveBuildRequest,
+}
+
+#[tauri::command]
+pub fn poe2_save_build_import(
+    input: Poe2SaveBuildInput,
+    state: State<'_, StorageState>,
+) -> Result<crate::game::poe2_builds::BuildSnapshot, String> {
+    let store = state.0.lock().map_err(|e| e.to_string())?;
+    let game = store.campaign_game(&input.campaign_id)?.resolve()?;
+    if game.preset.id != "poe2" {
+        return Err(crate::i18n::pick(
+            "Build import is available only for Path of Exile 2 campaigns.",
+            "A importação de builds está disponível apenas para campanhas de Path of Exile 2.",
+        )
+        .into());
+    }
+
+    let config = store.current_campaign_configuration(&input.campaign_id)?;
+    let dir = store.poe2_builds_dir(&input.campaign_id)?;
+
+    crate::game::poe2_builds::confirm_and_save_build(
+        &input.campaign_id,
+        &config.game_version,
+        &dir,
+        &input.request,
+        crate::i18n::current(),
+    )
+}
+
+#[tauri::command]
+pub fn poe2_get_campaign_builds(
+    campaign_id: String,
+    state: State<'_, StorageState>,
+) -> Result<crate::game::poe2_builds::CampaignBuildsView, String> {
+    let store = state.0.lock().map_err(|e| e.to_string())?;
+    let game = store.campaign_game(&campaign_id)?.resolve()?;
+    if game.preset.id != "poe2" {
+        return Err(crate::i18n::pick(
+            "Campaign builds are available only for Path of Exile 2 campaigns.",
+            "As builds de campanha estão disponíveis apenas para campanhas de Path of Exile 2.",
+        )
+        .into());
+    }
+
+    let dir = store.poe2_builds_dir(&campaign_id)?;
+
+    Ok(crate::game::poe2_builds::load_campaign_builds(
+        &campaign_id,
+        &dir,
+    ))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Poe2SimulateBuildInput {
+    pub campaign_id: String,
+    #[serde(flatten)]
+    pub request: crate::game::poe2_builds::SimulationRequest,
+}
+
+#[tauri::command]
+pub fn poe2_simulate_build_change(
+    input: Poe2SimulateBuildInput,
+    state: State<'_, StorageState>,
+) -> Result<crate::game::poe2_builds::SimulationReport, String> {
+    let store = state.0.lock().map_err(|e| e.to_string())?;
+    let game = store.campaign_game(&input.campaign_id)?.resolve()?;
+    if game.preset.id != "poe2" {
+        return Err(crate::i18n::pick(
+            "Build simulation is available only for Path of Exile 2 campaigns.",
+            "A simulação de build está disponível apenas para campanhas de Path of Exile 2.",
+        )
+        .into());
+    }
+
+    let dir = store.poe2_builds_dir(&input.campaign_id)?;
+    let builds = crate::game::poe2_builds::load_campaign_builds(&input.campaign_id, &dir);
+    let baseline = match input.request.role {
+        crate::game::poe2_builds::BuildRole::CurrentCharacter => builds.current_character,
+        crate::game::poe2_builds::BuildRole::CommunityGuide => builds.community_guide,
+    }
+    .ok_or_else(|| {
+        crate::i18n::pick(
+            "No saved build found for this campaign; import and confirm a build first.",
+            "Nenhuma build salva nesta campanha; importe e confirme uma build primeiro.",
+        )
+        .to_owned()
+    })?;
+
+    crate::game::poe2_builds::simulate_build_change(
+        &input.campaign_id,
+        &dir,
+        &baseline,
+        &input.request,
+        None,
+        crate::i18n::current(),
+    )
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Poe2GuideProgressInput {
+    pub campaign_id: String,
+    #[serde(flatten)]
+    pub request: crate::game::poe2_builds::GuideProgressRequest,
+}
+
+#[tauri::command]
+pub fn poe2_compare_guide_progress(
+    input: Poe2GuideProgressInput,
+    state: State<'_, StorageState>,
+) -> Result<crate::game::poe2_builds::GuideProgressReport, String> {
+    let store = state.0.lock().map_err(|e| e.to_string())?;
+    let game = store.campaign_game(&input.campaign_id)?.resolve()?;
+    if game.preset.id != "poe2" {
+        return Err(crate::i18n::pick(
+            "Guide comparison is available only for Path of Exile 2 campaigns.",
+            "A comparação com guia está disponível apenas para campanhas de Path of Exile 2.",
+        )
+        .into());
+    }
+
+    let dir = store.poe2_builds_dir(&input.campaign_id)?;
+    let builds = crate::game::poe2_builds::load_campaign_builds(&input.campaign_id, &dir);
+    let current = builds.current_character.ok_or_else(|| {
+        crate::i18n::pick(
+            "No saved current character build found.",
+            "Nenhuma build do personagem atual salva.",
+        )
+        .to_owned()
+    })?;
+    let guide = builds.community_guide.ok_or_else(|| {
+        crate::i18n::pick(
+            "No saved community guide build found.",
+            "Nenhuma build de guia de comunidade salva.",
+        )
+        .to_owned()
+    })?;
+
+    Ok(crate::game::poe2_builds::compare_guide_progress(
+        &input.campaign_id,
+        &current,
+        &guide,
+        &input.request,
+        None,
+        crate::i18n::current(),
+    ))
+}

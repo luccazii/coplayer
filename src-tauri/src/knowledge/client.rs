@@ -497,7 +497,11 @@ pub async fn retrieve(plan: &RetrievalPlan, token_override: Option<&str>) -> Ret
 }
 
 pub(super) fn build_search_request(plan: &RetrievalPlan, game_id: &str) -> Option<SearchRequest> {
-    let terms = games::resolve_terms(game_id, &plan.player_text);
+    if game_id == "poe2" && !games::poe2_patch_supported(plan.game_version.trim()) {
+        return None;
+    }
+
+    let terms = games::resolve_terms(game_id, &plan.game_version, &plan.player_text);
     if terms.is_empty() {
         return None;
     }
@@ -508,7 +512,11 @@ pub(super) fn build_search_request(plan: &RetrievalPlan, game_id: &str) -> Optio
     Some(SearchRequest {
         game_id: game_id.to_string(),
         version,
-        version_policy: "fallback_latest",
+        version_policy: if game_id == "poe2" {
+            "exact"
+        } else {
+            "fallback_latest"
+        },
         applicable_dlcs,
         terms,
         confirmed_entities: Vec::new(),
@@ -565,13 +573,33 @@ pub(super) async fn retrieve_with_timeout(
         };
     }
 
-    let Some(request_body) = build_search_request(plan, game_id) else {
-        return RetrievalOutcome::Fallback {
-            reason: crate::i18n::pick(
+    let request_body = if game_id == "poe2" {
+        let plan = plan.clone();
+
+        tokio::task::spawn_blocking(move || build_search_request(&plan, "poe2"))
+            .await
+            .ok()
+            .flatten()
+    } else {
+        build_search_request(plan, game_id)
+    };
+
+    let Some(request_body) = request_body else {
+        let reason = if game_id == "poe2" && !games::poe2_patch_supported(plan.game_version.trim())
+        {
+            crate::i18n::pick(
+                "The PoE2 knowledge base requires the full patch or a confirmed RePoE revision.",
+                "A base do PoE2 exige o patch completo ou uma revisão confirmada do RePoE.",
+            )
+        } else {
+            crate::i18n::pick(
                 "No mapped knowledge base terms for this question; analysis continued without lookup.",
                 "Nenhum termo mapeado na base para esta pergunta; análise continuou sem consulta.",
             )
-            .into(),
+        };
+
+        return RetrievalOutcome::Fallback {
+            reason: reason.into(),
         };
     };
 
@@ -772,7 +800,7 @@ fn validate_and_filter_response(
         VersionMatch::LatestFallback => wire_requested == requested_opt.as_deref(),
     };
 
-    if !version_valid {
+    if !version_valid || (expected_game_id == "poe2" && version_match != VersionMatch::Exact) {
         return RetrievalOutcome::Fallback {
             reason: crate::i18n::pick(
                 "Knowledge base response discarded: incompatible version.",
@@ -827,6 +855,14 @@ fn validate_and_filter_response(
         .notes
         .into_iter()
         .filter(note_is_shareable)
+        .filter(|note| {
+            expected_game_id != "poe2"
+                || (!note.stale_dependencies
+                    && note
+                        .verified_version
+                        .as_deref()
+                        .is_none_or(|v| v == requested))
+        })
         .map(|note| ApprovedNote {
             id: note.id,
             topic: note.topic,

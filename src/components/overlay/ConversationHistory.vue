@@ -11,8 +11,13 @@ import { useAnimatedResponseText } from "../../composables/useAnimatedResponseTe
 import { useStreamingScroll } from "../../composables/useStreamingScroll";
 import MarkdownContent from "../markdown/MarkdownContent.vue";
 import OverlayIcons from "./OverlayIcons.vue";
+import Poe2CompareSnapshot from "./Poe2CompareSnapshot.vue";
 import ReasoningDisclosure from "./ReasoningDisclosure.vue";
 import { analysisActive, analysisStatusLabel, analysisThinking } from "../../lib/analysis";
+import {
+  formatComparisonChatNotes,
+  type EquipmentComparisonReport,
+} from "../../lib/poe2Compare";
 
 const authorKeys: Record<NonNullable<LocalMessage["externalAuthor"]>, MessageKey> = {
   codex: "overlay.history.author.codex",
@@ -44,6 +49,7 @@ interface Props {
   canSend: boolean;
   error: string;
   notice: string;
+  comparison?: EquipmentComparisonReport | null;
 }
 
 const props = defineProps<Props>();
@@ -219,6 +225,10 @@ watch(
             :thinking="analysisThinking(message.analysis)"
             :started-at="message.id === featuredMessage?.id ? analysisStartedAt : null"
           />
+          <Poe2CompareSnapshot
+            v-if="comparison && message.id === featuredMessage?.id"
+            :report="comparison"
+          />
           <MarkdownContent
             v-if="messageResponseText(message).trim()"
             class="assistant-body"
@@ -259,6 +269,16 @@ watch(
               </div>
             </li>
           </ul>
+        </div>
+      </li>
+      <li v-if="comparison && !featuredMessage?.analysis" class="thread-item">
+        <div class="assistant-turn">
+          <Poe2CompareSnapshot :report="comparison" />
+          <MarkdownContent
+            v-if="formatComparisonChatNotes(comparison)"
+            class="assistant-body"
+            :source="formatComparisonChatNotes(comparison)"
+          />
         </div>
       </li>
     </ol>

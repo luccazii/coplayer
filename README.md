@@ -17,6 +17,14 @@ Coplayer is an advisory copilot for strategy games, starting with Victoria 3. It
 
 The first personal release targets macOS. Early SteamOS evaluation targets the Legion Go S, with Steam Deck validation outside its scope. Gaming Mode remains scheduled for later.
 
+## Path of Exile 2
+
+Choose **Path of Exile 2** when creating a campaign and enter the complete patch shown by the client. The optional loopback knowledge service can use a locally imported RePoE release. The original 1.0.0 pilot contains a small set of English support interactions and Act 1 rewards. Ask in Portuguese or English and include the support tier, for example “Tiro Múltiplo I combina com Lightning Arrow?”. The resolver sends entity keys and configuration to the service. The chat provider receives the player request and approved evidence through the existing chat flow.
+
+PoE2 requires an exact matching release. Include the lowercase hotfix letter when applicable. Use a five-part RePoE revision only if you have confirmed its correspondence with your game. The client never converts a data revision into a patch number. Missing coverage, ambiguous aliases and unknown terms leave chat available without indexed evidence.
+
+The importer publishes a local vocabulary for each release. The next request picks up the updated labels without an app rebuild. Ask about a named passive, ascendancy or unique by its full English name or a supplied Portuguese alias. Include a distinguishing label when names repeat. Include the gem level when asking about progression, for example “Bola de Fogo no nível 12”. Existing custom campaigns keep their original identity. Use the manual shortcut for one screenshot at a time. The PoE2 preset does not grant live voice capture. Saved screenshots follow the existing sharing settings.
+
 ## Local MCP on macOS and Windows
 
 Open Coplayer and select **Configurações do overlay → MCP local**. Choose **ChatGPT Desktop**, **Claude Desktop**, or **Outro cliente (stdio)** and copy its setup prompt. Coplayer fills in the catalog, extension, or stdio settings for the current installation. Claude Desktop uses a generated extension on macOS and a `claude_desktop_config.json` entry for the installed `coplayer.exe --mcp-stdio` bridge on Windows. You can edit and restore each prompt independently. **Copiar prompt anterior** is available if you customized the original shared prompt. If you installed the session-based pilot, replace its temporary catalog or extension with the one shown here.

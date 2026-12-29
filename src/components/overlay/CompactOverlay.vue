@@ -40,6 +40,7 @@ import type { AppInfo } from "../../lib/desktop";
 import { gameCatalog, type GameCatalogEntry } from "../../lib/games";
 import { knowledgeStatus, type KnowledgeStatus } from "../../lib/knowledge";
 import type { ActiveProviderKind } from "../../lib/provider";
+import type { EquipmentComparisonReport } from "../../lib/poe2Compare";
 import CampaignMemoryDialog from "../campaigns/CampaignMemoryDialog.vue";
 import CreateCampaignDialog from "../campaigns/CreateCampaignDialog.vue";
 import OnboardingFlow from "../onboarding/OnboardingFlow.vue";
@@ -48,6 +49,7 @@ import ConversationsPanel from "./ConversationsPanel.vue";
 import CampaignPanel from "./CampaignPanel.vue";
 import ConversationHistory from "./ConversationHistory.vue";
 import ResponseCard from "./ResponseCard.vue";
+import Poe2CompareCard from "./Poe2CompareCard.vue";
 import MessageComposer from "./MessageComposer.vue";
 import AttachmentPreview from "./AttachmentPreview.vue";
 
@@ -103,7 +105,22 @@ const {
   advisor.value = card;
 } });
 
-watch(() => workspace.value?.campaignId, () => { advisor.value = null; });
+watch(() => workspace.value?.campaignId, () => {
+  advisor.value = null;
+  compareOpen.value = false;
+  activeComparison.value = null;
+});
+
+watch(() => activeChat.value?.id, () => {
+  activeComparison.value = null;
+});
+
+const compareOpen = ref(false);
+const activeComparison = ref<{
+  campaignId: string;
+  chatId: string;
+  report: EquipmentComparisonReport;
+} | null>(null);
 
 const historyImages = ref<Attachment[]>([]);
 const historyMessageId = ref("");
@@ -119,6 +136,17 @@ let disposed = false;
 const activeCampaign = computed(
   () => workspace.value?.campaigns.find((item) => item.id === workspace.value?.campaignId) ?? null,
 );
+const isPoe2Campaign = computed(() => activeCampaign.value?.game.gameId === "poe2");
+const visibleComparison = computed(() => {
+  const current = activeComparison.value;
+  if (!current || !isPoe2Campaign.value) return null;
+
+  if (current.campaignId !== workspace.value?.campaignId) return null;
+
+  if (current.chatId !== activeChat.value?.id) return null;
+
+  return current.report;
+});
 const activeChatConfirmations = computed(() => {
   const chatId = activeChat.value?.id;
   if (!chatId) return [];
@@ -143,6 +171,7 @@ const showResponseCard = computed(
       !!notice.value ||
       pendingSendStartedAt.value !== null ||
       !!featuredAnalysisMessage.value ||
+      !!visibleComparison.value ||
       !props.desktop ||
       (!!workspace.value && !workspace.value.campaigns.length)),
 );
@@ -213,12 +242,45 @@ async function executeChatCommand(command: ChatCommand) {
   if (!chat || busy.value) return;
 
   draft.value = chat.draft;
+  if (command === "/compare") {
+    if (isPoe2Campaign.value) {
+      advisor.value = null;
+      threadOpen.value = false;
+      compareOpen.value = true;
+    }
+    return;
+  }
+
   if (command === "/fork") {
     await openChat(() => chatFork(chat.campaignId, chat.id), true);
     return;
   }
 
   await openNewChat();
+}
+
+function togglePoe2Compare() {
+  if (!isPoe2Campaign.value) return;
+
+  advisor.value = null;
+  threadOpen.value = false;
+  compareOpen.value = !compareOpen.value;
+}
+
+function handleCompared(report: EquipmentComparisonReport) {
+  const campaignId = workspace.value?.campaignId;
+  const chatId = activeChat.value?.id;
+  if (!campaignId || !chatId) return;
+
+  compareOpen.value = false;
+  activeComparison.value = { campaignId, chatId, report };
+}
+
+async function askCompareInChat(summary: string) {
+  compareOpen.value = false;
+  draft.value = summary;
+  await nextTick();
+  composer.value?.focus();
 }
 
 async function createCampaign(input: NewCampaign) {
@@ -522,7 +584,15 @@ onUnmounted(() => {
 
       <!-- Bottom Floating Chat Dock (PR #23) -->
       <section class="bottom-dock" :aria-label="t('overlay.dockAria')">
-        <AdvisorCard v-if="advisor" :card="advisor" @close="advisor = null" />
+        <Poe2CompareCard
+          v-if="compareOpen && isPoe2Campaign && activeCampaign && workspace?.configuration"
+          :campaign-id="activeCampaign.id"
+          :version="workspace.configuration.gameVersion"
+          :busy="busy"
+          @close="compareOpen = false"
+          @compared="handleCompared"
+        />
+        <AdvisorCard v-else-if="advisor" :card="advisor" @close="advisor = null" />
         <ConversationHistory
           v-else-if="threadOpen && activeChat && workspace"
           :campaign-name="activeCampaign?.name"
@@ -539,6 +609,7 @@ onUnmounted(() => {
           :can-send="canSend"
           :error="error"
           :notice="notice"
+          :comparison="visibleComparison"
           @collapse="threadOpen = false"
           @dismiss="dismissBanner"
           @toggle-attachments="(id) => run(() => loadHistoryImages(id))"
@@ -556,6 +627,7 @@ onUnmounted(() => {
           :analysis-started-at="analysisStartedAt"
           :pending-send-started-at="pendingSendStartedAt"
           :pending-confirmations="activeChatConfirmations"
+          :comparison="visibleComparison"
           :desktop="desktop"
           :busy="busy"
           :error="error"
@@ -565,6 +637,9 @@ onUnmounted(() => {
           @cancel="cancelAnalysis"
           @create-campaign="openCampaignForm"
           @resolve-confirmation="(id, ok) => run(() => resolveConfirmation(id, ok))"
+          @edit-comparison="compareOpen = true"
+          @dismiss-comparison="activeComparison = null"
+          @ask-comparison="askCompareInChat"
         />
 
         <MessageComposer
@@ -585,7 +660,10 @@ onUnmounted(() => {
           :opencode-go="opencodeGo"
           :model="model"
           :provider-busy="providerBusy"
+          :poe2-compare-enabled="isPoe2Campaign"
+          :poe2-compare-open="compareOpen"
           @capture="handleCameraClick"
+          @toggle-compare="togglePoe2Compare"
           @paste-image="pasteClipboardImage"
           @preview="previewDialog?.openPreview($event)"
           @remove="(id) => run(() => removeAttachment(id))"

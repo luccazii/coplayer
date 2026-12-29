@@ -70,6 +70,12 @@ export const DEFAULT_KNOWN_GAMES: KnownGame[] = [
     ],
   },
   {
+    gameId: "poe2",
+    displayName: "Path of Exile 2",
+    supportedForRetrieval: true,
+    optionalDlcs: [],
+  },
+  {
     gameId: "frontier_ledger",
     displayName: "Frontier Ledger (Sintético)",
     supportedForRetrieval: true,

@@ -2,6 +2,12 @@ use crate::campaign::{NewCampaign, bounded_text};
 use crate::i18n::{Locale, pick};
 use serde::{Deserialize, Serialize};
 
+pub mod poe2;
+pub mod poe2_builds;
+pub mod poe2_campaign;
+pub mod poe2_comparison;
+pub mod poe2_encounters;
+pub mod poe2_endgame;
 pub mod victoria3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,7 +86,7 @@ pub struct GamePreset {
     pub memory: GameMemoryProfile,
 }
 
-pub static BUILTIN_GAMES: &[&GamePreset] = &[&victoria3::PRESET];
+pub static BUILTIN_GAMES: &[&GamePreset] = &[&victoria3::PRESET, &poe2::PRESET];
 
 static CUSTOM: GamePreset = GamePreset {
     id: "",
@@ -380,7 +386,10 @@ mod tests {
         assert_eq!(entries[0]["gameId"], "victoria3");
         assert_eq!(entries[0]["versionRequired"], true);
         assert_eq!(entries[0]["knownDlcs"].as_array().unwrap().len(), 7);
-        assert_eq!(entries[1]["dlcPolicy"], "optional_list");
+        assert_eq!(entries[1]["gameId"], "poe2");
+        assert_eq!(entries[1]["versionRequired"], true);
+        assert_eq!(entries[1]["dlcPolicy"], "unsupported");
+        assert_eq!(entries[2]["dlcPolicy"], "optional_list");
         assert!(
             GameSelection::Builtin {
                 game_id: "missing".into()
@@ -460,8 +469,9 @@ mod tests {
             let entries = serde_json::to_value(catalog()).unwrap();
             assert_eq!(entries[0]["entityLabel"], "Country");
             assert_eq!(entries[0]["dateLabel"], "In-game date");
-            assert_eq!(entries[1]["displayName"], "Other game (custom)");
-            assert_eq!(entries[1]["entityLabel"], "Faction / Character");
+            assert_eq!(entries[1]["entityLabel"], "Character");
+            assert_eq!(entries[2]["displayName"], "Other game (custom)");
+            assert_eq!(entries[2]["entityLabel"], "Faction / Character");
 
             let err = GameSelection::Builtin {
                 game_id: "missing".into(),
@@ -475,7 +485,8 @@ mod tests {
             let _pt = crate::i18n::set_test_locale(Locale::PtBr);
             let entries = serde_json::to_value(catalog()).unwrap();
             assert_eq!(entries[0]["entityLabel"], "País");
-            assert_eq!(entries[1]["displayName"], "Outro jogo (personalizado)");
+            assert_eq!(entries[1]["entityLabel"], "Personagem");
+            assert_eq!(entries[2]["displayName"], "Outro jogo (personalizado)");
 
             let err = GameSelection::Builtin {
                 game_id: "missing".into(),

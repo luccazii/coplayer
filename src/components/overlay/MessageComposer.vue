@@ -33,12 +33,15 @@ interface Props {
   opencodeGo?: OpenCodeGoStatus | null;
   model?: string;
   providerBusy?: boolean;
+  poe2CompareEnabled?: boolean;
+  poe2CompareOpen?: boolean;
 }
 
 const props = defineProps<Props>();
 const draft = defineModel<string>("draft", { required: true });
 const emit = defineEmits<{
   capture: [];
+  toggleCompare: [];
   pasteImage: [];
   preview: [image: Attachment];
   remove: [id: string];
@@ -65,13 +68,16 @@ let pastePending = false;
 defineExpose({ focus: () => input.value?.focus() });
 
 const enabled = computed(() => props.desktop && props.activeChat && !props.busy);
+const availableCommands = computed(() =>
+  chatCommands.filter(({ token }) => token !== "/compare" || !!props.poe2CompareEnabled),
+);
 const suggestions = computed(() => {
   if (!enabled.value || !composerFocused.value || commandMenuDismissed.value) return [];
 
-  return chatCommands.filter(({ token }) => draft.value.startsWith("/") && token.startsWith(draft.value));
+  return availableCommands.value.filter(({ token }) => draft.value.startsWith("/") && token.startsWith(draft.value));
 });
 const selectedCommand = computed(() => suggestions.value[selectedCommandIndex.value]);
-const exactCommand = computed(() => chatCommands.find(({ token }) => token === draft.value));
+const exactCommand = computed(() => availableCommands.value.find(({ token }) => token === draft.value));
 const commandToRun = computed(() => selectedCommand.value ?? exactCommand.value);
 const canSendMessage = computed(() => props.canSubmit && props.canSend);
 
@@ -331,6 +337,20 @@ onUnmounted(() => {
       @click="emit('capture')"
     >
       <OverlayIcons name="camera" :size="18" />
+    </button>
+
+    <button
+      v-if="poe2CompareEnabled"
+      type="button"
+      class="bar-subtle-btn compare-trigger"
+      :class="{ active: poe2CompareOpen }"
+      :disabled="busy || !activeChat"
+      :title="t('poe2.compare.buttonTitle')"
+      :aria-pressed="poe2CompareOpen"
+      @click="emit('toggleCompare')"
+    >
+      <OverlayIcons name="compare" :size="14" />
+      <span>{{ t("poe2.compare.buttonLabel") }}</span>
     </button>
 
     <div
@@ -668,5 +688,15 @@ onUnmounted(() => {
 .context-menu-item:focus-visible {
   background: rgba(56, 189, 248, 0.18);
   color: #ffffff;
+}
+.compare-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.compare-trigger.active {
+  border-color: rgba(56, 189, 248, 0.5);
+  background: rgba(45, 168, 255, 0.16);
+  color: #e0f2fe;
 }
 </style>
