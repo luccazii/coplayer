@@ -20,6 +20,7 @@ export type IconName =
   | "sparkles"
   | "copy"
   | "refresh"
+  | "compare"
   | "provider-openai"
   | "provider-opencode"
   | "provider-custom";
@@ -110,6 +111,9 @@ withDefaults(defineProps<{ name: IconName; size?: number }>(), { size: 16 });
       <path d="M4 4v4.5h4.5" />
       <path d="M4 13a8 8 0 0 0 14.3 4.3L20 15.5" />
       <path d="M20 20v-4.5h-4.5" />
+    </template>
+    <template v-else-if="name === 'compare'">
+      <path d="M7 7h11l-3-3M17 17H6l3 3" />
     </template>
     <template v-else-if="name === 'provider-openai'">
       <path d="M12 3.2a4.3 4.3 0 0 1 4.1 3l.4 1.1 1.1.3a4.3 4.3 0 0 1 2.2 6.8l-.8.9.2 1.1a4.3 4.3 0 0 1-5.6 4.9l-1.1-.4-1 .5a4.3 4.3 0 0 1-6.1-3.1l-.1-1.1-1-.6a4.3 4.3 0 0 1-.4-7.1l.9-.7v-1.2A4.3 4.3 0 0 1 12 3.2z" />

@@ -4,7 +4,7 @@ use serde::Serialize;
 
 mod poe2;
 
-pub(super) use poe2::patch_supported as poe2_patch_supported;
+pub(crate) use poe2::patch_supported as poe2_patch_supported;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

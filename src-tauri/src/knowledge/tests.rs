@@ -941,3 +941,30 @@ fn poe2_repoe_expanded_vocabulary_smoke() {
     assert!(terms("Lightning Rod").is_none());
     assert!(terms("Para-raios").is_none());
 }
+
+#[test]
+fn poe2_outbound_search_never_contains_raw_character_or_item_clipboard_text() {
+    let clipboard_question = "\
+Estou comparando essas botas com minha Lightning Arrow:
+Item Class: Boots
+Rarity: Rare
+Storm Stride
++24% to Fire Resistance
++78 to maximum Life
+Character totals: Fire Res 78%, Dex 112, Level 42";
+
+    let plan = sample_plan(
+        Some("poe2"),
+        "1.0.0",
+        clipboard_question,
+        "http://127.0.0.1:8000",
+    );
+    let request =
+        super::client::build_search_request(&plan, "poe2").expect("expected canonical gem key");
+    let serialized = serde_json::to_string(&request).unwrap();
+
+    assert_eq!(request.terms, vec!["lightning_arrow"]);
+    assert!(!serialized.contains("Storm Stride"));
+    assert!(!serialized.contains("Fire Res 78%"));
+    assert!(!serialized.contains("Dex 112"));
+}

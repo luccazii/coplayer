@@ -332,6 +332,66 @@ async fn call(
         return Ok(json!({"content":text_content(briefing)}));
     }
 
+    if params["name"] == "compare_poe2_equipment" {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct CompareArgs {
+            #[serde(default)]
+            campaign_id: Option<String>,
+            #[serde(default)]
+            equipped_text: Option<String>,
+            #[serde(default)]
+            candidate_text: Option<String>,
+            #[serde(default)]
+            character: crate::game::poe2_comparison::CharacterTotalsInput,
+            #[serde(default)]
+            threat: Option<crate::game::poe2_comparison::ThreatInput>,
+            #[serde(default)]
+            capture_stale: bool,
+            #[serde(default)]
+            unknown_buffs: bool,
+        }
+
+        let input: CompareArgs = serde_json::from_value(params["arguments"].clone())
+            .map_err(|_| "Invalid PoE2 equipment comparison arguments.")?;
+        let store = lock()?;
+        let campaign = match input.campaign_id {
+            Some(id) => id,
+            None => {
+                store
+                    .selected_draft()
+                    .map_err(|_| "Nenhuma campanha ativa.")?
+                    .campaign_id
+            }
+        };
+        let game = store.campaign_game(&campaign)?.resolve()?;
+        if game.preset.id != "poe2" {
+            return Err(
+                "Equipment comparison is available only for Path of Exile 2 campaigns.".into(),
+            );
+        }
+
+        let config = store.current_campaign_configuration(&campaign)?;
+        let crafting = crate::game::poe2_comparison::load_local_crafting(&config.game_version);
+        let request = crate::game::poe2_comparison::ComparisonRequest {
+            campaign_id: campaign,
+            release_version: config.game_version,
+            equipped_text: input.equipped_text,
+            candidate_text: input.candidate_text,
+            character: input.character,
+            threat: input.threat,
+            capture_stale: input.capture_stale,
+            unknown_buffs: input.unknown_buffs,
+        };
+        let report = crate::game::poe2_comparison::compare_equipment(
+            &request,
+            crafting.as_ref(),
+            crate::i18n::current(),
+        );
+
+        return Ok(json!({"content": text_content(json!(report))}));
+    }
+
     if params["name"] == "import_capture" {
         use base64::{Engine as _, engine::general_purpose::STANDARD};
         let mut input: crate::storage::imports::Import =
@@ -562,6 +622,16 @@ async fn respond(frame: &[u8], session: &mut Session<'_>, store: &StorageState) 
             tool("read_capture","Reuse a saved image only when requested or manually captured. Explicitly label it as saved and state its timestamp.",Some("id")),
             json!({"name":"capture_game_screen","description":"Take ONE fresh image of the authorized game window. For current facts, proactively offer to capture a specific view yourself. Wait for the player to explicitly request it or signal readiness (pronto) for that offer. Never poll. Returns the image directly. No additional read_capture needed.","inputSchema":{"type":"object","properties":{"campaignId":{"type":"string","minLength":1},"trigger":{"type":"string","enum":["player_request","requested_view_ready"]}},"required":["campaignId","trigger"],"additionalProperties":false}}),
             tool("search_game_rules","Search the configured Content Host for game mechanics and source references.",Some("question")),
+            json!({"name":"compare_poe2_equipment","description":"Compare equipped vs candidate Path of Exile 2 items locally against optional character totals and threat, including verified Phase 3 socket/crafting remedies. Strictly local; never uploads character or item data.",
+              "inputSchema":{"type":"object","additionalProperties":false,"properties":{
+                "campaignId":{"type":"string"},
+                "equippedText":{"type":"string","maxLength":16384},
+                "candidateText":{"type":"string","maxLength":16384},
+                "character":{"type":"object"},
+                "threat":{"type":"object"},
+                "captureStale":{"type":"boolean"},
+                "unknownBuffs":{"type":"boolean"}}},
+              "annotations":{"readOnlyHint":true,"destructiveHint":false}}),
             json!({"name":"import_capture","description":"Import one image explicitly provided by the player into a specific chat. Use attachment only for exact original base64 bytes, or picker to let the player choose in Coplayer. PNG or JPEG up to 8 MiB, 4096 pixels per side. Never invent bytes or use paths. Omit unknown original time. Retry with identical requestId. Then call read_capture.",
               "inputSchema":{"type":"object","additionalProperties":false,"required":["campaignId","chatId","requestId","source"],"properties":{
               "campaignId":{"type":"string"},"chatId":{"type":"string"},"requestId":{"type":"string","minLength":1,"maxLength":128},
@@ -1063,7 +1133,7 @@ mod tests {
                 .unwrap()
                 .contains("freshness")
         );
-        assert_eq!(replies[1]["tools"].as_array().unwrap().len(), 21);
+        assert_eq!(replies[1]["tools"].as_array().unwrap().len(), 22);
         assert_eq!(replies[2]["isError"], true);
         let context: Value =
             serde_json::from_str(replies[3]["content"][0]["text"].as_str().unwrap()).unwrap();

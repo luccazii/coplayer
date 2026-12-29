@@ -651,3 +651,56 @@ pub fn poe2_campaign_checklist(
         locale,
     ))
 }
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Poe2CompareInput {
+    pub campaign_id: String,
+    #[serde(default)]
+    pub equipped_text: Option<String>,
+    #[serde(default)]
+    pub candidate_text: Option<String>,
+    #[serde(default)]
+    pub character: crate::game::poe2_comparison::CharacterTotalsInput,
+    #[serde(default)]
+    pub threat: Option<crate::game::poe2_comparison::ThreatInput>,
+    #[serde(default)]
+    pub capture_stale: bool,
+    #[serde(default)]
+    pub unknown_buffs: bool,
+}
+
+#[tauri::command]
+pub fn poe2_compare_equipment(
+    input: Poe2CompareInput,
+    state: State<'_, StorageState>,
+) -> Result<crate::game::poe2_comparison::EquipmentComparisonReport, String> {
+    let store = state.0.lock().map_err(|e| e.to_string())?;
+    let game = store.campaign_game(&input.campaign_id)?.resolve()?;
+    if game.preset.id != "poe2" {
+        return Err(crate::i18n::pick(
+            "Equipment comparison is available only for Path of Exile 2 campaigns.",
+            "A comparação de equipamentos está disponível apenas para campanhas de Path of Exile 2.",
+        )
+        .into());
+    }
+
+    let config = store.current_campaign_configuration(&input.campaign_id)?;
+    let crafting = crate::game::poe2_comparison::load_local_crafting(&config.game_version);
+    let request = crate::game::poe2_comparison::ComparisonRequest {
+        campaign_id: input.campaign_id,
+        release_version: config.game_version,
+        equipped_text: input.equipped_text,
+        candidate_text: input.candidate_text,
+        character: input.character,
+        threat: input.threat,
+        capture_stale: input.capture_stale,
+        unknown_buffs: input.unknown_buffs,
+    };
+
+    Ok(crate::game::poe2_comparison::compare_equipment(
+        &request,
+        crafting.as_ref(),
+        crate::i18n::current(),
+    ))
+}

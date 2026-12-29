@@ -10,8 +10,13 @@ import { useAnimatedResponseText } from "../../composables/useAnimatedResponseTe
 import { useStreamingScroll } from "../../composables/useStreamingScroll";
 import MarkdownContent from "../markdown/MarkdownContent.vue";
 import OverlayIcons from "./OverlayIcons.vue";
+import Poe2CompareSnapshot from "./Poe2CompareSnapshot.vue";
 import ReasoningDisclosure from "./ReasoningDisclosure.vue";
 import { analysisActive, analysisStatusLabel, analysisThinking } from "../../lib/analysis";
+import {
+  formatComparisonChatNotes,
+  type EquipmentComparisonReport,
+} from "../../lib/poe2Compare";
 
 interface Props {
   chatTitle?: string;
@@ -25,6 +30,7 @@ interface Props {
   pendingSendStartedAt: number | null;
   analysisStartedAt: number | null;
   pendingConfirmations?: PendingConfirmationView[];
+  comparison?: EquipmentComparisonReport | null;
 }
 
 const props = defineProps<Props>();
@@ -34,6 +40,9 @@ const emit = defineEmits<{
   cancel: [message: LocalMessage];
   createCampaign: [];
   resolveConfirmation: [confirmationId: string, confirm: boolean];
+  editComparison: [];
+  dismissComparison: [];
+  askComparison: [summary: string];
 }>();
 const { t } = useI18n();
 
@@ -55,6 +64,12 @@ const activeAnalysisMessage = computed(() => {
 });
 
 const thinking = computed(() => analysisThinking(props.message?.analysis ?? null));
+
+const comparisonChatNotes = computed(() => {
+  if (!props.comparison) return "";
+
+  return formatComparisonChatNotes(props.comparison);
+});
 
 watch(() => props.message?.id, () => {
   if (responseBodyEl.value) responseBodyEl.value.scrollTop = 0;
@@ -161,9 +176,9 @@ const cardCautionNote = computed(() => {
       :started-at="pendingSendStartedAt"
       thinking
     />
-    <template v-else-if="message?.analysis">
+    <template v-else-if="message?.analysis || comparison">
       <p
-        v-if="message.analysis.retrievalDetail?.trim()"
+        v-if="message?.analysis?.retrievalDetail?.trim()"
         class="retrieval-note"
         :class="{ attached: message.analysis.retrievalStatus === 'attached' }"
       >
@@ -172,21 +187,48 @@ const cardCautionNote = computed(() => {
       </p>
       <div ref="responseBodyEl" class="response-card-body">
         <ReasoningDisclosure
+          v-if="message?.analysis"
           :key="message.id"
           :reasoning="message.analysis.reasoning"
           :thinking="thinking"
           :started-at="analysisStartedAt"
         />
+        <Poe2CompareSnapshot v-if="comparison" :report="comparison" />
         <MarkdownContent
           v-if="displayedText.trim()"
           :source="displayedText"
         />
+        <MarkdownContent
+          v-else-if="comparisonChatNotes"
+          :source="comparisonChatNotes"
+        />
         <p
-          v-else-if="!thinking && !message.analysis.reasoning?.trim()"
+          v-else-if="message?.analysis && !thinking && !message.analysis.reasoning?.trim()"
           class="response-card-pending"
         >
           {{ analysisStatusLabel(message.analysis.status) }} · {{ message.analysis.model }}
         </p>
+      </div>
+      <div v-if="comparison" class="comparison-inline-actions">
+        <button type="button" class="mini-ghost" @click="emit('editComparison')">
+          {{ t("poe2.compare.editBtn") }}
+        </button>
+        <button
+          type="button"
+          class="mini-primary"
+          :disabled="busy"
+          @click="emit('askComparison', comparison.chatSummary)"
+        >
+          {{ t("poe2.compare.askInChat") }}
+        </button>
+        <button
+          type="button"
+          class="icon-action small"
+          :aria-label="t('poe2.compare.closeAria')"
+          @click="emit('dismissComparison')"
+        >
+          <OverlayIcons name="close" :size="13" />
+        </button>
       </div>
       <p v-if="cardCautionNote" class="response-card-caution">
         <span class="caution-dot" aria-hidden="true"></span>
@@ -256,6 +298,15 @@ const cardCautionNote = computed(() => {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+}
+.comparison-inline-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 2px;
+}
+.comparison-inline-actions .icon-action {
+  margin-left: auto;
 }
 .response-card-identity {
   display: flex;
