@@ -26,6 +26,13 @@ fn resolve_capture_request(
 ) -> Result<CapturePlan, String> {
     match mode {
         CaptureMode::Window => selected.cloned().map(CapturePlan::Window).ok_or_else(|| {
+            if cfg!(target_os = "linux") {
+                return crate::i18n::pick(
+                    "No game window found. Select one in settings (⚙).",
+                    "Nenhuma janela do jogo encontrada. Selecione uma nas configurações (⚙).",
+                ).into();
+            }
+
             crate::i18n::pick(
                 "No target window found. Select a window in settings (⚙) or switch to Full display mode.",
                 "Nenhuma janela alvo encontrada. Selecione uma janela nas configurações (⚙) ou ative o modo Monitor inteiro.",

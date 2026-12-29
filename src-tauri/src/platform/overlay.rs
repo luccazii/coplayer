@@ -64,7 +64,7 @@ fn resolve_focus_return(state: &TargetState, intent: FocusReturnIntent) -> Focus
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows", test))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux", test))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct ScreenBounds {
     x: f64,
