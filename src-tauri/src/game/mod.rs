@@ -3,6 +3,7 @@ use crate::i18n::{Locale, pick};
 use serde::{Deserialize, Serialize};
 
 pub mod poe2;
+pub mod poe2_campaign;
 pub mod victoria3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

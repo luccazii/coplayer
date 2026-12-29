@@ -92,6 +92,7 @@ pub fn run() {
             commands::campaign_correct_memory,
             commands::campaign_update_configuration,
             commands::campaign_branch_from_save,
+            commands::poe2_campaign_checklist,
             platform::capture::chat_capture,
             platform::clipboard::clipboard_read_text,
             platform::clipboard::chat_paste_clipboard_image,

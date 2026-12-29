@@ -314,6 +314,21 @@ async fn call(
         briefing["capabilities"] = json!({"captureGameScreen":session.app.is_some_and(|app|crate::platform::game_capture::enabled(app,&campaign)),
             "rulesEnabled":store.knowledge_settings()?.enabled,"automaticUpdates":briefing["memoryPolicy"]["automatic"],"readCapture":briefing["latestCaptureId"].is_string()});
 
+        if let Ok(selection) = store.campaign_game(&campaign)
+            && selection.resolve().is_ok_and(|g| g.preset.id == "poe2")
+            && let Ok(config) = store.current_campaign_configuration(&campaign)
+            && let Ok(snapshot) = store.knowledge_snapshot_for_request(&campaign, None)
+        {
+            briefing["poe2Checklist"] = json!(crate::game::poe2_campaign::build_checklist(
+                &campaign,
+                &config.game_version,
+                &snapshot,
+                None,
+                false,
+                crate::i18n::current(),
+            ));
+        }
+
         return Ok(json!({"content":text_content(briefing)}));
     }
 

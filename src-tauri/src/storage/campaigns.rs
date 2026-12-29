@@ -69,7 +69,7 @@ pub(super) fn insert_configuration(
 }
 
 impl Store {
-    pub(super) fn campaign_game(&self, id: &str) -> Result<GameSelection, String> {
+    pub(crate) fn campaign_game(&self, id: &str) -> Result<GameSelection, String> {
         self.connection
             .query_row(
                 "SELECT game_kind,game_id,custom_game_name,process_hint FROM campaigns WHERE id=?1",

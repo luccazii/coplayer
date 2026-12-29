@@ -620,3 +620,34 @@ pub fn campaign_branch_from_save(
 
     Ok(workspace)
 }
+
+#[tauri::command]
+pub fn poe2_campaign_checklist(
+    campaign_id: String,
+    current_act: Option<u8>,
+    include_future_acts: Option<bool>,
+    state: State<'_, StorageState>,
+) -> Result<crate::game::poe2_campaign::CampaignChecklistReport, String> {
+    let store = state.0.lock().map_err(|e| e.to_string())?;
+    let game = store.campaign_game(&campaign_id)?.resolve()?;
+    if game.preset.id != "poe2" {
+        return Err(crate::i18n::pick(
+            "Campaign checklist is available only for Path of Exile 2 campaigns.",
+            "O checklist de campanha está disponível apenas para campanhas de Path of Exile 2.",
+        )
+        .into());
+    }
+
+    let config = store.current_campaign_configuration(&campaign_id)?;
+    let snapshot = store.knowledge_snapshot_for_request(&campaign_id, None)?;
+    let locale = crate::i18n::current();
+
+    Ok(crate::game::poe2_campaign::build_checklist(
+        &campaign_id,
+        &config.game_version,
+        &snapshot,
+        current_act,
+        include_future_acts.unwrap_or(false),
+        locale,
+    ))
+}
