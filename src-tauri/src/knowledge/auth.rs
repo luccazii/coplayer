@@ -913,20 +913,7 @@ fn detect_device_name() -> String {
         .or_else(|_| std::env::var("HOSTNAME"))
         .ok()
         .filter(|value| !value.trim().is_empty())
-        .or_else(|| {
-            #[cfg(unix)]
-            {
-                std::process::Command::new("/bin/hostname")
-                    .output()
-                    .ok()
-                    .filter(|out| out.status.success())
-                    .and_then(|out| String::from_utf8(out.stdout).ok())
-            }
-            #[cfg(not(unix))]
-            {
-                None
-            }
-        })
+        .or_else(system_hostname)
         .unwrap_or_else(|| "Coplayer Desktop".to_string());
 
     let cleaned: String = raw.chars().filter(|ch| !ch.is_control()).collect();
@@ -936,6 +923,20 @@ fn detect_device_name() -> String {
     }
 
     trimmed.chars().take(120).collect()
+}
+
+#[cfg(unix)]
+fn system_hostname() -> Option<String> {
+    std::process::Command::new("/bin/hostname")
+        .output()
+        .ok()
+        .filter(|out| out.status.success())
+        .and_then(|out| String::from_utf8(out.stdout).ok())
+}
+
+#[cfg(not(unix))]
+fn system_hostname() -> Option<String> {
+    None
 }
 
 #[cfg(unix)]
