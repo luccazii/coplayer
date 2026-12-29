@@ -70,19 +70,23 @@ async fn spawn_mock_server(
 #[test]
 fn local_alias_resolution_isolates_games_and_never_echoes_raw_prompt() {
     assert_eq!(
-        resolve_terms("victoria_3", "Quanto custa a ferrovia de aço?"),
+        resolve_terms("victoria_3", "", "Quanto custa a ferrovia de aço?"),
         vec!["ferrovia", "aço"]
     );
     assert_eq!(
-        resolve_terms("victoria_3", "Qual o efeito dos trens a vapor no carvao?"),
+        resolve_terms(
+            "victoria_3",
+            "",
+            "Qual o efeito dos trens a vapor no carvao?"
+        ),
         vec!["carvão", "trens a vapor"]
     );
     assert_eq!(
-        resolve_terms("frontier_ledger", "Quanto custa a ferrovia de madeira?"),
+        resolve_terms("frontier_ledger", "", "Quanto custa a ferrovia de madeira?"),
         vec!["ferrovia", "madeira"]
     );
-    assert!(resolve_terms("frontier_ledger", "Qual é o efeito dos trens a vapor?").is_empty());
-    assert!(resolve_terms("unknown_game", "Quanto custa a ferrovia?").is_empty());
+    assert!(resolve_terms("frontier_ledger", "", "Qual é o efeito dos trens a vapor?").is_empty());
+    assert!(resolve_terms("unknown_game", "", "Quanto custa a ferrovia?").is_empty());
 
     let plan = sample_plan(
         Some("victoria_3"),
@@ -723,4 +727,217 @@ async fn retrieval_preserves_evergreen_provenance_and_filters_removal_notices() 
             .as_deref(),
         Some("rail")
     );
+}
+
+#[test]
+fn poe2_resolves_only_scoped_labels_and_requires_exact_patch_and_tier() {
+    for question in [
+        "Tiro Múltiplo I com Flecha Relampejante?",
+        "Lightning Arrow (Multishot 1)",
+        "Flecha Relampejante + Multishot I",
+    ] {
+        assert_eq!(
+            resolve_terms("poe2", "1.0.0", question),
+            ["lightning_arrow", "multishot_i"]
+        );
+    }
+
+    assert_eq!(
+        resolve_terms("poe2", "1.0.0", "O que falta no ato 1?"),
+        ["act_1"]
+    );
+    assert_eq!(
+        resolve_terms("poe2", "1.0.0", "Perfuracao 3"),
+        ["pierce_iii"]
+    );
+    assert_eq!(
+        resolve_terms("poe2", "1.0.0", "Tiro Multiplo II"),
+        ["multishot_ii"]
+    );
+
+    for question in ["Tiro Múltiplo", "Pierce", "ferrovia", "PoE 1 Freythorn"] {
+        assert!(
+            resolve_terms("poe2", "1.0.0", question).is_empty(),
+            "{question}"
+        );
+    }
+
+    assert!(resolve_terms("victoria_3", "", "Freythorn").is_empty());
+
+    for version in ["", "1.0", "1.0.0aa", "1.0.0.1"] {
+        let plan = sample_plan(Some("poe2"), version, "Freythorn", "http://localhost");
+        assert!(build_search_request(&plan, "poe2").is_none());
+    }
+}
+
+#[tokio::test]
+async fn poe2_rejects_version_fallback_and_outdated_notes_without_sending_player_text() {
+    for (version, matched) in [("1.0.0", "exact"), ("1.0.1", "minor_fallback")] {
+        let (url, recorded) = spawn_mock_server(
+            "200 OK",
+            json!({
+                "game_id":"poe2",
+                "requested_version":"1.0.0",
+                "version":version,
+                "version_match":matched,
+                "snapshot_id":5,
+                "dlc_status":"unsupported",
+                "notes":[
+                    {"id":1, "topic":"claim", "body":"Verify the reward.", "provenance_id":"p1", "verified_version":"1.0.0"},
+                    {"id":2, "topic":"old", "body":"Old rule", "provenance_id":"p2", "verified_version":"0.5.0"},
+                    {"id":3, "topic":"stale", "body":"Stale rule", "provenance_id":"p3", "stale_dependencies":true}
+                ]
+            }),
+            Duration::ZERO,
+        ).await;
+        let plan = sample_plan(Some("poe2"), "1.0.0", "Private name, Freythorn?", &url);
+        let result = retrieve_with_timeout(&plan, Some("test-token"), Duration::from_secs(2)).await;
+        let requests = recorded.lock().await;
+        assert_eq!(requests[0]["terms"], json!(["freythorn"]));
+        assert_eq!(requests[0]["version_policy"], "exact");
+        assert!(!requests[0].to_string().contains("Private name"));
+
+        if matched == "exact" {
+            let RetrievalOutcome::Attached { evidence, .. } = result else {
+                panic!("expected the current note");
+            };
+            assert_eq!(evidence.notes.len(), 1);
+            assert_eq!(evidence.notes[0].id, 1);
+        } else {
+            assert!(matches!(result, RetrievalOutcome::Fallback { .. }));
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires the private Content Host pilot manifest via COPLAYER_POE2_CASES"]
+fn poe2_private_corpus_parity() {
+    let path = std::path::PathBuf::from(std::env::var_os("COPLAYER_POE2_CASES").unwrap());
+    let manifest: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let notes = path.parent().unwrap().join("../notes/poe2.notes.json");
+    let package: Value = serde_json::from_slice(&std::fs::read(notes).unwrap()).unwrap();
+    let cases = manifest["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 24);
+    assert_eq!(package["game_id"], "poe2");
+
+    let mut errors = Vec::new();
+    let mut resolved = serde_json::Map::new();
+    for case in cases {
+        let id = case["case_id"].as_str().unwrap();
+        let mut expected: Vec<String> = serde_json::from_value(case["terms"].clone()).unwrap();
+        expected.retain(|key| {
+            package["entities"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|entity| entity["key"] == *key)
+        });
+        expected.sort();
+
+        for locale in ["question_pt_br", "question_en"] {
+            let terms = resolve_terms("poe2", "1.0.0", case[locale].as_str().unwrap());
+            resolved.insert(format!("{id}.{locale}"), json!(&terms));
+            if terms != expected {
+                errors.push(format!("{id} {locale}: {terms:?} vs {expected:?}"));
+            }
+
+            for note_id in case["expected_note_ids"].as_array().unwrap() {
+                let note = package["notes"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|note| note["note_id"] == *note_id)
+                    .unwrap();
+                if !terms.iter().any(|key| {
+                    note["entity_keys"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&json!(key))
+                }) {
+                    errors.push(format!("{id} {locale}: missing key for {note_id}"));
+                }
+            }
+        }
+    }
+
+    if let Some(path) = std::env::var_os("COPLAYER_POE2_RESOLVED") {
+        std::fs::write(path, serde_json::to_vec_pretty(&resolved).unwrap()).unwrap();
+    }
+
+    assert!(errors.is_empty(), "{}", errors.join("\n"));
+}
+
+#[test]
+#[ignore = "requires the private 1.0.1.2.2 vocabulary via COPLAYER_POE2_DIR"]
+fn poe2_repoe_vocabulary_smoke() {
+    let request = |text: &str| {
+        let plan = sample_plan(Some("poe2"), "1.0.1.2.2", text, "http://localhost");
+        let request = build_search_request(&plan, "poe2").expect("installed RePoE vocabulary");
+        assert_eq!(request.version.as_deref(), Some("1.0.1.2.2"));
+        assert_eq!(request.version_policy, "exact");
+
+        request.terms
+    };
+
+    assert_eq!(
+        request("Lightning Arrow e Tiro Múltiplo I"),
+        ["lightning_arrow", "multishot_i"]
+    );
+
+    for (english, portuguese) in [
+        ("Fireball", "Bola de Fogo"),
+        ("Frost Bomb", "Bomba Congelante"),
+    ] {
+        let terms = request(english);
+        assert_eq!(terms.len(), 1);
+        assert_eq!(terms, request(portuguese));
+
+        let mut expected = terms;
+        expected.push("gem_level_12".into());
+        expected.sort();
+        assert_eq!(request(&format!("{english} level 12")), expected);
+        assert_eq!(request(&format!("{portuguese} nível 12")), expected);
+    }
+}
+
+#[test]
+#[ignore = "requires the expanded private 1.0.1.2.2 vocabulary"]
+fn poe2_repoe_expanded_vocabulary_smoke() {
+    let terms = |text: &str| {
+        let plan = sample_plan(Some("poe2"), "1.0.1.2.2", text, "http://localhost");
+
+        build_search_request(&plan, "poe2").map(|request| request.terms)
+    };
+
+    for (english, portuguese, key) in [
+        (
+            "Chaos Inoculation",
+            "Inoculação do Caos",
+            "passive_30c89e8ac7225add3d29",
+        ),
+        ("Deadeye", "Atiradora", "ascendancy_bcb0679a20594d3dcb10"),
+        (
+            "Endless Munitions",
+            "Munições Infinitas",
+            "passive_60ff7e3d59c432d4d8c6",
+        ),
+        ("Headhunter", "Caça-cabeças", "unique_7f6475cc08272202ad9c"),
+        (
+            "passive Lightning Rod",
+            "passiva Lightning Rod",
+            "passive_8b29468d293f36fa66b9",
+        ),
+        (
+            "gem Lightning Rod",
+            "gema Lightning Rod",
+            "gem_fc8a48d2beda8d0594f1",
+        ),
+    ] {
+        for name in [english, portuguese] {
+            assert_eq!(terms(name).expect(name), [key], "{name}");
+        }
+    }
+
+    assert!(terms("Lightning Rod").is_none());
+    assert!(terms("Para-raios").is_none());
 }

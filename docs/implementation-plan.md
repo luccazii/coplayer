@@ -198,6 +198,35 @@ SQLite v16 stores immutable strategy versions per campaign, idempotent requests 
 - **Contracts:** `platform_status` reports `captureShortcut` and `captureShortcutCustom`. `platform_set_capture_shortcut` validates, unregisters the previous shortcut, registers the new global shortcut with rollback when the OS refuses it, and persists the normalized accelerator in SQLite migration v8 (`app_settings`). Startup restores the saved shortcut and falls back to the default with a visible warning when it is unavailable. Shortcut labels refresh in the capture tooltip and settings.
 - **Verification:** `npm run check`, `npm run build`, `npm run test:rust` (**96 tests**), `npm run test:overlay` (**41 tests**, including record, Esc cancel, modifier validation, save error and restore default), `node --test scripts/test-markdown.mjs` and `npm run build:desktop` passed. An isolated debug bundle (`dev.coplayer.shortcutcheck`) started, created schema v8, persisted `shift+super+KeyP` in `app_settings`, and relaunched with that preference without crashing; the temporary data directory was removed. Interactive UI inspection and physical-key validation of a newly recorded shortcut remain pending before release.
 
+### Path of Exile 2 private retrieval pilot
+
+- The built-in `poe2` campaign preset requires a version and accepts no DLC checklist. Internal chat and local MCP lookups use the same game ID. Preset campaigns allow manual screenshots and reject MCP voice capture grants. Existing custom campaign identities remain untouched.
+- English and Brazilian Portuguese labels map to canonical keys. Numeric and Roman tiers are equivalent. Missing tiers do not select a default tier. Retrieval requires an exact patch or explicit RePoE revision. It rejects fallback responses and excludes stale or mismatched notes.
+- The bundled fallback applies only to 1.0.0 when no vocabulary file exists. To regenerate this fallback after reviewing the authored pilot labels, run the following from the Coplayer root.
+
+```sh
+node scripts/update-poe2-vocabulary.mjs ../coplayer-content-host/importer/data/notes/poe2.notes.json
+COPLAYER_POE2_CASES="$PWD/../coplayer-content-host/importer/data/eval/poe2.pilot_cases.json" npm run test:rust -- poe2_private_corpus_parity -- --ignored
+```
+
+- Local verification passed lint, frontend build, Rust formatting and Clippy, 66 overlay tests and 145 Rust tests including 24 PT-BR prompts and their English counterparts. The parity check verifies resolved entity keys and expected note overlap. It does not score generated answers.
+- The release macOS ARM64 bundle passed signature and runtime verification. A separate macOS debug bundle with a unique application identifier exercised the Vue form with a synthetic campaign. The form required a patch and hid DLC checkboxes. The SQLite row created through Tauri IPC contained `poe2`, `1.0.0` and an empty DLC list. Live game, real chat provider comparison and in-game latency remain pending.
+
+### PoE2 dynamic RePoE vocabulary
+
+- Both chat and MCP resolve bilingual phrases on a blocking worker before issuing the existing loopback request. The client reads `<root>/<exact version>/vocabulary.json`. Use the three-part patch with any mapped lowercase hotfix letter or a confirmed five-part export revision. No suffix is discarded and no revision is inferred.
+- The default root is `~/Library/Application Support/Coplayer/poe2` on macOS, `%APPDATA%/Coplayer/poe2` on Windows and `$XDG_DATA_HOME/Coplayer/poe2` on Linux (default `~/.local/share/Coplayer/poe2`). An absolute `COPLAYER_POE2_DIR` overrides the root.
+- The importer writes schema 1 with `game_id`, `version`, `aliases`, `gem_keys` and a `sha256:` digest of compact JSON aliases sorted by key. Only an exact matching, digest-checked file up to 8 MiB is read. The client caches one prefix tree and reloads when the file is replaced. Missing, invalid and ambiguous data produce no lookup except for the missing-file pilot fallback.
+- Longest phrases win. Ambiguous names never choose a record by insertion order. The query includes a `gem_level_N` key only when a gem and an explicit level resolve together. Multiple conflicting levels omit that key. Raw user text, local file paths and the vocabulary stay outside the search payload.
+- After installing export 1.0.1.2.2, run `npm run test:rust -- poe2_repoe_vocabulary_smoke -- --ignored` with the same root as the importer. The smoke test covers a mixed-language gem pair and two additional gems at level 12.
+- Verified on macOS against the installed 1.0.1.2.2 vocabulary. All 146 standard tests, the separate bilingual pilot parity test and the real vocabulary smoke test passed. The smoke test verified exact release selection, Lightning Arrow with Tiro Múltiplo I, Fireball and Frost Bomb in both languages, and the level 12 request key. Rust formatting, Clippy, the frontend build and the ARM64 app bundle checks passed. This measures local request construction. Live game and provider acceptance remain pending.
+
+### PoE2 tree and unique item lookup
+
+- The same schema accepts canonical keys for passives, ascendancies and unique equipment. Only keys listed in `gem_keys` enable level-specific gem lookup. The game profile calls out the difference between tree connectivity and player allocation and avoids inferring unique modifiers from item bases.
+- Synthetic coverage checks multilingual combinations, possessive names, longest phrase selection and level handling with and without a gem. The preset supplies localized character labels through the integrated game catalog.
+- After the i18n merge, lint, Rust formatting and Clippy, 151 default Rust tests, 68 overlay tests, 2 localization tests, 7 Markdown tests and the macOS ARM64 bundle checks passed. The two optional Rust tests also passed using the authored pilot and the existing gem vocabulary for 1.0.1.2.2. The new category combinations were tested with synthetic labels. No live game or provider trial ran in this check.
+
 ### Multi-game campaigns (G1–G5)
 
 - Based on `feat/campaign-memory` at `2d6ec84`. G1–G4 add the Rust catalog and game-specific memory, SQLite v6, structured analysis context, campaign-aware macOS targeting and Portuguese campaign forms. Victoria 3 is the only built-in preset. Custom games have optional version, expansion tags and application hint. See [core contracts](core-contracts.md#game-identity-and-configuration-g1g5).

@@ -2365,6 +2365,48 @@ fn legacy_mcp_permissions_keep_scope_without_broadening_writes() {
 }
 
 #[test]
+fn poe2_campaign_reopens_and_retrieves_only_with_the_selected_game_identity() {
+    let directory = TestDirectory::new();
+    let mut input = campaign_input("New character");
+    input.game = crate::game::GameSelection::Builtin {
+        game_id: "poe2".into(),
+    };
+    input.game_version = "1.0.0".into();
+    input.dlcs_confirmed = false;
+    input.no_dlcs_confirmed = false;
+
+    let mut store = directory.open();
+    store.create_campaign(campaign_input("Existing")).unwrap();
+    store.create_campaign(input).unwrap();
+    drop(store);
+
+    let mut store = directory.open();
+    let origin = store.selected_draft().unwrap();
+    let prepared = store
+        .prepare_chat_analysis(submission(&origin, 0, "Freythorn?", &[]), "model")
+        .unwrap()
+        .unwrap();
+    assert_eq!(prepared.retrieval.game_id.as_deref(), Some("poe2"));
+    assert_eq!(prepared.retrieval.game_version, "1.0.0");
+    assert!(!prepared.retrieval.settings.enabled);
+
+    let prompt =
+        crate::game::compose_instructions(&prepared.request.game, crate::i18n::Locale::PtBr);
+    assert!(prompt.contains("Path of Exile 2"));
+    assert!(!prompt.contains("Victoria 3"));
+
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    {
+        let context = store.shared_context(&origin.campaign_id).unwrap();
+        assert_eq!(context["captureGuidance"]["manualOnly"], true);
+        let plan = store
+            .shared_rules_plan(&origin.campaign_id, "Freythorn?".into())
+            .unwrap();
+        assert_eq!(plan.game_id, prepared.retrieval.game_id);
+    }
+}
+
+#[test]
 fn locale_migration_v16_to_v17_preserves_settings_and_validates_values() {
     let _guard = crate::i18n::set_test_locale(crate::i18n::Locale::En);
     let directory = TestDirectory::new();

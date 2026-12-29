@@ -56,6 +56,17 @@ pub fn platform_set_mcp_capture(
         let storage = app.state::<StorageState>();
         let store = storage.0.lock().map_err(|e| e.to_string())?;
         let campaign = store.selected_draft()?.campaign_id;
+        if store
+            .active_game()?
+            .is_some_and(|game| game.view.game_id == Some("poe2"))
+        {
+            return Err(crate::i18n::pick(
+                "In Path of Exile 2, use one manual capture at a time via the Coplayer shortcut.",
+                "No Path of Exile 2, use uma captura manual por vez pelo atalho do Coplayer.",
+            )
+            .into());
+        }
+
         let mut target = state.target.lock().map_err(|e| e.to_string())?;
         let window = target.selected.as_ref().ok_or_else(disabled_message)?;
         if target.capture_mode != CaptureMode::Window
