@@ -83,6 +83,14 @@ Frontend build, lint, 34 overlay tests, Rust formatting, Clippy and 78 Rust test
 - `/fork` opens a copy in the current campaign with its own messages and attachment IDs. It shares campaign memory and copies the full saved transcript when idle. During a pending analysis, it copies through the last completed response and leaves the active request in the original. A pending first response yields an empty copy.
 - The player reported validating the flow. The frontend build, lint and 60 overlay tests passed, including keyboard and click execution with a disconnected provider. The Rust regression tests exercise the copy boundary, attachment ownership and reopening the copied conversation.
 
+## 1.3 · Thinking strip
+
+- Start the elapsed clock when the player sends a draft or a saved message through the existing campaign analysis command. Show the same compact strip in the response card and expanded conversation while the request is waiting for its first reply.
+- Use the existing analysis status and provider details. Enable expansion when reasoning arrives. Stop the pulse when the reply starts or the analysis stops, and respect reduced-motion preferences.
+- Keep the clock origin in the open overlay session so switching between the card and history preserves the elapsed time.
+- The frontend build, lint, Rust checks and 66 overlay tests passed. The overlay tests cover the clock before the send command returns, continuity across views, reasoning expansion, the first reply and a rejected saved-message send.
+- A macOS WebKit check with synthetic responses verified the blue pulse, the 38 px collapsed strip, clock continuity, expansion and the transition to the first reply. Live subscription and gameplay checks remain part of the existing subphase acceptance.
+
 ## Como executar cada subfase
 
 Antes de editar, registrar objetivo, pré-requisitos, escopo, contratos afetados, critérios de aceite e comandos de validação. Ao concluir, registrar evidência, limitações e próximo passo. Estados permitidos: **Pendente**, **Em andamento**, **Bloqueada**, **Concluída**.

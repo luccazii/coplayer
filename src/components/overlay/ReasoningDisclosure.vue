@@ -1,137 +1,142 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { useI18n } from "../../i18n";
+import OverlayIcons from "./OverlayIcons.vue";
 
 interface Props {
-  reasoning: string;
-  active: boolean;
-  hasReply: boolean;
-  elapsedSeconds?: number;
+  reasoning?: string;
+  thinking?: boolean;
+  startedAt?: number | null;
 }
 
 const props = defineProps<Props>();
 const { t } = useI18n();
+const elapsedSeconds = ref(0);
+const hasDetails = computed(() => !!props.reasoning?.trim());
+const showElapsed = computed(() => props.thinking && props.startedAt != null);
 
-const isOpen = ref(false);
-const thinking = computed(() => props.active && !props.hasReply);
-const summaryLabel = computed(() =>
-  thinking.value ? t("overlay.reasoning.thinking") : t("overlay.reasoning.label"),
+watch(
+  () => [props.thinking, props.startedAt] as const,
+  ([thinking, startedAt], _previous, onCleanup) => {
+    if (!thinking || startedAt == null) return;
+
+    const updateElapsed = () => {
+      elapsedSeconds.value = Math.floor((globalThis.performance.now() - startedAt) / 1000);
+    };
+
+    updateElapsed();
+    const timer = globalThis.setInterval(updateElapsed, 1000);
+    onCleanup(() => globalThis.clearInterval(timer));
+  },
+  { immediate: true },
 );
-const showElapsed = computed(() => props.active && (props.elapsedSeconds ?? 0) > 0);
-const previewText = computed(() => {
-  const lines = props.reasoning
-    .trim()
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-
-  return lines.slice(-3).join("\n");
-});
-
-function onToggle(event: Event) {
-  isOpen.value = (event.target as HTMLDetailsElement).open;
-}
 </script>
 
 <template>
-  <div class="reasoning-disclosure">
-    <details class="reasoning-details" @toggle="onToggle">
-      <summary class="reasoning-summary">
-        <span
-          v-if="thinking"
-          class="reasoning-dot"
-          aria-hidden="true"
-        ></span>
-        <span class="reasoning-label">{{ summaryLabel }}</span>
-        <span v-if="showElapsed" class="reasoning-elapsed">
-          · {{ elapsedSeconds }}s
-        </span>
-      </summary>
-      <div class="reasoning-body">{{ reasoning }}</div>
-    </details>
-    <div
-      v-if="thinking && !isOpen && previewText"
-      class="reasoning-preview"
-    >
-      {{ previewText }}
-    </div>
-  </div>
+  <component
+    :is="hasDetails ? 'details' : 'div'"
+    v-if="thinking || hasDetails"
+    class="reasoning-disclosure"
+    :class="{ 'is-thinking': thinking }"
+  >
+    <component :is="hasDetails ? 'summary' : 'div'" class="reasoning-summary">
+      <span v-if="thinking" class="reasoning-pulse" aria-hidden="true">
+        <span v-for="bar in 5" :key="bar"></span>
+      </span>
+      <span class="reasoning-label">
+        {{ thinking ? t("overlay.reasoning.thinking") : t("overlay.reasoning.label") }}
+      </span>
+      <span v-if="showElapsed" class="reasoning-elapsed" aria-live="off">
+        {{ elapsedSeconds }} s
+      </span>
+      <OverlayIcons v-if="hasDetails" class="reasoning-chevron" name="chevron" :size="14" />
+    </component>
+    <div v-if="hasDetails" class="reasoning-body">{{ reasoning }}</div>
+  </component>
 </template>
 
 <style scoped>
 .reasoning-disclosure {
   margin-bottom: 8px;
-  border-radius: 10px;
   border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 8px;
   background: rgba(255, 255, 255, 0.035);
+}
+.reasoning-disclosure.is-thinking {
+  border-color: rgba(56, 189, 248, 0.2);
+  background: rgba(56, 189, 248, 0.055);
 }
 .reasoning-summary {
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 5px 10px;
-  font-size: 11.5px;
-  color: #9fb0b8;
-  cursor: pointer;
-  user-select: none;
+  gap: 9px;
+  min-height: 30px;
+  padding: 0 10px;
+  color: #a8bdc9;
+  font-size: 12px;
   list-style: none;
 }
-.reasoning-summary::-webkit-details-marker {
+.is-thinking > .reasoning-summary {
+  min-height: 36px;
+  color: #e2edf4;
+  font-weight: 600;
+}
+summary.reasoning-summary {
+  cursor: pointer;
+  user-select: none;
+  border-radius: 7px;
+}
+summary.reasoning-summary:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+summary.reasoning-summary::-webkit-details-marker {
   display: none;
 }
-.reasoning-summary::after {
-  content: "▸";
-  margin-left: auto;
-  font-size: 10px;
-  color: #7c9099;
-  transition: transform 0.15s ease;
+.reasoning-label {
+  margin-right: auto;
 }
-.reasoning-details[open] > .reasoning-summary::after {
-  transform: rotate(90deg);
-}
-.reasoning-summary:hover {
-  color: #cbd5dc;
+.reasoning-chevron,
+.reasoning-elapsed {
+  color: #a8bdc9;
+  flex-shrink: 0;
 }
 .reasoning-elapsed {
   font-variant-numeric: tabular-nums;
-  color: #8da1ab;
+  font-weight: 400;
 }
-.reasoning-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #38bdf8;
+details[open] > .reasoning-summary .reasoning-chevron {
+  transform: rotate(180deg);
+}
+.reasoning-pulse {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 16px;
   flex-shrink: 0;
-  animation: reasoning-pulse 1.3s ease-in-out infinite;
+}
+.reasoning-pulse span {
+  width: 2px;
+  height: 14px;
+  border-radius: 2px;
+  background: #38bdf8;
+  box-shadow: 0 0 5px rgba(56, 189, 248, 0.35);
+  transform: scaleY(0.45);
+}
+.reasoning-pulse span:nth-child(even) {
+  transform: scaleY(0.75);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .reasoning-pulse span {
+    animation: reasoning-pulse 1.6s ease-in-out infinite;
+  }
+  .reasoning-pulse span:nth-child(2) { animation-delay: -1.45s; }
+  .reasoning-pulse span:nth-child(3) { animation-delay: -1.3s; }
+  .reasoning-pulse span:nth-child(4) { animation-delay: -1.15s; }
+  .reasoning-pulse span:nth-child(5) { animation-delay: -1s; }
 }
 @keyframes reasoning-pulse {
-  0%, 100% {
-    opacity: 0.35;
-    transform: scale(0.85);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1.1);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .reasoning-dot {
-    animation: none;
-    opacity: 0.85;
-  }
-}
-.reasoning-preview {
-  padding: 5px 10px 7px;
-  border-top: 1px solid rgba(255, 255, 255, 0.06);
-  font-size: 11px;
-  line-height: 1.4;
-  color: #8da1ab;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+  0%, 100% { transform: scaleY(0.3); opacity: 0.65; }
+  50% { transform: scaleY(1); opacity: 1; }
 }
 .reasoning-body {
   padding: 6px 10px 8px;

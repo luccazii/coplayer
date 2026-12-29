@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, watch } from "vue";
 import { useI18n } from "../../i18n";
 import {
   formatConfirmationReason,
@@ -11,7 +11,7 @@ import { useStreamingScroll } from "../../composables/useStreamingScroll";
 import MarkdownContent from "../markdown/MarkdownContent.vue";
 import OverlayIcons from "./OverlayIcons.vue";
 import ReasoningDisclosure from "./ReasoningDisclosure.vue";
-import { analysisActive, analysisStatusLabel } from "../../lib/analysis";
+import { analysisActive, analysisStatusLabel, analysisThinking } from "../../lib/analysis";
 
 interface Props {
   chatTitle?: string;
@@ -22,6 +22,8 @@ interface Props {
   error: string;
   notice: string;
   message: LocalMessage | null;
+  pendingSendStartedAt: number | null;
+  analysisStartedAt: number | null;
   pendingConfirmations?: PendingConfirmationView[];
 }
 
@@ -52,25 +54,7 @@ const activeAnalysisMessage = computed(() => {
   return null;
 });
 
-const elapsedSeconds = ref(0);
-
-watch(
-  () => [props.message?.id ?? "", !!activeAnalysisMessage.value] as const,
-  ([, isActive], _prev, onCleanup) => {
-    elapsedSeconds.value = 0;
-
-    if (!isActive) return;
-
-    const timer = globalThis.setInterval(() => {
-      elapsedSeconds.value += 1;
-    }, 1000);
-
-    onCleanup(() => {
-      globalThis.clearInterval(timer);
-    });
-  },
-  { immediate: true },
-);
+const thinking = computed(() => analysisThinking(props.message?.analysis ?? null));
 
 watch(() => props.message?.id, () => {
   if (responseBodyEl.value) responseBodyEl.value.scrollTop = 0;
@@ -78,7 +62,7 @@ watch(() => props.message?.id, () => {
 
 const cardStatusBadge = computed(() => {
   const analysis = props.message?.analysis;
-  if (!analysis) return "";
+  if (!analysis || props.pendingSendStartedAt !== null) return "";
 
   if (analysis.status === "completed") return analysis.model || analysisStatusLabel("completed");
 
@@ -109,10 +93,7 @@ const cardCautionNote = computed(() => {
       <div class="response-card-identity">
         <span
           class="card-dot"
-          :class="{
-            pulsing: !!activeAnalysisMessage,
-            isError: !!error,
-          }"
+          :class="{ isError: !!error }"
           aria-hidden="true"
         ></span>
         <span class="response-card-title">
@@ -175,7 +156,12 @@ const cardCautionNote = computed(() => {
       <p v-if="error" role="alert" class="response-card-alert">{{ error }}</p>
       <p v-else role="status" class="response-card-notice">{{ notice }}</p>
     </div>
-    <template v-if="message?.analysis">
+    <ReasoningDisclosure
+      v-if="pendingSendStartedAt !== null"
+      :started-at="pendingSendStartedAt"
+      thinking
+    />
+    <template v-else-if="message?.analysis">
       <p
         v-if="message.analysis.retrievalDetail?.trim()"
         class="retrieval-note"
@@ -186,30 +172,20 @@ const cardCautionNote = computed(() => {
       </p>
       <div ref="responseBodyEl" class="response-card-body">
         <ReasoningDisclosure
-          v-if="message.analysis.reasoning?.trim()"
+          :key="message.id"
           :reasoning="message.analysis.reasoning"
-          :active="!!activeAnalysisMessage"
-          :has-reply="!!displayedText.trim()"
-          :elapsed-seconds="elapsedSeconds"
+          :thinking="thinking"
+          :started-at="analysisStartedAt"
         />
         <MarkdownContent
           v-if="displayedText.trim()"
           :source="displayedText"
         />
         <p
-          v-else-if="!message.analysis.reasoning?.trim()"
+          v-else-if="!thinking && !message.analysis.reasoning?.trim()"
           class="response-card-pending"
-          :class="{ 'is-active': !!activeAnalysisMessage }"
         >
-          <span
-            v-if="activeAnalysisMessage"
-            class="pending-dot"
-            aria-hidden="true"
-          ></span>
-          <span>
-            {{ analysisStatusLabel(message.analysis.status) }} ·
-            {{ message.analysis.model }}<template v-if="activeAnalysisMessage && elapsedSeconds > 0"> · {{ elapsedSeconds }}s</template>
-          </span>
+          {{ analysisStatusLabel(message.analysis.status) }} · {{ message.analysis.model }}
         </p>
       </div>
       <p v-if="cardCautionNote" class="response-card-caution">
@@ -330,35 +306,6 @@ const cardCautionNote = computed(() => {
   font-size: 13.5px;
   line-height: 1.5;
   color: #b7c6ce;
-}
-.response-card-pending.is-active {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.pending-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #38bdf8;
-  flex-shrink: 0;
-  animation: pending-pulse 1.3s ease-in-out infinite;
-}
-@keyframes pending-pulse {
-  0%, 100% {
-    opacity: 0.35;
-    transform: scale(0.85);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1.1);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .pending-dot {
-    animation: none;
-    opacity: 0.85;
-  }
 }
 .response-card-caution {
   margin: 2px 0 0;

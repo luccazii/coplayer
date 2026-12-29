@@ -3,6 +3,7 @@ import "./overlay.css";
 import AdvisorCard from "./AdvisorCard.vue";
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useI18n } from "../../i18n";
+import { analysisActive } from "../../lib/analysis";
 import { attachmentPolicy, type Attachment } from "../../lib/attachments";
 import {
   campaignBranchFromSave,
@@ -22,6 +23,7 @@ import {
   chatSend,
   chatSubmitMessage,
   type BranchCampaignInput,
+  type ChatSubmission,
   type CorrectMemoryInput,
   type NewCampaign,
   type LocalMessage,
@@ -58,6 +60,8 @@ const busy = ref(false);
 const error = ref("");
 const notice = ref("");
 const workspaceReady = ref(!props.desktop);
+const pendingSendStartedAt = ref<number | null>(null);
+const submittedAnalysis = ref<{ messageId: string; startedAt: number } | null>(null);
 
 const onboardingActive = computed(
   () =>
@@ -79,6 +83,13 @@ const {
   canSend, activeModelName, activeAnalysisMessage,
   featuredAnalysisMessage, refreshProvider, listenForProviderEvents, releaseProviderSubscriptions,
 } = useOverlayProvider(props, workspace, applyWorkspace);
+
+const analysisStartedAt = computed(() => {
+  const submission = submittedAnalysis.value;
+  if (!submission || submission.messageId !== activeAnalysisMessage.value?.id) return null;
+
+  return submission.startedAt;
+});
 
 const {
   platform, policy, captureStatusReady, captureStatusLabel, cameraTooltip,
@@ -130,6 +141,7 @@ const showResponseCard = computed(
     !threadOpen.value &&
     (!!error.value ||
       !!notice.value ||
+      pendingSendStartedAt.value !== null ||
       !!featuredAnalysisMessage.value ||
       !props.desktop ||
       (!!workspace.value && !workspace.value.campaigns.length)),
@@ -279,7 +291,25 @@ async function pasteClipboardImage() {
   composer.value?.focus();
 }
 
-async function submitMessage(sendToProvider: boolean) {
+async function sendToProvider(source: ChatSubmission) {
+  const startedAt = globalThis.performance.now();
+  const previousAnalysisId = activeAnalysisMessage.value?.id;
+  pendingSendStartedAt.value = startedAt;
+
+  try {
+    const next = await chatSend(source, model.value);
+    const message = next.messages.find((item) =>
+      item.id !== previousAnalysisId && analysisActive(item.analysis),
+    );
+    if (message) submittedAnalysis.value = { messageId: message.id, startedAt };
+
+    applyWorkspace(next, source.kind === "saved");
+  } finally {
+    pendingSendStartedAt.value = null;
+  }
+}
+
+async function submitMessage(sendAnalysis: boolean) {
   if (!target.value || !activeChat.value || !workspace.value) return;
 
   const message: SubmitMessage = {
@@ -289,8 +319,8 @@ async function submitMessage(sendToProvider: boolean) {
     attachmentIds: workspace.value.attachments.map((item) => item.id),
   };
 
-  if (sendToProvider) {
-    applyWorkspace(await chatSend({ kind: "draft", message }, model.value));
+  if (sendAnalysis) {
+    await sendToProvider({ kind: "draft", message });
     return;
   }
 
@@ -300,7 +330,7 @@ async function submitMessage(sendToProvider: boolean) {
 
 async function sendSavedMessage({ campaignId, chatId, id }: LocalMessage) {
   const message = { campaignId, chatId, messageId: id };
-  applyWorkspace(await chatSend({ kind: "saved", message }, model.value), true);
+  await sendToProvider({ kind: "saved", message });
 }
 
 function cancelAnalysis({ campaignId, chatId, id }: LocalMessage) {
@@ -501,6 +531,8 @@ onUnmounted(() => {
           :messages="workspace.messages"
           :pending-confirmations="activeChatConfirmations"
           :featured-message="featuredAnalysisMessage"
+          :analysis-started-at="analysisStartedAt"
+          :pending-send-started-at="pendingSendStartedAt"
           :history-message-id="historyMessageId"
           :history-images="historyImages"
           :busy="busy"
@@ -521,6 +553,8 @@ onUnmounted(() => {
           :has-history="!!activeChat && !!workspace?.messages.length"
           :first-campaign="!!workspace && !workspace.campaigns.length"
           :message="featuredAnalysisMessage"
+          :analysis-started-at="analysisStartedAt"
+          :pending-send-started-at="pendingSendStartedAt"
           :pending-confirmations="activeChatConfirmations"
           :desktop="desktop"
           :busy="busy"
