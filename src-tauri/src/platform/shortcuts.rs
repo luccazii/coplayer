@@ -468,14 +468,14 @@ mod tests {
         let default_label = format_shortcut(default_capture_shortcut());
         #[cfg(target_os = "macos")]
         assert_eq!(default_label, "⌘⇧9");
-        #[cfg(target_os = "windows")]
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
         assert_eq!(default_label, "Ctrl+Shift+9");
 
         let custom = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::F9);
         let custom_label = format_shortcut(custom);
         #[cfg(target_os = "macos")]
         assert_eq!(custom_label, "⌃⌥F9");
-        #[cfg(target_os = "windows")]
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
         assert_eq!(custom_label, "Ctrl+Alt+F9");
     }
 
