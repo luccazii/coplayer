@@ -13,13 +13,26 @@ export interface KnownGame {
   optionalDlcs: DlcOption[];
 }
 
-export type TokenSource = "env" | "keychain" | "none";
+export type TokenSource = "env" | "oauth" | "keychain" | "none";
+
+export interface KnowledgeAccount {
+  id: number;
+  name: string;
+  email: string;
+  role: string;
+}
 
 export interface KnowledgeStatus {
   enabled: boolean;
   apiUrl: string;
   tokenConfigured: boolean;
   tokenSource: TokenSource;
+  account?: KnowledgeAccount | null;
+  sessionId?: number | null;
+  loginPending?: boolean;
+  loginUrl?: string | null;
+  loginMessage?: string | null;
+  loginError?: string | null;
   knownGames: KnownGame[];
 }
 
@@ -74,6 +87,18 @@ export const knowledgeSaveToken = (token: string) =>
 
 export const knowledgeClearToken = () =>
   invoke<KnowledgeStatus>("knowledge_clear_token");
+
+export const knowledgeStartLogin = (apiUrl?: string) =>
+  invoke<KnowledgeStatus>("knowledge_start_login", { apiUrl });
+
+export const knowledgeCancelLogin = () =>
+  invoke<KnowledgeStatus>("knowledge_cancel_login");
+
+export const knowledgeDisconnect = () =>
+  invoke<KnowledgeStatus>("knowledge_disconnect");
+
+export const knowledgeRefreshAccount = () =>
+  invoke<KnowledgeStatus>("knowledge_refresh_account");
 
 export const knowledgeTestConnection = () =>
   invoke<ConnectionTestResult>("knowledge_test_connection");

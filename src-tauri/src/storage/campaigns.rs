@@ -381,10 +381,11 @@ impl Store {
         let normalized_url = crate::knowledge::client::validate_api_url(api_url)?;
 
         if enabled && normalized_url.is_empty() {
-            return Err(
-                "Informe o endereço da API local (ex.: http://127.0.0.1:8000) para ativar a base."
-                    .into(),
-            );
+            return Err(crate::i18n::pick(
+                "Enter the knowledge base URL (e.g. https://content.example.com or http://127.0.0.1:8000) to enable it.",
+                "Informe o endereço da base de conhecimento (ex.: https://content.example.com ou http://127.0.0.1:8000) para ativá-la.",
+            )
+            .into());
         }
 
         self.connection
