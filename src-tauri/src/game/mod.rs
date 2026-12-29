@@ -3,6 +3,7 @@ use crate::i18n::{Locale, pick};
 use serde::{Deserialize, Serialize};
 
 pub mod poe2;
+pub mod poe2_builds;
 pub mod poe2_campaign;
 pub mod poe2_comparison;
 pub mod poe2_encounters;

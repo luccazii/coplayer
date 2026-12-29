@@ -993,3 +993,29 @@ My allocated Atlas nodes: AtlasGenericStart, Delwyn's Tracking (14 points left)"
     assert!(!serialized.contains("-14% to all Maximum Resistances"));
     assert!(!serialized.contains("AtlasGenericStart"));
 }
+
+#[test]
+fn poe2_outbound_search_never_contains_private_build_export_or_simulation_payloads() {
+    let build_question = r#"
+Qual troca ajuda mais para minha Lightning Arrow?
+<PathOfBuilding>
+  <Build className="Ranger" ascendClassName="Deadeye" level="78" accountName="PrivatePlayer123"/>
+  <Tree><Spec nodes="100,101,102"/></Tree>
+</PathOfBuilding>
+"#;
+
+    let plan = sample_plan(
+        Some("poe2"),
+        "1.0.0",
+        build_question,
+        "http://127.0.0.1:8000",
+    );
+    let request =
+        super::client::build_search_request(&plan, "poe2").expect("expected canonical gem key");
+    let serialized = serde_json::to_string(&request).unwrap();
+
+    assert_eq!(request.terms, vec!["lightning_arrow"]);
+    assert!(!serialized.contains("PathOfBuilding"));
+    assert!(!serialized.contains("PrivatePlayer123"));
+    assert!(!serialized.contains("100,101,102"));
+}

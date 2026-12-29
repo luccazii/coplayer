@@ -514,6 +514,177 @@ async fn call(
         return Ok(json!({"content": text_content(json!(report))}));
     }
 
+    if params["name"] == "preview_poe2_build_import" {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct PreviewArgs {
+            #[serde(default)]
+            campaign_id: Option<String>,
+            #[serde(flatten)]
+            request: crate::game::poe2_builds::BuildImportRequest,
+        }
+
+        let input: PreviewArgs = serde_json::from_value(params["arguments"].clone())
+            .map_err(|_| "Invalid PoE2 build preview arguments.")?;
+        let store = lock()?;
+        let campaign = match input.campaign_id {
+            Some(id) => id,
+            None => {
+                store
+                    .selected_draft()
+                    .map_err(|_| "Nenhuma campanha ativa.")?
+                    .campaign_id
+            }
+        };
+        let game = store.campaign_game(&campaign)?.resolve()?;
+        if game.preset.id != "poe2" {
+            return Err("Build import is available only for Path of Exile 2 campaigns.".into());
+        }
+
+        let config = store.current_campaign_configuration(&campaign)?;
+        let report = crate::game::poe2_builds::preview_build_import(
+            &campaign,
+            &config.game_version,
+            &input.request,
+            crate::i18n::current(),
+        )?;
+
+        return Ok(json!({"content": text_content(json!(report))}));
+    }
+
+    if params["name"] == "save_poe2_build_import" {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct SaveArgs {
+            #[serde(default)]
+            campaign_id: Option<String>,
+            #[serde(flatten)]
+            request: crate::game::poe2_builds::SaveBuildRequest,
+        }
+
+        let input: SaveArgs = serde_json::from_value(params["arguments"].clone())
+            .map_err(|_| "Invalid PoE2 build save arguments.")?;
+        let store = lock()?;
+        let campaign = match input.campaign_id {
+            Some(id) => id,
+            None => {
+                store
+                    .selected_draft()
+                    .map_err(|_| "Nenhuma campanha ativa.")?
+                    .campaign_id
+            }
+        };
+        let game = store.campaign_game(&campaign)?.resolve()?;
+        if game.preset.id != "poe2" {
+            return Err("Build import is available only for Path of Exile 2 campaigns.".into());
+        }
+
+        let config = store.current_campaign_configuration(&campaign)?;
+        let dir = store.poe2_builds_dir(&campaign)?;
+        let saved = crate::game::poe2_builds::confirm_and_save_build(
+            &campaign,
+            &config.game_version,
+            &dir,
+            &input.request,
+            crate::i18n::current(),
+        )?;
+
+        return Ok(json!({"content": text_content(json!(saved))}));
+    }
+
+    if params["name"] == "simulate_poe2_build_change" {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct SimArgs {
+            #[serde(default)]
+            campaign_id: Option<String>,
+            #[serde(flatten)]
+            request: crate::game::poe2_builds::SimulationRequest,
+        }
+
+        let input: SimArgs = serde_json::from_value(params["arguments"].clone())
+            .map_err(|_| "Invalid PoE2 simulation arguments.")?;
+        let store = lock()?;
+        let campaign = match input.campaign_id {
+            Some(id) => id,
+            None => {
+                store
+                    .selected_draft()
+                    .map_err(|_| "Nenhuma campanha ativa.")?
+                    .campaign_id
+            }
+        };
+        let game = store.campaign_game(&campaign)?.resolve()?;
+        if game.preset.id != "poe2" {
+            return Err("Build simulation is available only for Path of Exile 2 campaigns.".into());
+        }
+
+        let dir = store.poe2_builds_dir(&campaign)?;
+        let builds = crate::game::poe2_builds::load_campaign_builds(&campaign, &dir);
+        let baseline = match input.request.role {
+            crate::game::poe2_builds::BuildRole::CurrentCharacter => builds.current_character,
+            crate::game::poe2_builds::BuildRole::CommunityGuide => builds.community_guide,
+        }
+        .ok_or("No saved build found for this campaign; import and confirm a build first.")?;
+        let report = crate::game::poe2_builds::simulate_build_change(
+            &campaign,
+            &dir,
+            &baseline,
+            &input.request,
+            None,
+            crate::i18n::current(),
+        )?;
+
+        return Ok(json!({"content": text_content(json!(report))}));
+    }
+
+    if params["name"] == "compare_poe2_guide_progress" {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct GuideArgs {
+            #[serde(default)]
+            campaign_id: Option<String>,
+            #[serde(flatten)]
+            request: crate::game::poe2_builds::GuideProgressRequest,
+        }
+
+        let input: GuideArgs = serde_json::from_value(params["arguments"].clone())
+            .map_err(|_| "Invalid PoE2 guide progress arguments.")?;
+        let store = lock()?;
+        let campaign = match input.campaign_id {
+            Some(id) => id,
+            None => {
+                store
+                    .selected_draft()
+                    .map_err(|_| "Nenhuma campanha ativa.")?
+                    .campaign_id
+            }
+        };
+        let game = store.campaign_game(&campaign)?.resolve()?;
+        if game.preset.id != "poe2" {
+            return Err("Guide comparison is available only for Path of Exile 2 campaigns.".into());
+        }
+
+        let dir = store.poe2_builds_dir(&campaign)?;
+        let builds = crate::game::poe2_builds::load_campaign_builds(&campaign, &dir);
+        let current = builds
+            .current_character
+            .ok_or("No saved current character build found.")?;
+        let guide = builds
+            .community_guide
+            .ok_or("No saved community guide build found.")?;
+        let report = crate::game::poe2_builds::compare_guide_progress(
+            &campaign,
+            &current,
+            &guide,
+            &input.request,
+            None,
+            crate::i18n::current(),
+        );
+
+        return Ok(json!({"content": text_content(json!(report))}));
+    }
+
     if params["name"] == "import_capture" {
         use base64::{Engine as _, engine::general_purpose::STANDARD};
         let mut input: crate::storage::imports::Import =
@@ -781,6 +952,37 @@ async fn respond(frame: &[u8], session: &mut Session<'_>, store: &StorageState) 
                 "currentAct":{"type":"integer","minimum":1,"maximum":6},
                 "includeSpoilers":{"type":"boolean"},
                 "characterTotals":{"type":"object"}}},
+              "annotations":{"readOnlyHint":true,"destructiveHint":false}}),
+            json!({"name":"preview_poe2_build_import","description":"Decode and preview a bounded, data-only Path of Exile 2 build export (JSON or plain PoB2 XML) locally, listing unresolved IDs and unsupported mechanics without modifying the saved campaign build.",
+              "inputSchema":{"type":"object","additionalProperties":false,"required":["rawExport"],"properties":{
+                "campaignId":{"type":"string"},
+                "rawExport":{"type":"string","minLength":1,"maxLength":262144},
+                "role":{"type":"string","enum":["current_character","community_guide"]},
+                "attribution":{"type":"object"}}},
+              "annotations":{"readOnlyHint":true,"destructiveHint":false}}),
+            json!({"name":"save_poe2_build_import","description":"Persist a previewed Path of Exile 2 build locally to the campaign after explicit player confirmation (confirmed=true and matching previewDigest). Preserves previous build on failure.",
+              "inputSchema":{"type":"object","additionalProperties":false,"required":["rawExport","previewDigest","confirmed"],"properties":{
+                "campaignId":{"type":"string"},
+                "rawExport":{"type":"string","minLength":1,"maxLength":262144},
+                "role":{"type":"string","enum":["current_character","community_guide"]},
+                "attribution":{"type":"object"},
+                "previewDigest":{"type":"string","minLength":1},
+                "confirmed":{"type":"boolean"}}},
+              "annotations":{"readOnlyHint":false,"destructiveHint":false}}),
+            json!({"name":"simulate_poe2_build_change","description":"Evaluate one build change (item swap, reachable passive, or support toggle) locally under identical enemy/configuration assumptions, returning verified deltas, reference checks, trade-offs, and ranking suppression when unsupported mechanics apply.",
+              "inputSchema":{"type":"object","additionalProperties":false,"required":["change"],"properties":{
+                "campaignId":{"type":"string"},
+                "role":{"type":"string","enum":["current_character","community_guide"]},
+                "change":{"type":"object"},
+                "candidateConfig":{"type":"object"},
+                "incomingElementalHit":{"type":"number"},
+                "incomingElement":{"type":"string"},
+                "availablePoints":{"type":"integer","minimum":0,"maximum":200}}},
+              "annotations":{"readOnlyHint":true,"destructiveHint":false}}),
+            json!({"name":"compare_poe2_guide_progress","description":"Compare the saved current PoE2 character build against a saved community guide build locally, reporting the next reachable passive milestone, mandatory gear gaps, substitutions, and skill mismatches.",
+              "inputSchema":{"type":"object","additionalProperties":false,"properties":{
+                "campaignId":{"type":"string"},
+                "availablePoints":{"type":"integer","minimum":0,"maximum":200}}},
               "annotations":{"readOnlyHint":true,"destructiveHint":false}}),
             json!({"name":"import_capture","description":"Import one image explicitly provided by the player into a specific chat. Use attachment only for exact original base64 bytes, or picker to let the player choose in Coplayer. PNG or JPEG up to 8 MiB, 4096 pixels per side. Never invent bytes or use paths. Omit unknown original time. Retry with identical requestId. Then call read_capture.",
               "inputSchema":{"type":"object","additionalProperties":false,"required":["campaignId","chatId","requestId","source"],"properties":{
@@ -1283,7 +1485,7 @@ mod tests {
                 .unwrap()
                 .contains("freshness")
         );
-        assert_eq!(replies[1]["tools"].as_array().unwrap().len(), 25);
+        assert_eq!(replies[1]["tools"].as_array().unwrap().len(), 29);
         assert_eq!(replies[2]["isError"], true);
         let context: Value =
             serde_json::from_str(replies[3]["content"][0]["text"].as_str().unwrap()).unwrap();

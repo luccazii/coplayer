@@ -766,6 +766,25 @@ impl Store {
             })
             .collect()
     }
+
+    pub(crate) fn poe2_builds_dir(&self, campaign_id: &str) -> Result<PathBuf, String> {
+        if campaign_id.is_empty()
+            || !campaign_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        {
+            return Err(pick(
+                "Invalid campaign identifier.",
+                "Identificador de campanha inválido.",
+            )
+            .into());
+        }
+
+        let dir = self.root.join("poe2-builds").join(campaign_id);
+        private_directory(&dir)?;
+
+        Ok(dir)
+    }
 }
 
 #[cfg(test)]
