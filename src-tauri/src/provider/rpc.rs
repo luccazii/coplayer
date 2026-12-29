@@ -205,14 +205,19 @@ impl Rpc {
 #[cfg(all(test, unix))]
 pub(super) mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
+    /// Builds a fake runtime that must be spawned with the returned directory as its cwd.
+    ///
+    /// `runtime` links to `/bin/sh`, which reads the script from `./app-server` (the first
+    /// spawn argument). Executing a freshly written script directly can fail with ETXTBSY
+    /// when a parallel test forks while the write descriptor is still open.
     pub(in crate::provider) fn fixture(script: &str) -> std::path::PathBuf {
         let directory = std::env::temp_dir().join(super::super::identifier("coplayer-rpc-test"));
         std::fs::create_dir_all(&directory).unwrap();
-        let binary = directory.join("runtime");
-        std::fs::write(&binary, format!("#!/bin/sh\n{script}\n")).unwrap();
-        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        std::fs::write(directory.join("app-server"), format!("{script}\n")).unwrap();
+        std::os::unix::fs::symlink("/bin/sh", directory.join("runtime")).unwrap();
+
         directory
     }
 
