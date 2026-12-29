@@ -425,13 +425,8 @@ pub fn close_to_overlay(app: &AppHandle) -> bool {
 }
 
 pub(super) fn create_windows(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
-    let enable_overlay = true;
-    #[cfg(target_os = "linux")]
-    let enable_overlay = super::linux::overlay_session_available();
-
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-    if enable_overlay {
+    if super::has_native_overlay(app) {
         #[cfg(any(target_os = "macos", target_os = "windows"))]
         let _ = native::request(json!({"action": "observe"}));
         let fallback_bounds = ScreenBounds {

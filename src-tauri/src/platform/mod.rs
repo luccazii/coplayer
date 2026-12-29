@@ -62,6 +62,8 @@ pub type CaptureArtifact = Attachment;
 pub struct PlatformState {
     target: Mutex<TargetState>,
     busy: AtomicBool,
+    #[cfg(target_os = "linux")]
+    overlay_enabled: AtomicBool,
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     capture_shortcut: Mutex<Option<Shortcut>>,
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
@@ -242,6 +244,13 @@ pub async fn platform_request_permission() -> Result<(), String> {
 pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     shortcuts::register(app)?;
+
+    // The main webview can query its presentation before the floating icon exists.
+    #[cfg(target_os = "linux")]
+    app.state::<PlatformState>()
+        .overlay_enabled
+        .store(linux::overlay_session_available(), Ordering::Release);
+
     overlay::create_windows(app)?;
 
     #[cfg(target_os = "linux")]
@@ -260,7 +269,19 @@ pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 pub(crate) fn has_native_overlay(app: &AppHandle) -> bool {
-    app.get_webview_window("coplayer-icon").is_some()
+    #[cfg(target_os = "linux")]
+    {
+        app.state::<PlatformState>()
+            .overlay_enabled
+            .load(Ordering::Acquire)
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = app;
+
+        cfg!(any(target_os = "macos", target_os = "windows"))
+    }
 }
 
 #[cfg(test)]

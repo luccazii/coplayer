@@ -139,7 +139,17 @@ fn capture(c: &RustConnection, screen: usize, target: &WindowTarget, path: &str)
 
     // Name a window redirected by the compositor without changing its rendering.
     let pixmap = c.generate_id()?;
-    c.composite_name_window_pixmap(target.id, pixmap)?.check()?;
+    c.composite_name_window_pixmap(target.id, pixmap)?
+        .check()
+        .map_err(|error| {
+            format!(
+                "{} ({error})",
+                pick(
+                    "Could not isolate the selected window. Keep it visible and check desktop compositing.",
+                    "Não foi possível isolar a janela selecionada. Mantenha-a visível e confira a composição da área de trabalho.",
+                )
+            )
+        })?;
     let geometry = c.get_geometry(pixmap)?.reply()?;
     let width = u32::from(geometry.width);
     let height = u32::from(geometry.height);
