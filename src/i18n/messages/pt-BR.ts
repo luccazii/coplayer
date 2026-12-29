@@ -219,7 +219,7 @@ export const ptBR: Record<MessageKey, string> = {
 
   "overlay.capture.autoSuffix": "{name} · automático",
   "overlay.capture.mcpCapturing": "Capturando via MCP…",
-  "overlay.capture.linuxPending": "Captura Linux pendente",
+  "overlay.capture.linuxUnavailable": "Captura da janela do jogo indisponível nesta sessão",
   "overlay.capture.selectWindow": "Selecionar janela",
   "overlay.capture.allowPermission": "Permitir captura de tela",
   "overlay.capture.fullDisplay": "Monitor inteiro",
@@ -425,10 +425,11 @@ export const ptBR: Record<MessageKey, string> = {
   "settings.capture.permission.unavailable": "Indisponível neste sistema",
   "settings.capture.permission.granted": "Permissão ativa",
   "settings.capture.permission.denied": "Sem permissão",
+  "settings.capture.linuxReady": "Captura X11/XWayland disponível",
   "settings.capture.webNote":
     "Abra o aplicativo desktop para selecionar a janela do jogo, capturar telas e alternar o foco.",
   "settings.capture.linuxNote":
-    "Prova inicial Linux · 0.4 em andamento. Captura, ícone flutuante e retorno de foco ainda não estão implementados no Linux.",
+    "Abra pelo inicializador do Coplayer no modo Área de trabalho para testar o overlay X11/XWayland e a captura da janela do jogo.",
   "settings.capture.modeLegend": "Modo de captura",
   "settings.capture.modeWindow": "Janela do jogo (padrão)",
   "settings.capture.modeDisplay": "Monitor inteiro",

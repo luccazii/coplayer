@@ -1,16 +1,17 @@
 #[cfg(any(target_os = "macos", target_os = "windows", test))]
 use super::TargetState;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use super::native;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+use super::target::{refresh_auto_target_locked, target_snapshot};
 use super::{
     PlatformState, WindowTarget, begin, capture::capture_locked, emit_platform_updated, worker,
 };
-#[cfg(any(target_os = "macos", target_os = "windows"))]
-use super::{
-    native,
-    target::{refresh_auto_target_locked, target_snapshot},
-};
 use crate::storage::StorageState;
 #[cfg(any(target_os = "macos", target_os = "windows", test))]
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux", test))]
+use serde_json::json;
 use tauri::{AppHandle, Emitter, Manager};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,6 +130,29 @@ pub(super) fn fit_overlay_to_screen(app: &AppHandle, target: Option<&WindowTarge
     }
 }
 
+#[cfg(target_os = "linux")]
+pub(super) fn fit_overlay_to_screen(app: &AppHandle, target: Option<&WindowTarget>) {
+    if !super::has_native_overlay(app) {
+        return;
+    }
+
+    let Some(panel) = app.get_webview_window("main") else {
+        return;
+    };
+    let monitor = target
+        .and_then(super::linux::window_center)
+        .and_then(|(x, y)| panel.monitor_from_point(x, y).ok().flatten())
+        .or_else(|| panel.current_monitor().ok().flatten())
+        .or_else(|| panel.primary_monitor().ok().flatten());
+    let Some(monitor) = monitor else {
+        return;
+    };
+
+    let work_area = monitor.work_area();
+    let _ = panel.set_position(work_area.position);
+    let _ = panel.set_size(work_area.size);
+}
+
 fn hide_panel_surface(
     app: &AppHandle,
     panel: &tauri::WebviewWindow,
@@ -163,6 +187,36 @@ fn hide_panel_surface(
 
         Ok(())
     }
+    #[cfg(target_os = "linux")]
+    if super::has_native_overlay(app) {
+        let snapshot = target_snapshot(app)?;
+        let target = if intent == FocusReturnIntent::TogglePanel && !snapshot.auto_detected {
+            snapshot
+                .selected
+                .as_ref()
+                .or(snapshot.previous_window.as_ref())
+        } else {
+            snapshot
+                .previous_window
+                .as_ref()
+                .or(snapshot.selected.as_ref())
+        };
+        panel.hide().map_err(|error| error.to_string())?;
+
+        if let Some(target) = target
+            && let Err(error) = super::native::request(
+                json!({"action": "activate", "windowId": target.id, "pid": target.pid}),
+            )
+        {
+            let _ = panel.show();
+            let _ = panel.set_focus();
+
+            return Err(error);
+        }
+
+        return Ok(());
+    }
+
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = (app, intent);
@@ -186,11 +240,10 @@ fn show_panel_surface(
     target: Option<&WindowTarget>,
 ) -> Result<(), String> {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
-    {
-        let _ = native::request(json!({"action": "unhide"}));
-        fit_overlay_to_screen(app, target);
-    }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let _ = native::request(json!({"action": "unhide"}));
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    fit_overlay_to_screen(app, target);
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         let _ = target;
     }
@@ -235,14 +288,17 @@ pub(super) fn toggle_panel(app: &AppHandle) -> Result<(), String> {
         .get_webview_window("main")
         .ok_or_else(|| crate::i18n::pick("Panel unavailable.", "Painel indisponível."))?;
 
-    if panel.is_visible().map_err(|e| e.to_string())? {
+    let visible = panel.is_visible().map_err(|e| e.to_string())?;
+    #[cfg(target_os = "linux")]
+    let visible = visible && panel.is_focused().map_err(|e| e.to_string())?;
+    if visible {
         return hide_panel_surface(app, &panel, FocusReturnIntent::TogglePanel);
     }
 
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     // Capture frontmost application BEFORE activating Coplayer.
     let resolved = refresh_auto_target_locked(app, false).ok().flatten();
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     let resolved: Option<WindowTarget> = None;
 
     show_panel_surface(app, &panel, resolved.as_ref())
@@ -255,10 +311,10 @@ fn open_panel_with_capture(app: &AppHandle) -> Result<(), String> {
         .get_webview_window("main")
         .ok_or_else(|| crate::i18n::pick("Panel unavailable.", "Painel indisponível."))?;
 
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     // Capture frontmost application BEFORE activating Coplayer.
     let resolved = refresh_auto_target_locked(app, false).ok().flatten();
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     let resolved: Option<WindowTarget> = None;
 
     let draft = app
@@ -338,6 +394,7 @@ pub fn platform_set_icon_visible(app: AppHandle, visible: bool) -> Result<(), St
     })?;
     if visible { icon.show() } else { icon.hide() }.map_err(|e| e.to_string())?;
 
+    #[cfg(not(target_os = "linux"))]
     if let Some(panel) = app.get_webview_window("main") {
         panel
             .set_always_on_top(visible)
@@ -369,14 +426,24 @@ pub fn close_to_overlay(app: &AppHandle) -> bool {
 
 pub(super) fn create_windows(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
-    {
+    let enable_overlay = true;
+    #[cfg(target_os = "linux")]
+    let enable_overlay = super::linux::overlay_session_available();
+
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    if enable_overlay {
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         let _ = native::request(json!({"action": "observe"}));
-        let bounds = query_screen_bounds(None).unwrap_or(ScreenBounds {
+        let fallback_bounds = ScreenBounds {
             x: 60.0,
             y: 60.0,
             width: 1280.0,
             height: 800.0,
-        });
+        };
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        let bounds = query_screen_bounds(None).unwrap_or(fallback_bounds);
+        #[cfg(target_os = "linux")]
+        let bounds = fallback_bounds;
 
         let panel = tauri::WebviewWindowBuilder::new(
             app,
@@ -419,7 +486,13 @@ pub(super) fn create_windows(app: &AppHandle) -> Result<(), Box<dyn std::error::
         .visible(true)
         .build()?;
 
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         native::configure_icon(&icon, &panel)?;
+        #[cfg(target_os = "linux")]
+        {
+            let _ = (panel, icon);
+            fit_overlay_to_screen(app, None);
+        }
 
         let initial_app = app.clone();
         tauri::async_runtime::spawn_blocking(move || {
@@ -431,17 +504,16 @@ pub(super) fn create_windows(app: &AppHandle) -> Result<(), Box<dyn std::error::
                 emit_platform_updated(&initial_app);
             }
         });
+
+        return Ok(());
     }
 
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    {
-        tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
-            .title("Coplayer")
-            .inner_size(1180.0, 760.0)
-            .min_inner_size(480.0, 560.0)
-            .visible(true)
-            .build()?;
-    }
+    tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::App("index.html".into()))
+        .title("Coplayer")
+        .inner_size(1180.0, 760.0)
+        .min_inner_size(480.0, 560.0)
+        .visible(true)
+        .build()?;
 
     Ok(())
 }

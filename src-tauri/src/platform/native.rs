@@ -1,5 +1,5 @@
 use serde_json::Value;
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 use serde_json::json;
 
 #[cfg(target_os = "macos")]
@@ -90,7 +90,12 @@ pub(super) fn request(request: Value) -> Result<Value, String> {
     super::windows::request(request)
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(target_os = "linux")]
+pub(super) fn request(request: Value) -> Result<Value, String> {
+    super::linux::request(request)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 pub(super) fn request(request: Value) -> Result<Value, String> {
     if request["action"] == "status" {
         Ok(json!({"supported": false, "permissionGranted": false}))

@@ -217,7 +217,7 @@ export const en = {
 
   "overlay.capture.autoSuffix": "{name} · auto",
   "overlay.capture.mcpCapturing": "Capturing via MCP…",
-  "overlay.capture.linuxPending": "Linux capture pending",
+  "overlay.capture.linuxUnavailable": "Game-window capture unavailable in this session",
   "overlay.capture.selectWindow": "Select window",
   "overlay.capture.allowPermission": "Allow screen capture",
   "overlay.capture.fullDisplay": "Full display",
@@ -423,10 +423,11 @@ export const en = {
   "settings.capture.permission.unavailable": "Unavailable on this system",
   "settings.capture.permission.granted": "Permission active",
   "settings.capture.permission.denied": "No permission",
+  "settings.capture.linuxReady": "X11/XWayland capture ready",
   "settings.capture.webNote":
     "Open the desktop app to select the game window, capture screens, and switch focus.",
   "settings.capture.linuxNote":
-    "Early Linux proof · 0.4 in progress. Capture, floating icon, and focus return are not yet implemented on Linux.",
+    "Use the Coplayer launcher in Desktop Mode to try the X11/XWayland overlay and game-window capture.",
   "settings.capture.modeLegend": "Capture mode",
   "settings.capture.modeWindow": "Game window (default)",
   "settings.capture.modeDisplay": "Full display",

@@ -17,6 +17,12 @@ fn host_browser_command(
     let appdir = environment.get(std::ffi::OsStr::new("APPDIR"));
     let mut command = Command::new("/usr/bin/xdg-open");
     command.env_clear().envs(&environment);
+    if environment.contains_key(std::ffi::OsStr::new("COPLAYER_LAUNCHER_X11")) {
+        command
+            .env_remove("GDK_BACKEND")
+            .env_remove("COPLAYER_LAUNCHER_X11");
+    }
+
     if appdir.is_some() {
         // AppImage libraries belong to Coplayer. Host launchers/Flatpak must use
         // the system libraries, while retaining the desktop session and portal.
@@ -163,6 +169,8 @@ mod tests {
             ("DISPLAY", ":0"),
             ("XDG_RUNTIME_DIR", "/run/user/1000"),
             ("HOME", "/home/test"),
+            ("GDK_BACKEND", "x11"),
+            ("COPLAYER_LAUNCHER_X11", "1"),
         ];
         let command = host_browser_command(
             environment.map(|(key, value)| (OsString::from(key), OsString::from(value))),
@@ -189,6 +197,8 @@ mod tests {
             "GIO_MODULE_DIR",
             "GTK_PATH",
             "QT_PLUGIN_PATH",
+            "GDK_BACKEND",
+            "COPLAYER_LAUNCHER_X11",
         ] {
             assert!(!actual.contains_key(key), "{key} leaked into host launcher");
         }
@@ -197,7 +207,7 @@ mod tests {
             actual["XDG_DATA_DIRS"],
             "/usr/share:/var/lib/flatpak/exports/share"
         );
-        for (key, value) in environment.into_iter().skip(8) {
+        for (key, value) in environment.into_iter().skip(8).take(5) {
             assert_eq!(actual[key], value);
         }
     }

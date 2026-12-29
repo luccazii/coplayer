@@ -2,7 +2,7 @@ use super::{
     CaptureArtifact, CaptureMode, PlatformState, WindowTarget, begin, native,
     target::target_snapshot, worker,
 };
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 use super::{
     emit_platform_updated,
     overlay::fit_overlay_to_screen,
@@ -68,7 +68,7 @@ pub(super) fn capture(
     let state = app.state::<PlatformState>();
     let _guard = begin(&state)?;
 
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     if destination.is_some() {
         let snapshot = target_snapshot(app)?;
         if snapshot.capture_mode == CaptureMode::Window && should_auto_detect(&snapshot, false) {
@@ -118,7 +118,7 @@ pub(super) fn capture_locked(
         return Err(error.to_string());
     }
 
-    // Allow the compositor to remove Coplayer surfaces before ScreenCaptureKit runs.
+    // Allow the compositor to remove Coplayer surfaces before capturing.
     std::thread::sleep(Duration::from_millis(180));
     let capture_request = match &plan {
         CapturePlan::Window(selected) => json!({
@@ -144,8 +144,9 @@ pub(super) fn capture_locked(
 
     let mut restoration_error = restore_capture_windows(app, &hidden).err();
 
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     {
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         let _ = native::request(json!({"action": "unhide"}));
         fit_overlay_to_screen(app, snapshot.selected.as_ref());
     }

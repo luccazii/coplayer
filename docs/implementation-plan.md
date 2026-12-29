@@ -401,6 +401,11 @@ COPLAYER_POE2_CASES="$PWD/../coplayer-content-host/importer/data/eval/poe2.pilot
 - **Pré-release publicada:** [v0.1.0-legion.1](https://github.com/luccazii/coplayer/releases/tag/v0.1.0-legion.1), apontando para o mesmo commit da CI. Download local conferido com `SHA256SUMS`; pacote `.tar.gz` inclui AppImage, launcher executável, roteiro e checksums. SHA-256 do AppImage: `df416961361e7513a8424d6effba73cad5f4858c61549049c6efc5d97e9cc2fb`; do arquivo `.tar.gz`: `ff50d81b1b1179ef713a629ba9976e84956f4bfa714c57ae6320b1f65bb231a4`. Digests dos assets publicados conferidos. Nenhuma credencial, imagem pessoal ou banco acompanha o pacote.
 - **Próximo passo:** jogador executar o pacote no Desktop Mode do Legion e conferir janela/IPC, entrada, importação, reinício e assinatura; depois levantamento em Gaming Mode. Captura, overlay e foco Linux ainda não implementados; **0.4/T05 permanecem em andamento**, sem afirmar suporte a Steam Deck.
 
+### 0.4 · Linux compact overlay integration
+
+- The [Linux overlay plan](linux-overlay-plan.md) adapts the isolated XComposite capture, X11 window enumeration and focus confirmation from [PR #3](https://github.com/luccazii/coplayer/pull/3) to the current compact overlay and chat-scoped capture. The Desktop Mode launcher uses X11/XWayland when available. The panel and icon share the current app surfaces, and display capture is outside this adapter's window-only capability.
+- The [Legion guide](legion-proof.md) records the Desktop Mode procedure for a Victoria 3 window. Device acceptance remains pending for visibility over the game, keyboard focus, focus return and clean capture. Gaming Mode remains a separate evaluation.
+
 ### Aceite 0.3 e avanço macOS — 2026-11-07
 
 - O jogador confirmou que o funcionamento está satisfatório e autorizou avançar. A 0.3 foi aceita no escopo efetivamente demonstrado em janela comum. O teste sintético inconclusivo fica como regressão futura; janela sem bordas e comportamento com partida em execução continuam sem evidência, sem bloquear este avanço autorizado. Isso não declara O01–O03 completos.

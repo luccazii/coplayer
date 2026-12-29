@@ -2,9 +2,11 @@ pub(crate) mod browser;
 pub(crate) mod capture;
 pub(crate) mod clipboard;
 pub(crate) mod game_capture;
+#[cfg(target_os = "linux")]
+mod linux;
 mod native;
 pub(crate) mod overlay;
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 mod shortcuts;
 pub(crate) mod target;
 #[cfg(target_os = "windows")]
@@ -19,7 +21,7 @@ use std::sync::{
 };
 use target::target_snapshot;
 use tauri::{AppHandle, Emitter, Manager};
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 use tauri_plugin_global_shortcut::Shortcut;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -50,6 +52,8 @@ struct TargetState {
     capture_mode: CaptureMode,
     #[cfg(any(target_os = "macos", target_os = "windows", test))]
     previous_pid: Option<i32>,
+    #[cfg(target_os = "linux")]
+    previous_window: Option<WindowTarget>,
 }
 
 pub type CaptureArtifact = Attachment;
@@ -58,13 +62,13 @@ pub type CaptureArtifact = Attachment;
 pub struct PlatformState {
     target: Mutex<TargetState>,
     busy: AtomicBool,
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     capture_shortcut: Mutex<Option<Shortcut>>,
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     capture_shortcut_custom: AtomicBool,
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     panel_shortcut_error: Mutex<Option<String>>,
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     capture_shortcut_error: Mutex<Option<String>>,
 }
 
@@ -155,22 +159,22 @@ pub async fn platform_status(app: AppHandle) -> Result<PlatformStatus, String> {
 }
 
 fn panel_shortcut_label() -> &'static str {
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     {
         shortcuts::panel_shortcut_label()
     }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         crate::i18n::pick("Ctrl+Shift+Space", "Ctrl+Shift+Espaço")
     }
 }
 
 fn capture_shortcut_info(app: &AppHandle) -> Result<(String, bool), String> {
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     {
         shortcuts::capture_shortcut_info(app)
     }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         let _ = app;
 
@@ -179,7 +183,7 @@ fn capture_shortcut_info(app: &AppHandle) -> Result<(String, bool), String> {
 }
 
 fn shortcut_error(state: &PlatformState) -> Result<Option<String>, String> {
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     {
         let mut errors = Vec::new();
         if let Some(error) = state
@@ -201,7 +205,7 @@ fn shortcut_error(state: &PlatformState) -> Result<Option<String>, String> {
 
         Ok((!errors.is_empty()).then(|| errors.join("; ")))
     }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         let _ = state;
 
@@ -214,11 +218,11 @@ pub async fn platform_set_capture_shortcut(
     app: AppHandle,
     shortcut: Option<String>,
 ) -> Result<String, String> {
-    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     {
         worker(move || shortcuts::set_capture_shortcut(&app, shortcut)).await
     }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         let _ = (app, shortcut);
 
@@ -238,7 +242,25 @@ pub async fn platform_request_permission() -> Result<(), String> {
 pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     shortcuts::register(app)?;
-    overlay::create_windows(app)
+    overlay::create_windows(app)?;
+
+    #[cfg(target_os = "linux")]
+    if has_native_overlay(app)
+        && let Err(error) = shortcuts::register(app)
+    {
+        let message = error.to_string();
+        let state = app.state::<PlatformState>();
+        *state
+            .panel_shortcut_error
+            .lock()
+            .map_err(|error| error.to_string())? = Some(message);
+    }
+
+    Ok(())
+}
+
+pub(crate) fn has_native_overlay(app: &AppHandle) -> bool {
+    app.get_webview_window("coplayer-icon").is_some()
 }
 
 #[cfg(test)]

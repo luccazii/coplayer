@@ -44,6 +44,12 @@ const permissionLabel = computed(() => {
 
   if (props.platform && !props.platform.supported) return t("settings.capture.permission.unavailable");
 
+  if (props.info?.platform === "linux") {
+    if (props.platform?.permissionGranted) return t("settings.capture.linuxReady");
+
+    return t("settings.capture.permission.unavailable");
+  }
+
   if (props.platform?.permissionGranted) return t("settings.capture.permission.granted");
 
   return t("settings.capture.permission.denied");
@@ -54,12 +60,18 @@ const panelShortcutLabel = computed(() => {
 
   const space = locale.value === "en" ? "Space" : "Espaço";
 
-  return props.info?.platform === "windows" ? `Ctrl+Shift+${space}` : `⌘⇧${space}`;
+  if (props.info?.platform === "linux" || props.info?.platform === "windows") return `Ctrl+Shift+${space}`;
+
+  return `⌘⇧${space}`;
 });
 
-const captureShortcutLabel = computed(
-  () => props.platform?.captureShortcut ?? (props.info?.platform === "windows" ? "Ctrl+Shift+9" : "⌘⇧9"),
-);
+const captureShortcutLabel = computed(() => {
+  if (props.platform?.captureShortcut) return props.platform.captureShortcut;
+
+  if (props.info?.platform === "linux" || props.info?.platform === "windows") return "Ctrl+Shift+9";
+
+  return "⌘⇧9";
+});
 
 function windowKey(target: WindowTarget) {
   return `${target.id}:${target.pid}`;
@@ -204,11 +216,11 @@ onBeforeUnmount(() => {
     <p v-if="!desktop" class="muted">
       {{ t("settings.capture.webNote") }}
     </p>
-    <p v-else-if="info?.platform === 'linux'" class="muted" role="status">
+    <p v-else-if="info?.platform === 'linux' && !platform?.supported" class="muted" role="status">
       {{ t("settings.capture.linuxNote") }}
     </p>
     <template v-else-if="platform?.supported">
-      <fieldset class="mode-fieldset">
+      <fieldset v-if="info?.platform !== 'linux'" class="mode-fieldset">
         <legend>{{ t("settings.capture.modeLegend") }}</legend>
         <div class="mode-options">
           <button
@@ -238,7 +250,7 @@ onBeforeUnmount(() => {
 
       <div class="action-row">
         <button
-          v-if="!platform.permissionGranted"
+          v-if="!platform.permissionGranted && info?.platform !== 'linux'"
           type="button"
           class="primary-btn"
           :disabled="busy"

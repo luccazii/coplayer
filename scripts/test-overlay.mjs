@@ -790,6 +790,23 @@ test("capture settings preserve window identity and refresh the display warning"
   assert.match(ui.get(".privacy-warning").textContent, /Monitor inteiro/);
 });
 
+test("Linux capture settings expose game windows without offering display capture", async (t) => {
+  const window = { id: 4, pid: 9, appName: "victoria3", title: "Victoria 3", width: 960, height: 540 };
+  let selected;
+  const ui = await overlay(t, {
+    platform_status: () => ({ supported: true, permissionGranted: true, captureMode: "window" }),
+    platform_list_windows: () => [window],
+    platform_select_window(args) { selected = args; },
+  }, undefined, { info: { platform: "linux" } });
+
+  await ui.click('[aria-label="Configurações do overlay"]');
+  await changeSelection(ui, "#ov-capture-target", "4:9");
+
+  assert.deepEqual({ ...selected }, { windowId: 4, pid: 9 });
+  assert.equal(ui.get("#settings-capture-title").closest("section").querySelector(".mode-fieldset"), null);
+  assert.match(ui.get(".shortcuts-line").textContent, /Ctrl\+Shift\+9/);
+});
+
 test("capture shortcut can be recorded, cancelled, validated, saved and restored", async (t) => {
   const updates = [];
   let rejectNext = false;

@@ -31,13 +31,13 @@ pub struct AppInfo {
 }
 
 #[tauri::command]
-pub fn get_app_info() -> AppInfo {
+pub fn get_app_info(app: AppHandle) -> AppInfo {
     AppInfo {
         name: "Coplayer",
         version: env!("CARGO_PKG_VERSION"),
         platform: std::env::consts::OS,
         architecture: std::env::consts::ARCH,
-        overlay_transparent: cfg!(any(target_os = "macos", target_os = "windows")),
+        overlay_transparent: crate::platform::has_native_overlay(&app),
     }
 }
 

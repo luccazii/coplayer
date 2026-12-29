@@ -1,10 +1,10 @@
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 use super::overlay::fit_overlay_to_screen;
 use super::{
     CaptureMode, PlatformState, TargetState, WindowTarget, begin, emit_platform_updated, native,
     worker,
 };
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 use serde_json::Value;
 use serde_json::json;
 use tauri::{AppHandle, Manager};
@@ -22,7 +22,7 @@ pub(super) fn target_snapshot(app: &AppHandle) -> Result<TargetState, String> {
         .map(|guard| guard.clone())
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows", test))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux", test))]
 fn matches_game_process(app_name: &str, matchers: &[String]) -> bool {
     let name = app_name.trim().to_lowercase();
 
@@ -36,7 +36,13 @@ fn matches_game_process(app_name: &str, matchers: &[String]) -> bool {
     })
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows", test))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux", test))]
+fn matches_game_window(window: &WindowTarget, matchers: &[String]) -> bool {
+    matches_game_process(&window.app_name, matchers)
+        || (cfg!(target_os = "linux") && matches_game_process(&window.title, matchers))
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux", test))]
 fn process_matchers(game: Option<&crate::game::ResolvedGame>) -> Vec<String> {
     if let Some(game) = game {
         if game.view.game_id.is_none() {
@@ -67,6 +73,10 @@ fn invalidate_auto_target(target: &mut TargetState) {
         {
             target.previous_pid = None;
         }
+        #[cfg(target_os = "linux")]
+        {
+            target.previous_window = None;
+        }
     }
 }
 
@@ -78,7 +88,7 @@ pub(crate) fn campaign_changed(app: &AppHandle) {
     emit_platform_updated(app);
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows", test))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux", test))]
 fn pick_largest_window<'a>(
     windows: impl Iterator<Item = &'a WindowTarget>,
 ) -> Option<WindowTarget> {
@@ -91,7 +101,7 @@ fn pick_largest_window<'a>(
         .cloned()
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows", test))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux", test))]
 fn pick_auto_target(
     matchers: &[String],
     windows: &[WindowTarget],
@@ -101,17 +111,15 @@ fn pick_auto_target(
         && let Some(best) = pick_largest_window(
             windows
                 .iter()
-                .filter(|w| w.pid == pid && matches_game_process(&w.app_name, matchers)),
+                .filter(|w| w.pid == pid && matches_game_window(w, matchers)),
         )
     {
         return Some(best);
     }
 
-    if let Some(best) = pick_largest_window(
-        windows
-            .iter()
-            .filter(|w| matches_game_process(&w.app_name, matchers)),
-    ) {
+    if let Some(best) =
+        pick_largest_window(windows.iter().filter(|w| matches_game_window(w, matchers)))
+    {
         return Some(best);
     }
 
@@ -122,28 +130,36 @@ fn pick_auto_target(
     None
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows", test))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux", test))]
 pub(super) fn should_auto_detect(state: &TargetState, force: bool) -> bool {
     force || state.selected.is_none() || state.auto_detected
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub(super) fn refresh_auto_target_locked(
     app: &AppHandle,
     force: bool,
 ) -> Result<Option<WindowTarget>, String> {
-    let frontmost_pid = native::request(json!({"action": "frontmost"}))
-        .ok()
-        .and_then(|value| value.get("pid").and_then(Value::as_i64))
+    let frontmost = native::request(json!({"action": "frontmost"})).unwrap_or(Value::Null);
+    let frontmost_pid = frontmost["pid"]
+        .as_i64()
         .and_then(|pid| i32::try_from(pid).ok())
         .filter(|&pid| pid > 0);
 
     let (should_detect, existing, generation) = {
         let state = app.state::<PlatformState>();
         let mut target = state.target.lock().map_err(|e| e.to_string())?;
+
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
         if let Some(pid) = frontmost_pid {
             target.previous_pid = Some(pid);
         }
+
+        #[cfg(target_os = "linux")]
+        if let Ok(window) = serde_json::from_value::<WindowTarget>(frontmost["window"].clone()) {
+            target.previous_window = Some(window);
+        }
+
         (
             should_auto_detect(&target, force),
             target.selected.clone(),
@@ -183,6 +199,11 @@ pub(super) fn refresh_auto_target_locked(
         .get("windows")
         .and_then(|raw| serde_json::from_value::<Vec<WindowTarget>>(raw.clone()).ok())
         .unwrap_or_default();
+    #[cfg(target_os = "linux")]
+    let live_windows: Vec<_> = live_windows
+        .into_iter()
+        .filter(|window| matchers.is_empty() || matches_game_window(window, &matchers))
+        .collect();
 
     let state = app.state::<PlatformState>();
     let mut target = state.target.lock().map_err(|e| e.to_string())?;
@@ -246,7 +267,7 @@ pub async fn platform_select_window(
             target.auto_detected = false;
         }
 
-        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         fit_overlay_to_screen(&app, Some(&selected));
         emit_platform_updated(&app);
 
@@ -257,6 +278,14 @@ pub async fn platform_select_window(
 
 #[tauri::command]
 pub fn platform_set_capture_mode(app: AppHandle, mode: CaptureMode) -> Result<CaptureMode, String> {
+    if cfg!(target_os = "linux") && mode == CaptureMode::Display {
+        return Err(crate::i18n::pick(
+            "Linux capture requires a game window.",
+            "A captura no Linux exige uma janela do jogo.",
+        )
+        .into());
+    }
+
     let state = app.state::<PlatformState>();
     let _guard = begin(&state)?;
     {
@@ -275,7 +304,7 @@ pub fn platform_set_capture_mode(app: AppHandle, mode: CaptureMode) -> Result<Ca
 #[tauri::command]
 pub async fn platform_auto_detect_target(app: AppHandle) -> Result<Option<WindowTarget>, String> {
     worker(move || {
-        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         {
             let state = app.state::<PlatformState>();
             let _guard = begin(&state)?;
@@ -287,7 +316,7 @@ pub async fn platform_auto_detect_target(app: AppHandle) -> Result<Option<Window
 
             Ok(resolved)
         }
-        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
         {
             let _ = app;
             native::request(json!({"action": "resolveTarget"})).map(|_| None)
