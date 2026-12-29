@@ -1,0 +1,146 @@
+name: Desktop release (all platforms)
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (e.g. v0.1.0-preview.1)
+        required: true
+        type: string
+      prerelease:
+        description: Mark as prerelease
+        default: true
+        type: boolean
+      draft:
+        description: Create as draft release
+        default: false
+        type: boolean
+  workflow_call:
+    inputs:
+      platform:
+        required: true
+        type: string
+      tag:
+        required: true
+        type: string
+      prerelease:
+        default: true
+        type: boolean
+      draft:
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      platforms: ${{ steps.platforms.outputs.platforms }}
+      title_suffix: ${{ steps.platforms.outputs.title_suffix }}
+    steps:
+      - name: Validate release tag
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]] ||
+             ! git check-ref-format "refs/tags/$RELEASE_TAG"; then
+            echo "Invalid release tag. Expected a tag such as v0.1.0-preview.1." >&2
+            exit 1
+          fi
+      - name: Select release platforms
+        id: platforms
+        env:
+          RELEASE_PLATFORM: ${{ inputs.platform }}
+        run: |
+          case "$RELEASE_PLATFORM" in
+            '')      platforms='["linux","macos","windows"]'; title_suffix='' ;;
+            linux)   platforms='["linux"]'; title_suffix=' (Linux x86_64)' ;;
+            macos)   platforms='["macos"]'; title_suffix=' (macOS ARM64)' ;;
+            windows) platforms='["windows"]'; title_suffix=' (Windows x86_64)' ;;
+            *) echo "Unknown release platform." >&2; exit 1 ;;
+          esac
+          echo "platforms=$platforms" >> "$GITHUB_OUTPUT"
+          echo "title_suffix=$title_suffix" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(needs.plan.outputs.platforms) }}
+    uses: ./.github/workflows/desktop-command.yml
+    with:
+      platform: ${{ matrix.platform }}
+      command: release
+
+  publish:
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    concurrency:
+      group: desktop-release-${{ inputs.tag }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: coplayer-release-*
+          path: release-assets
+      - name: Verify assets and create GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          PRERELEASE: ${{ inputs.prerelease }}
+          DRAFT: ${{ inputs.draft }}
+          PLATFORMS: ${{ needs.plan.outputs.platforms }}
+          TITLE_SUFFIX: ${{ needs.plan.outputs.title_suffix }}
+        run: |
+          assets=()
+          platforms=$(jq -er '.[]' <<< "$PLATFORMS")
+          notes="Built from commit $GITHUB_SHA. Verify the platform checksums before running."
+
+          while IFS= read -r platform; do
+            directory="release-assets/coplayer-release-$platform"
+
+            case "$platform" in
+              linux)
+                checksum=Coplayer-Legion-x86_64.tar.gz.sha256
+                notes+=$'\n\n- Linux x86_64: experimental Legion package with AppImage, launcher and test guide.'
+                ;;
+              macos)
+                checksum=Coplayer-macOS-ARM64.zip.sha256
+                notes+=$'\n\n- macOS 14+ (Apple Silicon): ad hoc signed app without notarization.'
+                ;;
+              windows)
+                checksum=SHA256SUMS
+                notes+=$'\n\n- Windows 10/11 (x86_64): per-user NSIS installer. See README.md for on-device verification.'
+                ;;
+            esac
+
+            (cd "$directory" && sha256sum --check -- "$checksum")
+            assets+=("$directory"/*)
+          done <<< "$platforms"
+
+          tag_ref="refs/tags/$RELEASE_TAG"
+          refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$RELEASE_TAG" --jq '.[].ref')
+          if grep -Fxq "$tag_ref" <<< "$refs"; then
+            tagged_commit=$(gh api "repos/$GH_REPO/commits/tags/$RELEASE_TAG" --jq '.sha')
+            if [[ "$tagged_commit" != "$GITHUB_SHA" ]]; then
+              echo "Tag $RELEASE_TAG points to $tagged_commit, but the packages were built from $GITHUB_SHA." >&2
+              exit 1
+            fi
+          fi
+
+          args=(--target "$GITHUB_SHA" --title "Coplayer $RELEASE_TAG$TITLE_SUFFIX" --notes "$notes")
+          if [[ "$PRERELEASE" == true ]]; then
+            args+=(--prerelease)
+          fi
+          if [[ "$DRAFT" == true ]]; then
+            args+=(--draft)
+          fi
+
+          gh release create "$RELEASE_TAG" "${assets[@]}" "${args[@]}"
