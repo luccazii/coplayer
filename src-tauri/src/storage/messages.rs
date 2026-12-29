@@ -627,6 +627,7 @@ impl Store {
                 history: assembled.history,
                 history_stats: assembled.stats,
                 current: assembled.current,
+                poe2_economy_evidence: None,
             },
             evidence_map,
             prepared_memory_revision,

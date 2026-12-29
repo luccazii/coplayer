@@ -1799,4 +1799,83 @@ impl Store {
 
         self.workspace()
     }
+
+    /// Synchronize PoE2 campaign league & economy mode (`poe2_league`, `poe2_economy_mode`)
+    /// into confirmed `campaign_items` so built-in chat and MCP share one source of truth.
+    pub(crate) fn sync_poe2_economy_memory(
+        &mut self,
+        campaign_id: &str,
+        league: Option<&str>,
+        mode: crate::game::poe2_economy::EconomyMode,
+    ) -> Result<i64, String> {
+        let current_cfg_id = current_config_id_in_conn(&self.connection, campaign_id)?;
+        let (current_rev, _) = current_revision_in_conn(&self.connection, campaign_id)?;
+        let timestamp = now();
+        let new_revision = current_rev + 1;
+
+        let mut entries: Vec<(&str, &str, String)> = Vec::new();
+        if let Some(league_name) = league.map(str::trim).filter(|l| !l.is_empty()) {
+            entries.push((
+                crate::game::poe2_economy::POE2_LEAGUE_KEY,
+                "Liga (PoE2)",
+                league_name.to_owned(),
+            ));
+        }
+        entries.push((
+            crate::game::poe2_economy::POE2_ECONOMY_MODE_KEY,
+            "Modo de economia (PoE2)",
+            mode.as_str().to_owned(),
+        ));
+
+        let tx = self.connection.transaction().map_err(failure)?;
+        for (key, label, value) in entries {
+            let value_json = json!(value).to_string();
+            let old_id: Option<String> = tx
+                .query_row(
+                    "SELECT id FROM campaign_items
+                     WHERE campaign_id=?1 AND concept='decision' AND canonical_key=?2 AND status='active'
+                     ORDER BY created_at_ms DESC, rowid DESC LIMIT 1",
+                    params![campaign_id, key],
+                    |row| row.get(0),
+                )
+                .optional()
+                .map_err(failure)?;
+
+            let new_id = entity_id("item");
+            tx.execute(
+                "INSERT INTO campaign_items (
+                    id, campaign_id, concept, canonical_key, label, value_type,
+                    value_json, unit, target_metric, target_deadline,
+                    related_objective_key, source_kind, evidence_source, evidence_id,
+                    origin_chat_id, origin_message_id, configuration_id, observed_at_ms,
+                    observed_in_game_date, status, replaced_by_id, replaces_id,
+                    needs_reevaluation, created_at_ms
+                ) VALUES (?1,?2,'decision',?3,?4,'text',?5,NULL,NULL,NULL,NULL,'player','player_action',?1,NULL,NULL,?6,?7,NULL,'active',NULL,?8,0,?7)",
+                params![
+                    new_id,
+                    campaign_id,
+                    key,
+                    label,
+                    value_json,
+                    current_cfg_id,
+                    timestamp,
+                    old_id
+                ],
+            )
+            .map_err(failure)?;
+
+            if let Some(prev) = old_id {
+                tx.execute(
+                    "UPDATE campaign_items SET status='superseded', replaced_by_id=?1 WHERE id=?2",
+                    params![new_id, prev],
+                )
+                .map_err(failure)?;
+            }
+        }
+
+        refresh_summary_in_tx(&tx, campaign_id, new_revision, timestamp)?;
+        tx.commit().map_err(failure)?;
+
+        Ok(new_revision)
+    }
 }
