@@ -18,7 +18,10 @@ impl NewCampaign {
         self.name = bounded_text(
             &self.name,
             120,
-            "Informe o nome da campanha (até 120 bytes).",
+            crate::i18n::pick(
+                "Enter the campaign name (up to 120 bytes).",
+                "Informe o nome da campanha (até 120 bytes).",
+            ),
         )?;
 
         self.game.normalize()?;

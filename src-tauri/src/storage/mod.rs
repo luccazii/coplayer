@@ -18,6 +18,7 @@ pub(crate) mod strategy;
 mod timeline;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) mod updates;
+use crate::i18n::{Locale, pick};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use image::{ImageFormat, ImageReader, Limits};
 pub(crate) use messages::PreparedAnalysis;
@@ -80,7 +81,10 @@ pub struct Store {
 }
 
 fn failure(error: impl std::fmt::Display) -> String {
-    format!("Falha no armazenamento local: {error}")
+    format!(
+        "{}: {error}",
+        pick("Local storage failure", "Falha no armazenamento local")
+    )
 }
 pub fn private_directory(path: &Path) -> Result<(), String> {
     fs::create_dir_all(path).map_err(failure)?;
@@ -136,9 +140,14 @@ fn digest(bytes: &[u8]) -> String {
 
 /// Bounded reads also reject symlinks and files changed during the read.
 pub fn read_image(path: &Path) -> Result<Vec<u8>, String> {
-    let metadata = fs::symlink_metadata(path).map_err(|_| "Imagem indisponível.".to_string())?;
+    let metadata = fs::symlink_metadata(path)
+        .map_err(|_| pick("Image unavailable.", "Imagem indisponível.").to_string())?;
     if !metadata.file_type().is_file() || metadata.len() == 0 || metadata.len() > MAX_IMAGE_BYTES {
-        return Err("Selecione um arquivo PNG ou JPEG de até 8 MiB.".into());
+        return Err(pick(
+            "Select a PNG or JPEG file up to 8 MiB.",
+            "Selecione um arquivo PNG ou JPEG de até 8 MiB.",
+        )
+        .into());
     }
 
     let mut bytes = Vec::new();
@@ -149,7 +158,11 @@ pub fn read_image(path: &Path) -> Result<Vec<u8>, String> {
         .map_err(failure)?;
 
     if bytes.len() as u64 != metadata.len() {
-        return Err("A imagem mudou durante a leitura; selecione novamente.".into());
+        return Err(pick(
+            "The image changed while being read; select it again.",
+            "A imagem mudou durante a leitura; selecione novamente.",
+        )
+        .into());
     }
 
     Ok(bytes)
@@ -157,15 +170,26 @@ pub fn read_image(path: &Path) -> Result<Vec<u8>, String> {
 
 fn validate(data: &[u8]) -> Result<(&'static str, u32, u32), String> {
     if data.is_empty() || data.len() as u64 > MAX_IMAGE_BYTES {
-        return Err("Cada imagem deve ter até 8 MiB.".into());
+        return Err(pick(
+            "Each image must be up to 8 MiB.",
+            "Cada imagem deve ter até 8 MiB.",
+        )
+        .into());
     }
 
-    let format =
-        image::guess_format(data).map_err(|_| "Imagem PNG ou JPEG inválida.".to_string())?;
+    let format = image::guess_format(data).map_err(|_| {
+        pick("Invalid PNG or JPEG image.", "Imagem PNG ou JPEG inválida.").to_string()
+    })?;
     let mime = match format {
         ImageFormat::Png => "image/png",
         ImageFormat::Jpeg => "image/jpeg",
-        _ => return Err("Somente PNG e JPEG são aceitos.".into()),
+        _ => {
+            return Err(pick(
+                "Only PNG and JPEG images are accepted.",
+                "Somente PNG e JPEG são aceitos.",
+            )
+            .into());
+        }
     };
 
     let mut limits = Limits::default();
@@ -174,9 +198,13 @@ fn validate(data: &[u8]) -> Result<(&'static str, u32, u32), String> {
     limits.max_alloc = Some(256 * 1024 * 1024);
     let mut reader = ImageReader::with_format(Cursor::new(data), format);
     reader.limits(limits);
-    let image = reader
-        .decode()
-        .map_err(|_| "Imagem inválida ou acima de 4096 pixels por lado.".to_string())?;
+    let image = reader.decode().map_err(|_| {
+        pick(
+            "Invalid image or larger than 4096 pixels per side.",
+            "Imagem inválida ou acima de 4096 pixels por lado.",
+        )
+        .to_string()
+    })?;
 
     Ok((mime, image.width(), image.height()))
 }
@@ -198,8 +226,12 @@ impl Store {
         let version: u32 = connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .map_err(failure)?;
-        if version > 16 {
-            return Err("Este banco foi criado por uma versão mais recente do Coplayer.".into());
+        if version > 17 {
+            return Err(pick(
+                "This database was created by a newer version of Coplayer.",
+                "Este banco foi criado por uma versão mais recente do Coplayer.",
+            )
+            .into());
         }
 
         if version == 0 {
@@ -253,7 +285,11 @@ impl Store {
                 .exists([])
                 .map_err(failure)?
             {
-                return Err("Vínculos inválidos na migração das campanhas.".into());
+                return Err(pick(
+                    "Invalid references during campaign migration.",
+                    "Vínculos inválidos na migração das campanhas.",
+                )
+                .into());
             }
 
             tx.commit().map_err(failure)?;
@@ -332,18 +368,34 @@ impl Store {
             tx.commit().map_err(failure)?;
         }
 
-        connection
-            .execute(
-                "UPDATE chat_analyses SET status='cancelled', detail=?1 WHERE status='pending'",
-                ["Aplicativo encerrado antes da conclusão. A mensagem não foi reenviada."],
-            )
-            .map_err(failure)?;
+        if version < 17 {
+            let tx = connection.transaction().map_err(failure)?;
+            tx.execute_batch(include_str!("locale.sql"))
+                .map_err(failure)?;
+            tx.commit().map_err(failure)?;
+        }
 
         let store = Self {
             connection,
             root: root.to_path_buf(),
             directory,
         };
+
+        if let Ok(Some(saved_locale)) = store.locale() {
+            crate::i18n::set_current(saved_locale);
+        }
+
+        store
+            .connection
+            .execute(
+                "UPDATE chat_analyses SET status='cancelled', detail=?1 WHERE status='pending'",
+                [pick(
+                    "App closed before completion. The message was not resent.",
+                    "Aplicativo encerrado antes da conclusão. A mensagem não foi reenviada.",
+                )],
+            )
+            .map_err(failure)?;
+
         store.recover_files()?;
 
         let staging = root.join("staging");
@@ -365,15 +417,46 @@ impl Store {
         &self.root
     }
 
+    pub fn locale(&self) -> Result<Option<Locale>, String> {
+        let raw: Option<String> = self
+            .connection
+            .query_row(
+                "SELECT locale FROM app_settings WHERE singleton = 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(failure)?
+            .flatten();
+
+        Ok(raw.as_deref().and_then(Locale::from_str_code))
+    }
+
+    pub fn set_locale(&mut self, locale: Locale) -> Result<(), String> {
+        self.connection
+            .execute(
+                "INSERT INTO app_settings (singleton, locale) VALUES (1, ?1)
+                 ON CONFLICT(singleton) DO UPDATE SET locale = excluded.locale",
+                [locale.as_str()],
+            )
+            .map_err(failure)?;
+
+        Ok(())
+    }
+
     fn path(&self, id: &str, mime: &str) -> Result<PathBuf, String> {
         if !valid_id(id) {
-            return Err("Identificador de anexo inválido.".into());
+            return Err(pick("Invalid attachment ID.", "Identificador de anexo inválido.").into());
         }
 
         let extension = match mime {
             "image/png" => "png",
             "image/jpeg" => "jpg",
-            _ => return Err("Formato de anexo inválido.".into()),
+            _ => {
+                return Err(
+                    pick("Invalid attachment format.", "Formato de anexo inválido.").into(),
+                );
+            }
         };
 
         Ok(self.directory.join(format!("{id}.{extension}")))
@@ -453,7 +536,11 @@ impl Store {
     fn verified_bytes(&self, attachment: &Attachment, expected: &str) -> Result<Vec<u8>, String> {
         let bytes = read_image(&self.path(&attachment.id, &attachment.mime)?)?;
         if bytes.len() as u64 != attachment.bytes || digest(&bytes) != expected {
-            return Err("O arquivo do anexo foi alterado; remova e importe novamente.".into());
+            return Err(pick(
+                "The attachment file changed; remove and import it again.",
+                "O arquivo do anexo foi alterado; remova e importe novamente.",
+            )
+            .into());
         }
         Ok(bytes)
     }
@@ -491,7 +578,7 @@ impl Store {
     ) -> Result<Attachment, String> {
         let target = self.selected_draft()?;
         if target.campaign_id != campaign {
-            return Err("A campanha ativa mudou.".into());
+            return Err(pick("The active campaign changed.", "A campanha ativa mudou.").into());
         }
 
         self.check_scope(campaign)?;
@@ -504,7 +591,7 @@ impl Store {
             None,
         )?
         .pop()
-        .ok_or_else(|| "Captura indisponível.".into())
+        .ok_or_else(|| pick("Capture unavailable.", "Captura indisponível.").into())
     }
 
     fn add_scoped(
@@ -530,7 +617,11 @@ impl Store {
         };
 
         if existing.len() + pending.len() > MAX_ATTACHMENTS {
-            return Err("São permitidos até 4 anexos; remova um antes de continuar.".into());
+            return Err(pick(
+                "Up to 4 attachments are allowed; remove one before continuing.",
+                "São permitidos até 4 anexos; remova um antes de continuar.",
+            )
+            .into());
         }
 
         let mut total: u64 = existing.iter().map(|(item, _)| item.bytes).sum();
@@ -538,7 +629,11 @@ impl Store {
         for item in pending {
             total = total.saturating_add(item.data.len() as u64);
             if total > MAX_TOTAL_BYTES {
-                return Err("Os anexos devem somar no máximo 24 MiB.".into());
+                return Err(pick(
+                    "Attachments must total at most 24 MiB.",
+                    "Os anexos devem somar no máximo 24 MiB.",
+                )
+                .into());
             }
             let (mime, width, height) = validate(&item.data)?;
             let attachment = Attachment {
@@ -619,9 +714,18 @@ impl Store {
             )
             .optional()
             .map_err(failure)?;
-        let (owner, mime) = found.ok_or("Anexo não encontrado nesta coleção.")?;
+        let (owner, mime) = found.ok_or_else(|| {
+            pick(
+                "Attachment not found in this collection.",
+                "Anexo não encontrado nesta coleção.",
+            )
+        })?;
         if source.is_some_and(|source| owner != source.value()) {
-            return Err("Anexo não encontrado nesta coleção.".into());
+            return Err(pick(
+                "Attachment not found in this collection.",
+                "Anexo não encontrado nesta coleção.",
+            )
+            .into());
         }
 
         let path = self.path(id, &mime)?;
@@ -632,24 +736,31 @@ impl Store {
         match fs::remove_file(path) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(_) => {
-                Err("Anexo desativado; a limpeza do arquivo será repetida ao reiniciar.".into())
-            }
+            Err(_) => Err(pick(
+                "Attachment removed; file cleanup will retry on restart.",
+                "Anexo desativado; a limpeza do arquivo será repetida ao reiniciar.",
+            )
+            .into()),
         }
     }
 
     pub fn resolve(&self, source: Source, ids: &[String]) -> Result<Vec<PathBuf>, String> {
         if ids.len() > MAX_ATTACHMENTS || ids.iter().collect::<HashSet<_>>().len() != ids.len() {
-            return Err("Lista de anexos inválida.".into());
+            return Err(pick("Invalid attachment list.", "Lista de anexos inválida.").into());
         }
 
         let rows = self.rows(source)?;
         ids.iter()
             .map(|id| {
-                let (item, hash) = rows
-                    .iter()
-                    .find(|(item, _)| &item.id == id)
-                    .ok_or("Anexo indisponível nesta coleção.")?;
+                let (item, hash) =
+                    rows.iter()
+                        .find(|(item, _)| &item.id == id)
+                        .ok_or_else(|| {
+                            pick(
+                                "Attachment unavailable in this collection.",
+                                "Anexo indisponível nesta coleção.",
+                            )
+                        })?;
                 self.verified_bytes(item, hash)?;
                 self.path(id, &item.mime)
             })

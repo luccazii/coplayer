@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { onMounted, onUnmounted, ref } from "vue";
+import { useI18n } from "../../i18n";
 import { dragIcon, openPanelWithCapture } from "../../lib/platform";
 
+const { t } = useI18n();
 const error = ref("");
 const capturing = ref(false);
 let unlisten: UnlistenFn | undefined;
@@ -56,15 +58,15 @@ async function run(action: () => Promise<void>) {
 <template>
   <button
     type="button"
-    aria-label="Capturar tela e abrir overlay do Coplayer"
-    :title="error || 'Coplayer · Clique para capturar e abrir ou arraste para mover'"
+    :aria-label="t('overlay.floatingIcon.aria')"
+    :title="error || t('overlay.floatingIcon.title')"
     @pointerdown="press"
     @pointermove="move"
     @lostpointercapture="origin = undefined"
     @click="($event.detail === 0 || !dragged) && run(openPanelWithCapture)"
   >
     <img src="/coplayer-floating.png" alt="" width="38" height="38" draggable="false" />
-    <span v-if="capturing" role="status" aria-label="Captura via MCP">●</span>
+    <span v-if="capturing" role="status" :aria-label="t('overlay.floatingIcon.mcpStatusAria')">●</span>
     <span v-else-if="error" role="alert">!</span>
   </button>
 </template>

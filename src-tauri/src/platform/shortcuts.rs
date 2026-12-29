@@ -6,10 +6,14 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 #[cfg(target_os = "macos")]
-pub(super) const PANEL_SHORTCUT_LABEL: &str = "⌘⇧Espaço";
+pub(super) fn panel_shortcut_label() -> &'static str {
+    crate::i18n::pick("⌘⇧Space", "⌘⇧Espaço")
+}
 
 #[cfg(target_os = "windows")]
-pub(super) const PANEL_SHORTCUT_LABEL: &str = "Ctrl+Shift+Espaço";
+pub(super) fn panel_shortcut_label() -> &'static str {
+    crate::i18n::pick("Ctrl+Shift+Space", "Ctrl+Shift+Espaço")
+}
 
 fn default_modifiers() -> Modifiers {
     #[cfg(target_os = "macos")]
@@ -62,7 +66,7 @@ pub(super) fn register(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>
         .global_shortcut()
         .register(panel)
         .err()
-        .map(|error| format!("{PANEL_SHORTCUT_LABEL}: {error}"));
+        .map(|error| format!("{}: {error}", panel_shortcut_label()));
     *state
         .panel_shortcut_error
         .lock()
@@ -104,8 +108,14 @@ pub(super) fn register(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>
             }
             Err(error) => {
                 let fallback = format_shortcut(default_capture);
-                let mut message =
-                    format!("Atalho personalizado salvo inválido ({error}); usando {fallback}.");
+                let mut message = match crate::i18n::current() {
+                    crate::i18n::Locale::En => {
+                        format!("Saved custom shortcut is invalid ({error}); using {fallback}.")
+                    }
+                    crate::i18n::Locale::PtBr => {
+                        format!("Atalho personalizado salvo inválido ({error}); usando {fallback}.")
+                    }
+                };
                 if let Err(default_error) = app.global_shortcut().register(default_capture) {
                     message = format!("{message} {fallback}: {default_error}");
                 }
@@ -169,18 +179,26 @@ pub(super) fn set_capture_shortcut(
         }
 
         if let Err(error) = app.global_shortcut().register(shortcut) {
-            let mut message = format!(
-                "Não foi possível registrar {}: {error}",
-                format_shortcut(shortcut)
-            );
+            let formatted = format_shortcut(shortcut);
+            let mut message = match crate::i18n::current() {
+                crate::i18n::Locale::En => format!("Could not register {formatted}: {error}"),
+                crate::i18n::Locale::PtBr => {
+                    format!("Não foi possível registrar {formatted}: {error}")
+                }
+            };
             let mut active_shortcut_lost = previous == shortcut;
             if previous != shortcut
                 && let Err(rollback_error) = app.global_shortcut().register(previous)
             {
-                message = format!(
-                    "{message}. Também não foi possível restaurar {}: {rollback_error}",
-                    format_shortcut(previous)
-                );
+                let prev_formatted = format_shortcut(previous);
+                message = match crate::i18n::current() {
+                    crate::i18n::Locale::En => format!(
+                        "{message}. Could not restore {prev_formatted} either: {rollback_error}"
+                    ),
+                    crate::i18n::Locale::PtBr => format!(
+                        "{message}. Também não foi possível restaurar {prev_formatted}: {rollback_error}"
+                    ),
+                };
                 *state.capture_shortcut.lock().map_err(|e| e.to_string())? = None;
                 active_shortcut_lost = true;
             }
@@ -226,14 +244,22 @@ fn register_capture_with_fallback(
         let fallback = format_shortcut(default_capture);
         let label = format_shortcut(shortcut);
         if let Err(fallback_error) = app.global_shortcut().register(default_capture) {
-            return Err(format!(
-                "Não foi possível usar {label}: {error}. Também não foi possível usar {fallback}: {fallback_error}."
-            ));
+            return Err(match crate::i18n::current() {
+                crate::i18n::Locale::En => format!(
+                    "Could not use {label}: {error}. Could not use {fallback} either: {fallback_error}."
+                ),
+                crate::i18n::Locale::PtBr => format!(
+                    "Não foi possível usar {label}: {error}. Também não foi possível usar {fallback}: {fallback_error}."
+                ),
+            });
         }
 
-        return Err(format!(
-            "Não foi possível usar {label}: {error}. Usando {fallback}."
-        ));
+        return Err(match crate::i18n::current() {
+            crate::i18n::Locale::En => format!("Could not use {label}: {error}. Using {fallback}."),
+            crate::i18n::Locale::PtBr => {
+                format!("Não foi possível usar {label}: {error}. Usando {fallback}.")
+            }
+        });
     }
 
     Ok(())
@@ -250,15 +276,25 @@ fn persist_capture_shortcut(app: &AppHandle, shortcut: Option<&str>) -> Result<(
 fn parse_capture_shortcut(raw: &str) -> Result<Shortcut, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return Err("Atalho vazio.".into());
+        return Err(crate::i18n::pick("Empty shortcut.", "Atalho vazio.").into());
     }
 
-    Shortcut::from_str(trimmed).map_err(|_| "Combinação de teclas não reconhecida.".into())
+    Shortcut::from_str(trimmed).map_err(|_| {
+        crate::i18n::pick(
+            "Unrecognized key combination.",
+            "Combinação de teclas não reconhecida.",
+        )
+        .into()
+    })
 }
 
 fn validate_capture_shortcut(shortcut: Shortcut, panel: Shortcut) -> Result<(), String> {
     if shortcut == panel {
-        return Err("Esse atalho já abre o painel do Coplayer. Escolha outra combinação.".into());
+        return Err(crate::i18n::pick(
+            "That shortcut already opens the Coplayer panel. Choose another combination.",
+            "Esse atalho já abre o painel do Coplayer. Escolha outra combinação.",
+        )
+        .into());
     }
 
     let primary = Modifiers::CONTROL | Modifiers::ALT | Modifiers::SUPER;
@@ -271,12 +307,18 @@ fn validate_capture_shortcut(shortcut: Shortcut, panel: Shortcut) -> Result<(), 
 
 #[cfg(target_os = "macos")]
 fn primary_modifier_hint() -> &'static str {
-    "Use ⌘, ⌃ ou ⌥ junto com uma tecla para capturar."
+    crate::i18n::pick(
+        "Use ⌘, ⌃, or ⌥ together with a key to capture.",
+        "Use ⌘, ⌃ ou ⌥ junto com uma tecla para capturar.",
+    )
 }
 
 #[cfg(target_os = "windows")]
 fn primary_modifier_hint() -> &'static str {
-    "Use Ctrl, Alt ou a tecla Windows junto com uma tecla para capturar."
+    crate::i18n::pick(
+        "Use Ctrl, Alt, or the Windows key together with a key to capture.",
+        "Use Ctrl, Alt ou a tecla Windows junto com uma tecla para capturar.",
+    )
 }
 
 fn format_shortcut(shortcut: Shortcut) -> String {
@@ -334,7 +376,7 @@ fn key_label(code: Code) -> String {
     }
 
     let label = match raw.as_str() {
-        "Space" => "Espaço",
+        "Space" => crate::i18n::pick("Space", "Espaço"),
         "PrintScreen" => "Print Screen",
         "Escape" => "Esc",
         "ArrowUp" => "↑",

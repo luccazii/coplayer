@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import { useI18n } from "../../i18n";
 import type { Campaign, CampaignMemoryView, Configuration } from "../../lib/campaigns";
 import type {
   ActiveProviderKind,
@@ -34,6 +35,7 @@ const emit = defineEmits<{
   openMemory: [];
   editConfiguration: [];
 }>();
+const { t } = useI18n();
 
 const gameSubtitle = computed(() => {
   const title = props.activeCampaign?.game.displayName ?? "";
@@ -60,28 +62,30 @@ const providerAuthenticated = computed(() =>
   isOpenCode.value ? !!props.opencodeGo?.authenticated : !!props.provider?.authenticated,
 );
 const providerTooltip = computed(() => {
-  if (isOpenCode.value) return props.opencodeGo?.message || "Configurar OpenCode Go (⚙)";
+  if (isOpenCode.value) {
+    return props.opencodeGo?.message || t("overlay.panel.campaign.configureOpencodeTooltip");
+  }
 
-  return props.provider?.message || "Configurar assinatura ChatGPT (⚙)";
+  return props.provider?.message || t("overlay.panel.campaign.connectChatgptTooltip");
 });
 const providerLabel = computed(() => {
   if (isOpenCode.value) {
-    if (providerStarting.value) return "Carregando…";
+    if (providerStarting.value) return t("common.loading");
 
-    if (providerFailed.value) return "Falha ao conectar";
+    if (providerFailed.value) return t("overlay.panel.campaign.providerFailed");
 
     if (providerAuthenticated.value) return props.activeModelName;
 
-    return "Configurar OpenCode Go";
+    return t("overlay.panel.campaign.configureOpencode");
   }
 
-  if (providerStarting.value) return "Conectando…";
+  if (providerStarting.value) return t("common.connecting");
 
-  if (providerFailed.value) return "Falha ao conectar";
+  if (providerFailed.value) return t("overlay.panel.campaign.providerFailed");
 
   if (providerAuthenticated.value) return props.activeModelName;
 
-  return "Conectar assinatura";
+  return t("overlay.panel.campaign.connectSubscription");
 });
 const hasAnyFacts = computed(() => {
   const s = summary.value;
@@ -113,13 +117,13 @@ function formatIndex(index: number): string {
   <aside
     v-if="open"
     class="glass-panel right-panel"
-    aria-label="Campanha ativa"
+    :aria-label="t('overlay.panel.campaign.aria')"
   >
     <button
       type="button"
       class="edge-key edge-left"
-      aria-label="Recolher Campanha (F2)"
-      title="Alternar Campanha (F2)"
+      :aria-label="t('overlay.panel.campaign.collapseAria')"
+      :title="t('overlay.panel.campaign.toggleTitle')"
       @click="open = false"
     >
       <span>F2</span>
@@ -136,7 +140,7 @@ function formatIndex(index: number): string {
           @click="toggleCampaignMenu"
         >
           <span class="campaign-dot" aria-hidden="true"></span>
-          <span class="campaign-name">{{ activeCampaign?.name ?? "Criar campanha" }}</span>
+          <span class="campaign-name">{{ activeCampaign?.name ?? t("overlay.panel.campaign.createPrompt") }}</span>
           <OverlayIcons name="chevron" :size="14" class="chevron-icon" />
         </button>
         <span class="game-subtitle">
@@ -147,8 +151,8 @@ function formatIndex(index: number): string {
       <button
         type="button"
         class="icon-action"
-        aria-label="Configurações do overlay"
-        title="Configurações (assinatura, captura e provas)"
+        :aria-label="t('overlay.panel.campaign.settingsAria')"
+        :title="t('overlay.panel.campaign.settingsTitle')"
         @click="emit('openSettings')"
       >
         <OverlayIcons name="gear" :size="16" />
@@ -159,7 +163,7 @@ function formatIndex(index: number): string {
       v-if="menuOpen"
       class="campaign-dropdown"
       role="region"
-      aria-label="Selecionar campanha"
+      :aria-label="t('overlay.panel.campaign.selectAria')"
     >
       <ul class="campaign-options" role="list">
         <li v-for="item in campaigns" :key="item.id">
@@ -180,31 +184,35 @@ function formatIndex(index: number): string {
         @click="emit('createCampaign')"
       >
         <OverlayIcons name="plus" :size="14" />
-        <span>Nova campanha</span>
+        <span>{{ t("overlay.panel.campaign.newCampaign") }}</span>
       </button>
     </div>
 
     <div v-if="configuration" class="config-body">
       <div v-if="activeCampaign?.game.dlcPolicy !== 'unsupported'" class="config-block">
-        <p class="section-label">DLCS ATIVAS</p>
+        <p class="section-label">{{ t("overlay.panel.campaign.activeDlcs") }}</p>
         <ol v-if="configuration.activeDlcs.length" class="dlc-items">
           <li v-for="(dlc, index) in configuration.activeDlcs" :key="dlc">
             <span class="dlc-idx">{{ formatIndex(index) }}</span>
             <span class="dlc-text">{{ dlc }}</span>
           </li>
         </ol>
-        <p v-else-if="configuration.noDlcsConfirmed" class="config-muted">Sem DLCs · confirmação explícita</p>
-        <p v-else class="config-muted">DLCs não informadas</p>
+        <p v-else-if="configuration.noDlcsConfirmed" class="config-muted">
+          {{ t("overlay.panel.campaign.noDlcsConfirmed") }}
+        </p>
+        <p v-else class="config-muted">{{ t("overlay.panel.campaign.noDlcs") }}</p>
       </div>
 
       <p v-if="configuration.gameVersion || configuration.activeDlcs.length || configuration.dlcsConfirmed" class="origin-note">
-        Origem: informada pelo jogador
+        {{ t("overlay.panel.campaign.originPlayer") }}
       </p>
 
       <div class="memory-compact">
         <div class="memory-compact-head">
-          <p class="section-label">MEMÓRIA DA CAMPANHA</p>
-          <span v-if="pendingCount" class="pending-pill">{{ pendingCount }} pendente(s)</span>
+          <p class="section-label">{{ t("overlay.panel.campaign.memoryHeading") }}</p>
+          <span v-if="pendingCount" class="pending-pill">
+            {{ t("overlay.panel.campaign.pendingCount", { count: pendingCount }) }}
+          </span>
         </div>
 
         <template v-if="hasAnyFacts && summary">
@@ -214,12 +222,12 @@ function formatIndex(index: number): string {
           </p>
 
           <div v-if="summary.mainObjective" class="memory-sub">
-            <span class="memory-sub-label">Objetivo principal</span>
+            <span class="memory-sub-label">{{ t("overlay.panel.campaign.mainObjective") }}</span>
             <p class="memory-line">{{ summary.mainObjective.displayValue }}</p>
           </div>
 
           <div v-if="summary.priorities.length" class="memory-sub">
-            <span class="memory-sub-label">Prioridades</span>
+            <span class="memory-sub-label">{{ t("overlay.panel.campaign.priorities") }}</span>
             <ol class="dlc-items">
               <li v-for="(prio, idx) in summary.priorities" :key="prio">
                 <span class="dlc-idx">{{ formatIndex(idx) }}</span>
@@ -229,20 +237,24 @@ function formatIndex(index: number): string {
           </div>
 
           <div v-if="compactIndicators.length" class="memory-sub">
-            <span class="memory-sub-label">Situação conhecida</span>
+            <span class="memory-sub-label">{{ t("overlay.panel.campaign.knownSituation") }}</span>
             <ul class="indicator-list">
               <li v-for="ind in compactIndicators" :key="ind.id" class="indicator-row">
                 <span class="ind-label">{{ ind.label }}</span>
                 <span class="ind-val">
                   {{ ind.displayValue }}
-                  <span v-if="ind.provenance.sourceKind === 'correction'" class="ind-tag">corrigido</span>
-                  <span v-else-if="ind.provenance.needsReevaluation" class="ind-tag warn">reavaliar</span>
+                  <span v-if="ind.provenance.sourceKind === 'correction'" class="ind-tag">
+                    {{ t("overlay.panel.campaign.tagCorrected") }}
+                  </span>
+                  <span v-else-if="ind.provenance.needsReevaluation" class="ind-tag warn">
+                    {{ t("overlay.panel.campaign.tagReevaluate") }}
+                  </span>
                 </span>
               </li>
             </ul>
           </div>
         </template>
-        <p v-else class="config-muted">Nenhum fato confirmado ainda.</p>
+        <p v-else class="config-muted">{{ t("overlay.panel.campaign.noFacts") }}</p>
 
         <div class="memory-actions">
           <button
@@ -251,7 +263,7 @@ function formatIndex(index: number): string {
             :disabled="busy || !desktop"
             @click="emit('openMemory')"
           >
-            Ver memória completa
+            {{ t("overlay.panel.campaign.viewMemory") }}
           </button>
           <button
             type="button"
@@ -259,21 +271,21 @@ function formatIndex(index: number): string {
             :disabled="busy || !desktop"
             @click="emit('editConfiguration')"
           >
-            Versão / DLCs
+            {{ t("overlay.panel.campaign.versionDlcs") }}
           </button>
         </div>
       </div>
     </div>
     <div v-else class="config-body">
-      <p v-if="desktop" class="config-muted">Escolha um jogo e crie sua primeira campanha.</p>
-      <p v-else class="config-muted">Conecte no aplicativo desktop para carregar campanhas locais.</p>
+      <p v-if="desktop" class="config-muted">{{ t("overlay.panel.campaign.firstCampaignHint") }}</p>
+      <p v-else class="config-muted">{{ t("overlay.panel.campaign.webHint") }}</p>
       <button
         v-if="desktop"
         type="button"
         class="mini-primary full-btn"
         @click="emit('createCampaign')"
       >
-        Nova campanha
+        {{ t("overlay.panel.campaign.newCampaign") }}
       </button>
     </div>
 
@@ -308,8 +320,8 @@ function formatIndex(index: number): string {
     v-else
     type="button"
     class="collapsed-tab tab-right"
-    aria-label="Abrir Campanha (F2)"
-    title="Abrir Campanha (F2)"
+    :aria-label="t('overlay.panel.campaign.openAria')"
+    :title="t('overlay.panel.campaign.openAria')"
     @click="open = true"
   >
     <span>F2</span>

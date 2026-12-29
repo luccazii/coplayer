@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import { useI18n } from "../../i18n";
 import {
   opencodeGoClearKey,
   opencodeGoRefreshModels,
@@ -30,6 +31,7 @@ const emit = defineEmits<{
   "update:model": [value: string];
   refreshProvider: [];
 }>();
+const { t } = useI18n();
 
 const loginLink = ref<HTMLTextAreaElement | null>(null);
 const copyNotice = ref("");
@@ -51,33 +53,33 @@ const pillFailed = computed(() => (isOpenCode.value ? openCodeFailed.value : fai
 
 const connectionLabel = computed(() => {
   if (isOpenCode.value) {
-    if (openCodeLoading.value) return "Carregando…";
+    if (openCodeLoading.value) return t("common.loading");
 
-    if (openCodeFailed.value) return "Falha na conexão";
+    if (openCodeFailed.value) return t("provider.state.failed");
 
-    if (openCodeOnline.value) return "Conectado";
+    if (openCodeOnline.value) return t("provider.state.connectedMasc");
 
-    return "Não configurado";
+    return t("provider.state.unconfigured");
   }
 
-  if (starting.value) return "Conectando…";
+  if (starting.value) return t("common.connecting");
 
-  if (failed.value) return "Falha na conexão";
+  if (failed.value) return t("provider.state.failed");
 
-  if (props.provider?.authenticated) return "Conectada";
+  if (props.provider?.authenticated) return t("provider.state.connectedFem");
 
-  return "Desconectada";
+  return t("provider.state.disconnected");
 });
 
 const keySourceLabel = computed(() => {
   const source = props.opencodeGo?.keySource ?? "none";
-  if (source === "env") return "Chave via OPENCODE_API_KEY";
+  if (source === "env") return t("settings.subscription.keySource.env");
 
-  if (source === "keychain") return "Chave salva no Keychain";
+  if (source === "keychain") return t("settings.subscription.keySource.keychain");
 
-  if (source === "file") return "Chave salva neste dispositivo";
+  if (source === "file") return t("settings.subscription.keySource.file");
 
-  return "Chave não configurada";
+  return t("settings.subscription.keySource.none");
 });
 
 const canClearSavedKey = computed(() => {
@@ -122,7 +124,7 @@ function saveOpenCodeKey() {
     await opencodeGoSaveKey(trimmed);
     apiKeyInput.value = "";
     emit("refreshProvider");
-    opencodeNotice.value = "Chave do OpenCode Go salva e modelos atualizados.";
+    opencodeNotice.value = t("settings.subscription.opencodeSaved");
   });
 }
 
@@ -138,7 +140,7 @@ function clearOpenCodeKey() {
   return props.run(async () => {
     await opencodeGoClearKey();
     emit("refreshProvider");
-    opencodeNotice.value = "Chave do OpenCode Go removida deste dispositivo.";
+    opencodeNotice.value = t("settings.subscription.opencodeRemoved");
   });
 }
 
@@ -154,11 +156,11 @@ async function copyLoginLink() {
 
   try {
     await navigator.clipboard.writeText(url);
-    copyNotice.value = "Link copiado. Cole no navegador deste dispositivo para concluir o login.";
+    copyNotice.value = t("onboarding.auth.linkCopied");
   } catch {
     loginLink.value?.focus();
     loginLink.value?.select();
-    copyNotice.value = "Link selecionado. Use Ctrl+C ou ⌘C e cole no navegador.";
+    copyNotice.value = t("onboarding.auth.linkSelected");
   }
 }
 </script>
@@ -166,13 +168,13 @@ async function copyLoginLink() {
 <template>
   <section class="settings-card" aria-labelledby="settings-auth-title">
     <div class="card-head">
-      <h2 id="settings-auth-title">Provedor de IA</h2>
+      <h2 id="settings-auth-title">{{ t("settings.subscription.title") }}</h2>
       <span class="pill" :class="{ online: pillOnline, connecting: pillConnecting, failed: pillFailed }">
         {{ connectionLabel }}
       </span>
     </div>
 
-    <div class="provider-switcher" role="group" aria-label="Selecionar provedor de IA">
+    <div class="provider-switcher" role="group" :aria-label="t('settings.subscription.switcherAria')">
       <button
         type="button"
         class="switcher-btn"
@@ -181,7 +183,7 @@ async function copyLoginLink() {
         :disabled="busy || providerBusy || !desktop"
         @click="switchProvider('chatgpt')"
       >
-        Assinatura ChatGPT
+        {{ t("settings.subscription.chatgpt") }}
       </button>
       <button
         type="button"
@@ -191,12 +193,12 @@ async function copyLoginLink() {
         :disabled="busy || providerBusy || !desktop"
         @click="switchProvider('opencode_go')"
       >
-        OpenCode Go
+        {{ t("settings.subscription.opencode") }}
       </button>
     </div>
 
     <template v-if="!isOpenCode">
-      <p class="muted" role="status">{{ provider?.message ?? "Consultando conexão…" }}</p>
+      <p class="muted" role="status">{{ provider?.message ?? t("settings.subscription.checking") }}</p>
 
       <div v-if="desktop" class="action-row">
         <button
@@ -206,7 +208,7 @@ async function copyLoginLink() {
           :disabled="busy || starting"
           @click="runProviderAction(providerStart)"
         >
-          {{ starting ? "Conectando…" : "Iniciar conexão" }}
+          {{ starting ? t("common.connecting") : t("settings.subscription.startConnection") }}
         </button>
         <button
           v-if="ready && !provider?.loginPending"
@@ -215,7 +217,7 @@ async function copyLoginLink() {
           :disabled="busy || provider?.busy"
           @click="runProviderAction(providerLogin)"
         >
-          {{ provider?.authenticated ? "Reconectar assinatura" : "Conectar assinatura ChatGPT" }}
+          {{ provider?.authenticated ? t("settings.subscription.reconnect") : t("settings.subscription.connect") }}
         </button>
         <button
           v-if="provider?.loginPending"
@@ -224,7 +226,7 @@ async function copyLoginLink() {
           :disabled="busy"
           @click="runProviderAction(providerCancelLogin)"
         >
-          Cancelar login
+          {{ t("onboarding.auth.chatgpt.cancelLogin") }}
         </button>
         <button
           v-if="ready || starting"
@@ -233,12 +235,12 @@ async function copyLoginLink() {
           :disabled="provider?.busy && !providerActive"
           @click="runProviderAction(providerStop)"
         >
-          Encerrar runtime
+          {{ t("settings.subscription.stopRuntime") }}
         </button>
       </div>
 
       <div v-if="provider?.loginPending && provider.loginUrl" class="login-link-box">
-        <label for="ov-login-url">Link de login manual</label>
+        <label for="ov-login-url">{{ t("onboarding.auth.chatgpt.manualLinkLabel") }}</label>
         <textarea
           id="ov-login-url"
           ref="loginLink"
@@ -248,21 +250,23 @@ async function copyLoginLink() {
           spellcheck="false"
           @focus="loginLink?.select()"
         ></textarea>
-        <button type="button" class="secondary-btn" @click="copyLoginLink">Copiar link</button>
+        <button type="button" class="secondary-btn" @click="copyLoginLink">
+          {{ t("settings.subscription.copyLink") }}
+        </button>
         <p class="muted" role="status">
-          {{ copyNotice || "Se o navegador não abrir automaticamente, copie o link e cole no navegador." }}
+          {{ copyNotice || t("onboarding.auth.chatgpt.manualLinkHint") }}
         </p>
       </div>
 
       <template v-if="ready && provider?.authenticated">
-        <label for="ov-chat-model">Modelo visual</label>
+        <label for="ov-chat-model">{{ t("settings.subscription.visualModel") }}</label>
         <select
           id="ov-chat-model"
           :value="model"
           :disabled="busy || provider.busy"
           @change="selectModel"
         >
-          <option value="" disabled>Nenhum modelo visual disponível</option>
+          <option value="" disabled>{{ t("settings.subscription.noVisualModel") }}</option>
           <option v-for="option in provider.models" :key="option.id" :value="option.id">
             {{ option.name }}
           </option>
@@ -270,17 +274,17 @@ async function copyLoginLink() {
       </template>
 
       <p class="muted">
-        Runtime {{ provider?.runtimeVersion ?? "0.180.0" }} · credenciais isoladas · sem troca silenciosa para API paga.
+        {{ t("settings.subscription.chatgptFootnote", { version: provider?.runtimeVersion ?? "0.180.0" }) }}
       </p>
     </template>
 
     <template v-else>
       <p class="muted" role="status">
-        {{ opencodeGo?.message ?? "Consultando OpenCode Go…" }}
+        {{ opencodeGo?.message ?? t("settings.subscription.checkingOpencode") }}
       </p>
 
       <div class="key-head">
-        <label for="ov-opencode-key">Chave da assinatura OpenCode Go</label>
+        <label for="ov-opencode-key">{{ t("onboarding.auth.opencode.keyLabel") }}</label>
         <span class="key-source">{{ keySourceLabel }}</span>
       </div>
       <input
@@ -300,7 +304,7 @@ async function copyLoginLink() {
           :disabled="busy || providerBusy || !apiKeyInput.trim()"
           @click="saveOpenCodeKey"
         >
-          Salvar e validar
+          {{ t("onboarding.auth.opencode.saveAndValidate") }}
         </button>
         <button
           type="button"
@@ -308,7 +312,7 @@ async function copyLoginLink() {
           :disabled="busy || providerBusy || !opencodeGo?.keyConfigured"
           @click="refreshOpenCodeModels"
         >
-          Atualizar modelos
+          {{ t("onboarding.auth.opencode.refreshModels") }}
         </button>
         <button
           v-if="canClearSavedKey"
@@ -317,21 +321,21 @@ async function copyLoginLink() {
           :disabled="busy || providerBusy"
           @click="clearOpenCodeKey"
         >
-          Remover chave
+          {{ t("onboarding.auth.opencode.removeKey") }}
         </button>
       </div>
 
       <p v-if="opencodeNotice" role="status" class="muted">{{ opencodeNotice }}</p>
 
       <template v-if="openCodeOnline && opencodeGo?.models.length">
-        <label for="ov-opencode-model">Modelo visual</label>
+        <label for="ov-opencode-model">{{ t("settings.subscription.visualModel") }}</label>
         <select
           id="ov-opencode-model"
           :value="model"
           :disabled="busy || providerBusy"
           @change="selectModel"
         >
-          <option value="" disabled>Nenhum modelo visual disponível</option>
+          <option value="" disabled>{{ t("settings.subscription.noVisualModel") }}</option>
           <option v-for="option in opencodeGo.models" :key="option.id" :value="option.id">
             {{ option.name }}
           </option>
@@ -339,7 +343,7 @@ async function copyLoginLink() {
       </template>
 
       <p class="muted">
-        Conexão HTTPS direta · apenas modelos com visão · sem ativar consumo pago extra automaticamente.
+        {{ t("settings.subscription.opencodeFootnote") }}
       </p>
     </template>
   </section>

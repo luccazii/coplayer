@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from "vue";
+import { useI18n } from "../../i18n";
 import { prefersReducedMotion, type OnboardingProviderId } from "../../lib/onboarding";
 import {
   opencodeGoClearKey,
@@ -28,6 +29,7 @@ const emit = defineEmits<{
   next: [];
   refreshProvider: [];
 }>();
+const { t } = useI18n();
 
 const busy = ref(false);
 const actionError = ref("");
@@ -42,24 +44,22 @@ const isFailed = computed(() => props.provider?.runtime === "failed");
 const isReady = computed(() => props.provider?.runtime === "ready");
 const isLoginPending = computed(() => Boolean(props.provider?.loginPending));
 const planLabel = computed(() => props.provider?.plan?.trim() ?? "");
-const statusMessage = computed(() => props.provider?.message ?? "Consultando runtime local…");
+const statusMessage = computed(() => props.provider?.message ?? t("onboarding.auth.checkingRuntime"));
 
 const openCodeLoading = computed(() => props.opencodeGo?.state === "loading");
 const openCodeFailed = computed(() => props.opencodeGo?.state === "failed");
 const openCodeMessage = computed(
-  () =>
-    props.opencodeGo?.message ??
-    "Informe sua chave oc_sk_ do OpenCode Go para carregar os modelos com visão.",
+  () => props.opencodeGo?.message ?? t("onboarding.auth.opencode.defaultMessage"),
 );
 const keySourceLabel = computed(() => {
   const source = props.opencodeGo?.keySource ?? "none";
-  if (source === "env") return "Chave via OPENCODE_API_KEY";
+  if (source === "env") return t("settings.subscription.keySource.env");
 
-  if (source === "keychain") return "Chave salva no Keychain";
+  if (source === "keychain") return t("settings.subscription.keySource.keychain");
 
-  if (source === "file") return "Chave salva neste dispositivo";
+  if (source === "file") return t("settings.subscription.keySource.file");
 
-  return "Chave não configurada";
+  return t("settings.subscription.keySource.none");
 });
 const canClearSavedKey = computed(() => {
   const source = props.opencodeGo?.keySource;
@@ -157,11 +157,11 @@ async function copyLoginLink() {
 
   try {
     await navigator.clipboard.writeText(url);
-    copyNotice.value = "Link copiado. Cole no navegador deste dispositivo para concluir o login.";
+    copyNotice.value = t("onboarding.auth.linkCopied");
   } catch {
     loginLink.value?.focus();
     loginLink.value?.select();
-    copyNotice.value = "Link selecionado. Use Ctrl+C ou ⌘C e cole no navegador.";
+    copyNotice.value = t("onboarding.auth.linkSelected");
   }
 }
 </script>
@@ -169,17 +169,15 @@ async function copyLoginLink() {
 <template>
   <section class="auth-step" aria-labelledby="onboarding-auth-title">
     <header class="step-header">
-      <p class="step-kicker">PASSO 3 DE 4</p>
+      <p class="step-kicker">{{ t("onboarding.auth.kicker") }}</p>
       <h1 id="onboarding-auth-title">
-        {{ isOpenCode ? "Conecte sua assinatura OpenCode Go" : "Conecte sua assinatura ChatGPT" }}
+        {{ isOpenCode ? t("onboarding.auth.opencode.title") : t("onboarding.auth.chatgpt.title") }}
       </h1>
       <p v-if="isOpenCode" class="step-lead">
-        Informe sua chave pessoal <code>oc_sk_...</code> da assinatura OpenCode Go. Ela fica salva com
-        segurança neste dispositivo e usa apenas modelos com visão, sem consumo pago extra.
+        {{ t("onboarding.auth.opencode.lead", { prefix: "oc_sk_..." }) }}
       </p>
       <p v-else class="step-lead">
-        A autenticação acontece no navegador oficial e fica isolada neste dispositivo. Sem troca silenciosa
-        para API paga.
+        {{ t("onboarding.auth.chatgpt.lead") }}
       </p>
     </header>
 
@@ -191,10 +189,10 @@ async function copyLoginLink() {
           <OverlayIcons name="check" :size="20" />
         </span>
         <div class="auth-card-body">
-          <h2>OpenCode Go conectado</h2>
+          <h2>{{ t("onboarding.auth.opencode.connectedTitle") }}</h2>
           <p class="auth-plan">{{ openCodeMessage }}</p>
-          <p v-if="autoAdvancing" class="auth-detail">Avançando para a escolha do jogo…</p>
-          <p v-else class="auth-detail">Chave validada e pronta para uso no Coplayer.</p>
+          <p v-if="autoAdvancing" class="auth-detail">{{ t("onboarding.auth.advancing") }}</p>
+          <p v-else class="auth-detail">{{ t("onboarding.auth.opencode.readyDetail") }}</p>
         </div>
         <button
           v-if="canClearSavedKey && !autoAdvancing"
@@ -203,21 +201,21 @@ async function copyLoginLink() {
           :disabled="busy"
           @click="runProviderAction(opencodeGoClearKey)"
         >
-          Remover chave
+          {{ t("onboarding.auth.opencode.removeKey") }}
         </button>
       </div>
 
       <div v-else-if="openCodeLoading" class="auth-card starting" role="status">
         <span class="ob-spinner" aria-hidden="true"></span>
         <div class="auth-card-body">
-          <h2>Validando chave e carregando modelos…</h2>
+          <h2>{{ t("onboarding.auth.opencode.loadingTitle") }}</h2>
           <p class="auth-detail">{{ openCodeMessage }}</p>
         </div>
       </div>
 
       <div v-else class="auth-card opencode-form" :class="{ failed: openCodeFailed }">
         <div class="opencode-head">
-          <label for="ob-opencode-key">Chave da assinatura OpenCode Go</label>
+          <label for="ob-opencode-key">{{ t("onboarding.auth.opencode.keyLabel") }}</label>
           <span class="key-source">{{ keySourceLabel }}</span>
         </div>
 
@@ -240,7 +238,7 @@ async function copyLoginLink() {
             :disabled="busy || !apiKeyInput.trim()"
             @click="saveOpenCodeKey"
           >
-            <span>Salvar e validar</span>
+            <span>{{ t("onboarding.auth.opencode.saveAndValidate") }}</span>
             <OverlayIcons name="arrow-right" :size="15" />
           </button>
           <button
@@ -250,13 +248,13 @@ async function copyLoginLink() {
             :disabled="busy"
             @click="runProviderAction(opencodeGoRefreshModels)"
           >
-            Atualizar modelos
+            {{ t("onboarding.auth.opencode.refreshModels") }}
           </button>
         </div>
       </div>
 
       <p class="auth-footnote">
-        Conexão HTTPS direta · apenas modelos com visão · autenticação obrigatória para avançar.
+        {{ t("onboarding.auth.opencode.footnote") }}
       </p>
     </template>
 
@@ -266,10 +264,12 @@ async function copyLoginLink() {
           <OverlayIcons name="check" :size="20" />
         </span>
         <div class="auth-card-body">
-          <h2>Assinatura conectada</h2>
-          <p v-if="planLabel" class="auth-plan">Plano detectado: {{ planLabel }}</p>
-          <p v-if="autoAdvancing" class="auth-detail">Avançando para a escolha do jogo…</p>
-          <p v-else class="auth-detail">Sessão ativa e pronta para uso no Coplayer.</p>
+          <h2>{{ t("onboarding.auth.chatgpt.connectedTitle") }}</h2>
+          <p v-if="planLabel" class="auth-plan">
+            {{ t("onboarding.auth.chatgpt.planDetected", { plan: planLabel }) }}
+          </p>
+          <p v-if="autoAdvancing" class="auth-detail">{{ t("onboarding.auth.advancing") }}</p>
+          <p v-else class="auth-detail">{{ t("onboarding.auth.chatgpt.readyDetail") }}</p>
         </div>
         <button
           v-if="showReconnect"
@@ -278,14 +278,14 @@ async function copyLoginLink() {
           :disabled="busy || provider?.busy"
           @click="runProviderAction(providerLogin)"
         >
-          Reconectar
+          {{ t("onboarding.auth.chatgpt.reconnect") }}
         </button>
       </div>
 
       <div v-else-if="isStarting" class="auth-card starting" role="status">
         <span class="ob-spinner" aria-hidden="true"></span>
         <div class="auth-card-body">
-          <h2>Preparando runtime local…</h2>
+          <h2>{{ t("onboarding.auth.chatgpt.startingTitle") }}</h2>
           <p class="auth-detail">{{ statusMessage }}</p>
         </div>
       </div>
@@ -294,15 +294,15 @@ async function copyLoginLink() {
         <div class="pending-head">
           <span class="ob-spinner" aria-hidden="true"></span>
           <div class="auth-card-body">
-            <h2>Conclua o login no navegador…</h2>
+            <h2>{{ t("onboarding.auth.chatgpt.pendingTitle") }}</h2>
             <p class="auth-detail">
-              Assim que a assinatura for confirmada, o Coplayer avança automaticamente para o próximo passo.
+              {{ t("onboarding.auth.chatgpt.pendingDetail") }}
             </p>
           </div>
         </div>
 
         <div v-if="provider?.loginUrl" class="login-link-box">
-          <label for="ob-login-url">Link de login manual</label>
+          <label for="ob-login-url">{{ t("onboarding.auth.chatgpt.manualLinkLabel") }}</label>
           <textarea
             id="ob-login-url"
             ref="loginLink"
@@ -315,7 +315,7 @@ async function copyLoginLink() {
           <div class="login-link-actions">
             <button type="button" class="ob-secondary-btn compact" @click="copyLoginLink">
               <OverlayIcons name="copy" :size="14" />
-              <span>Copiar link de login</span>
+              <span>{{ t("onboarding.auth.chatgpt.copyLink") }}</span>
             </button>
             <button
               type="button"
@@ -323,11 +323,11 @@ async function copyLoginLink() {
               :disabled="busy"
               @click="runProviderAction(providerCancelLogin)"
             >
-              Cancelar login
+              {{ t("onboarding.auth.chatgpt.cancelLogin") }}
             </button>
           </div>
           <p class="auth-detail" role="status">
-            {{ copyNotice || "Se o navegador não abrir automaticamente, copie o link acima e cole no navegador." }}
+            {{ copyNotice || t("onboarding.auth.chatgpt.manualLinkHint") }}
           </p>
         </div>
 
@@ -338,16 +338,16 @@ async function copyLoginLink() {
             :disabled="busy"
             @click="runProviderAction(providerCancelLogin)"
           >
-            Cancelar login
+            {{ t("onboarding.auth.chatgpt.cancelLogin") }}
           </button>
         </div>
       </div>
 
       <div v-else-if="isReady" class="auth-card ready">
         <div class="auth-card-body">
-          <h2>Runtime local pronto</h2>
+          <h2>{{ t("onboarding.auth.chatgpt.readyTitle") }}</h2>
           <p class="auth-detail">
-            Clique abaixo para abrir o login da sua assinatura ChatGPT no navegador padrão.
+            {{ t("onboarding.auth.chatgpt.readyLead") }}
           </p>
         </div>
         <button
@@ -357,14 +357,16 @@ async function copyLoginLink() {
           :disabled="busy || provider?.busy"
           @click="runProviderAction(providerLogin)"
         >
-          <span>Conectar assinatura ChatGPT</span>
+          <span>{{ t("onboarding.auth.chatgpt.connectBtn") }}</span>
           <OverlayIcons name="arrow-right" :size="15" />
         </button>
       </div>
 
       <div v-else class="auth-card stopped" :class="{ failed: isFailed }">
         <div class="auth-card-body">
-          <h2>{{ isFailed ? "Falha ao iniciar o runtime" : "Runtime local parado" }}</h2>
+          <h2>
+            {{ isFailed ? t("onboarding.auth.chatgpt.failedTitle") : t("onboarding.auth.chatgpt.stoppedTitle") }}
+          </h2>
           <p class="auth-detail" role="status">{{ statusMessage }}</p>
         </div>
         <button
@@ -374,19 +376,19 @@ async function copyLoginLink() {
           :disabled="busy"
           @click="runProviderAction(providerStart)"
         >
-          <span>Iniciar conexão</span>
+          <span>{{ t("onboarding.auth.chatgpt.startBtn") }}</span>
         </button>
       </div>
 
       <p class="auth-footnote">
-        Runtime {{ provider?.runtimeVersion ?? "0.180.0" }} · autenticação obrigatória para avançar.
+        {{ t("onboarding.auth.chatgpt.footnote", { version: provider?.runtimeVersion ?? "0.180.0" }) }}
       </p>
     </template>
 
     <div class="step-actions">
       <button type="button" class="ob-secondary-btn" :disabled="autoAdvancing" @click="emit('back')">
         <OverlayIcons name="arrow-left" :size="14" />
-        <span>Voltar</span>
+        <span>{{ t("common.back") }}</span>
       </button>
       <button
         type="button"
@@ -394,7 +396,7 @@ async function copyLoginLink() {
         :disabled="!canContinue"
         @click="emit('next')"
       >
-        <span>Continuar</span>
+        <span>{{ t("common.continue") }}</span>
         <OverlayIcons name="arrow-right" :size="15" />
       </button>
     </div>

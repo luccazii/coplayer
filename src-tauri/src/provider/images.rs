@@ -23,8 +23,14 @@ pub async fn provider_import_images(
     state: State<'_, ProviderState>,
 ) -> Result<Vec<ImageAttachment>, String> {
     let files = rfd::AsyncFileDialog::new()
-        .set_title("Selecionar imagens para a prova de assinatura")
-        .add_filter("Imagens", &["png", "jpg", "jpeg"])
+        .set_title(crate::i18n::pick(
+            "Select images for subscription proof",
+            "Selecionar imagens para a prova de assinatura",
+        ))
+        .add_filter(
+            crate::i18n::pick("Images", "Imagens"),
+            &["png", "jpg", "jpeg"],
+        )
         .pick_files()
         .await;
     let Some(files) = files else {
@@ -33,12 +39,20 @@ pub async fn provider_import_images(
 
     let inner = state.inner.lock().await;
     if inner.status.analysis.as_ref().is_some_and(Analysis::active) {
-        return Err("Aguarde o fim da análise para alterar os anexos.".into());
+        return Err(crate::i18n::pick(
+            "Wait for the analysis to finish before changing attachments.",
+            "Aguarde o fim da análise para alterar os anexos.",
+        )
+        .into());
     }
 
     tauri::async_runtime::spawn_blocking(move || {
         if files.len() > storage::MAX_ATTACHMENTS {
-            return Err("São permitidos até 4 anexos.".into());
+            return Err(crate::i18n::pick(
+                "Up to 4 attachments are allowed.",
+                "São permitidos até 4 anexos.",
+            )
+            .into());
         }
 
         let pending = files
@@ -69,7 +83,11 @@ pub async fn provider_remove_image(
 ) -> Result<(), String> {
     let inner = state.inner.lock().await;
     if inner.status.analysis.as_ref().is_some_and(Analysis::active) {
-        return Err("Não é possível remover anexos durante a análise.".into());
+        return Err(crate::i18n::pick(
+            "Cannot remove attachments during analysis.",
+            "Não é possível remover anexos durante a análise.",
+        )
+        .into());
     }
 
     tauri::async_runtime::spawn_blocking(move || {

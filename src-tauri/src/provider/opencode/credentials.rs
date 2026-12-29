@@ -44,7 +44,11 @@ pub fn validate_opencode_key(raw: &str) -> Result<&str, String> {
         || !trimmed.starts_with("oc_sk_")
         || trimmed.len() <= "oc_sk_".len()
     {
-        return Err("Informe uma chave válida do OpenCode Go iniciada por oc_sk_.".into());
+        return Err(crate::i18n::pick(
+            "Enter a valid OpenCode Go key starting with oc_sk_.",
+            "Informe uma chave válida do OpenCode Go iniciada por oc_sk_.",
+        )
+        .into());
     }
 
     Ok(trimmed)
@@ -93,18 +97,30 @@ pub(crate) fn write_key_file(data_dir: &Path, key: &str) -> Result<(), String> {
     }
 
     let mut file = options.open(&tmp_path).map_err(|_| {
-        "Não foi possível salvar a chave do OpenCode Go neste dispositivo.".to_string()
+        crate::i18n::pick(
+            "Could not save the OpenCode Go key on this device.",
+            "Não foi possível salvar a chave do OpenCode Go neste dispositivo.",
+        )
+        .to_string()
     })?;
     file.write_all(key.as_bytes())
         .and_then(|_| file.sync_all())
         .map_err(|_| {
             let _ = fs::remove_file(&tmp_path);
-            "Não foi possível gravar a chave do OpenCode Go neste dispositivo.".to_string()
+            crate::i18n::pick(
+                "Could not write the OpenCode Go key on this device.",
+                "Não foi possível gravar a chave do OpenCode Go neste dispositivo.",
+            )
+            .to_string()
         })?;
 
     fs::rename(&tmp_path, &final_path).map_err(|_| {
         let _ = fs::remove_file(&tmp_path);
-        "Não foi possível finalizar o salvamento da chave do OpenCode Go.".to_string()
+        crate::i18n::pick(
+            "Could not finish saving the OpenCode Go key.",
+            "Não foi possível finalizar o salvamento da chave do OpenCode Go.",
+        )
+        .to_string()
     })?;
 
     Ok(())
@@ -115,7 +131,11 @@ pub(crate) fn remove_key_file(data_dir: &Path) -> Result<(), String> {
     match fs::remove_file(final_path) {
         Ok(()) => Ok(()),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(_) => Err("Não foi possível remover o arquivo da chave do OpenCode Go.".into()),
+        Err(_) => Err(crate::i18n::pick(
+            "Could not remove the OpenCode Go key file.",
+            "Não foi possível remover o arquivo da chave do OpenCode Go.",
+        )
+        .into()),
     }
 }
 

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { useI18n } from "../../i18n";
 import CampaignDlcs from "./CampaignDlcs.vue";
 import type { GameCatalogEntry, GameSelection } from "../../lib/games";
 import type { NewCampaign } from "../../lib/campaigns";
@@ -8,6 +9,7 @@ import OverlayIcons from "../overlay/OverlayIcons.vue";
 
 const props = defineProps<{ catalog: GameCatalogEntry[]; create: (input: NewCampaign) => Promise<void> }>();
 const emit = defineEmits<{ close: [] }>();
+const { t } = useI18n();
 const dialog = ref<HTMLDialogElement | null>(null);
 const name = ref("");
 const version = ref("");
@@ -94,39 +96,44 @@ defineExpose({ open, close });
     <div class="dialog-head">
       <div>
         <p class="dialog-kicker">
-          <template v-if="game.kind === 'custom'">JOGO PERSONALIZADO</template>
+          <template v-if="game.kind === 'custom'">{{ t("campaigns.customKicker") }}</template>
           <template v-else>{{ game.displayName }}</template>
         </p>
-        <h1 id="create-campaign-title">Nova campanha</h1>
+        <h1 id="create-campaign-title">{{ t("campaigns.newTitle") }}</h1>
       </div>
-      <button type="button" class="icon-btn" aria-label="Fechar" @click="close">
+      <button type="button" class="icon-btn" :aria-label="t('common.close')" @click="close">
         <OverlayIcons name="close" :size="16" />
       </button>
     </div>
 
     <p class="dialog-note">
-      Informe a configuração ativa no jogo. Você pode definir seus objetivos depois.
+      {{ t("campaigns.createNote") }}
     </p>
 
     <p v-if="error" role="alert" class="dialog-error">{{ error }}</p>
 
     <form @submit.prevent="submit">
       <fieldset :disabled="busy">
-        <label for="ov-game">Jogo</label>
+        <label for="ov-game">{{ t("campaigns.field.game") }}</label>
         <select id="ov-game" v-model="gameIndex" @change="resetConfiguration">
           <option v-for="(entry, index) in catalog" :key="entry.gameId ?? entry.kind" :value="index">
             {{ entry.displayName }}
           </option>
         </select>
         <template v-if="game.kind === 'custom'">
-          <label for="ov-game-name">Nome do jogo</label>
+          <label for="ov-game-name">{{ t("campaigns.field.gameName") }}</label>
           <input id="ov-game-name" v-model="customName" required maxlength="120" />
-          <label for="ov-game-app">Aplicativo do jogo (opcional)</label>
-          <input id="ov-game-app" v-model="processHint" maxlength="120" placeholder="Nome do aplicativo, sem o caminho" />
-          <p class="dialog-note">Sem esse nome, a detecção automática usa a janela em primeiro plano.</p>
+          <label for="ov-game-app">{{ t("campaigns.field.gameApp") }}</label>
+          <input
+            id="ov-game-app"
+            v-model="processHint"
+            maxlength="120"
+            :placeholder="t('campaigns.field.gameAppPlaceholder')"
+          />
+          <p class="dialog-note">{{ t("campaigns.field.gameAppHint") }}</p>
         </template>
 
-        <label for="ov-campaign-name">Nome da campanha</label>
+        <label for="ov-campaign-name">{{ t("campaigns.field.campaignName") }}</label>
         <input
           id="ov-campaign-name"
           v-model="name"
@@ -137,7 +144,9 @@ defineExpose({ open, close });
           :placeholder="game.campaignPlaceholder"
         />
 
-        <label for="ov-game-version">Versão do jogo<span v-if="!game.versionRequired"> (opcional)</span></label>
+        <label for="ov-game-version">
+          {{ t("campaigns.field.gameVersion") }}<span v-if="!game.versionRequired"> ({{ t("common.optional") }})</span>
+        </label>
         <input
           id="ov-game-version"
           v-model="version"
@@ -156,8 +165,8 @@ defineExpose({ open, close });
         />
 
         <div class="dialog-actions">
-          <button type="button" class="secondary-btn" @click="close">Cancelar</button>
-          <button type="submit" class="primary-btn" :disabled="busy">Criar campanha</button>
+          <button type="button" class="secondary-btn" @click="close">{{ t("common.cancel") }}</button>
+          <button type="submit" class="primary-btn" :disabled="busy">{{ t("campaigns.createBtn") }}</button>
         </div>
       </fieldset>
     </form>

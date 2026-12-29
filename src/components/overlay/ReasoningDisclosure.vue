@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import { useI18n } from "../../i18n";
 import OverlayIcons from "./OverlayIcons.vue";
 
 interface Props {
@@ -9,6 +10,7 @@ interface Props {
 }
 
 const props = defineProps<Props>();
+const { t } = useI18n();
 const elapsedSeconds = ref(0);
 const hasDetails = computed(() => !!props.reasoning?.trim());
 const showElapsed = computed(() => props.thinking && props.startedAt != null);
@@ -41,7 +43,9 @@ watch(
       <span v-if="thinking" class="reasoning-pulse" aria-hidden="true">
         <span v-for="bar in 5" :key="bar"></span>
       </span>
-      <span class="reasoning-label">{{ thinking ? "Pensando…" : "Raciocínio" }}</span>
+      <span class="reasoning-label">
+        {{ thinking ? t("overlay.reasoning.thinking") : t("overlay.reasoning.label") }}
+      </span>
       <span v-if="showElapsed" class="reasoning-elapsed" aria-live="off">
         {{ elapsedSeconds }} s
       </span>

@@ -92,19 +92,25 @@ pub fn is_trusted_origin(url: &str, allow_loopback: bool) -> bool {
 
 pub fn map_http_error(status: reqwest::StatusCode, context: &str) -> String {
     match status.as_u16() {
-        401 | 403 => {
-            "Chave do OpenCode Go recusada ou assinatura inativa. Verifique sua chave nas configurações."
-                .into()
-        }
-        402 | 429 => {
-            "Limite de uso da assinatura OpenCode Go atingido. Aguarde a janela de renovação; nenhum consumo pago extra foi acionado."
-                .into()
-        }
-        400 | 404 | 422 => {
-            "O modelo selecionado não pôde processar o pedido no OpenCode Go (verifique restrições de região/privacidade no Console)."
-                .into()
-        }
-        code => format!("OpenCode Go retornou HTTP {code} ({context})."),
+        401 | 403 => crate::i18n::pick(
+            "OpenCode Go key rejected or subscription inactive. Check your key in settings.",
+            "Chave do OpenCode Go recusada ou assinatura inativa. Verifique sua chave nas configurações.",
+        )
+        .into(),
+        402 | 429 => crate::i18n::pick(
+            "OpenCode Go subscription usage limit reached. Wait for the renewal window; no extra paid usage was triggered.",
+            "Limite de uso da assinatura OpenCode Go atingido. Aguarde a janela de renovação; nenhum consumo pago extra foi acionado.",
+        )
+        .into(),
+        400 | 404 | 422 => crate::i18n::pick(
+            "The selected model could not process the request on OpenCode Go (check region/privacy restrictions in the Console).",
+            "O modelo selecionado não pôde processar o pedido no OpenCode Go (verifique restrições de região/privacidade no Console).",
+        )
+        .into(),
+        code => match crate::i18n::current() {
+            crate::i18n::Locale::En => format!("OpenCode Go returned HTTP {code} ({context})."),
+            crate::i18n::Locale::PtBr => format!("OpenCode Go retornou HTTP {code} ({context})."),
+        },
     }
 }
 
@@ -271,7 +277,11 @@ pub(crate) async fn fetch_vision_models_from(
 ) -> Result<Vec<OpenCodeModelSpec>, String> {
     let base = base_url.trim().trim_end_matches('/');
     if !is_trusted_origin(base, allow_loopback) {
-        return Err("Endereço do OpenCode Go não confiável.".into());
+        return Err(crate::i18n::pick(
+            "Untrusted OpenCode Go URL.",
+            "Endereço do OpenCode Go não confiável.",
+        )
+        .into());
     }
 
     let client = reqwest::Client::builder()
@@ -280,7 +290,13 @@ pub(crate) async fn fetch_vision_models_from(
         .timeout(CATALOG_TIMEOUT)
         .user_agent(user_agent())
         .build()
-        .map_err(|_| "Falha ao inicializar cliente HTTPS para o OpenCode Go.".to_string())?;
+        .map_err(|_| {
+            crate::i18n::pick(
+                "Failed to initialize HTTPS client for OpenCode Go.",
+                "Falha ao inicializar cliente HTTPS para o OpenCode Go.",
+            )
+            .to_string()
+        })?;
 
     let response = client
         .get(format!("{base}/v1/models"))
@@ -290,22 +306,35 @@ pub(crate) async fn fetch_vision_models_from(
         .await
         .map_err(|err| {
             if err.is_timeout() {
-                "Tempo esgotado ao consultar modelos do OpenCode Go.".to_string()
+                crate::i18n::pick(
+                    "Timed out querying OpenCode Go models.",
+                    "Tempo esgotado ao consultar modelos do OpenCode Go.",
+                )
+                .to_string()
             } else {
-                "Não foi possível conectar ao OpenCode Go. Verifique sua conexão com a internet."
-                    .to_string()
+                crate::i18n::pick(
+                    "Could not connect to OpenCode Go. Check your internet connection.",
+                    "Não foi possível conectar ao OpenCode Go. Verifique sua conexão com a internet.",
+                )
+                .to_string()
             }
         })?;
 
     let status = response.status();
     if !status.is_success() {
-        return Err(map_http_error(status, "consulta de modelos"));
+        return Err(map_http_error(
+            status,
+            crate::i18n::pick("model lookup", "consulta de modelos"),
+        ));
     }
 
-    let wire: WireModelsResponse = response
-        .json()
-        .await
-        .map_err(|_| "Resposta inválida ao carregar catálogo do OpenCode Go.".to_string())?;
+    let wire: WireModelsResponse = response.json().await.map_err(|_| {
+        crate::i18n::pick(
+            "Invalid response loading the OpenCode Go catalog.",
+            "Resposta inválida ao carregar catálogo do OpenCode Go.",
+        )
+        .to_string()
+    })?;
 
     let models: Vec<OpenCodeModelSpec> = wire
         .data
@@ -340,7 +369,11 @@ pub(crate) async fn fetch_vision_models_from(
         .collect();
 
     if models.is_empty() {
-        return Err("Nenhum modelo com visão disponível na assinatura OpenCode Go.".into());
+        return Err(crate::i18n::pick(
+            "No vision-capable models available on the OpenCode Go subscription.",
+            "Nenhum modelo com visão disponível na assinatura OpenCode Go.",
+        )
+        .into());
     }
 
     Ok(models)

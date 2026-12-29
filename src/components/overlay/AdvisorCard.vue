@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useI18n, type MessageKey } from "../../i18n";
+
 interface Reading {
   label: string;
   gameDate: string | null;
@@ -24,21 +26,35 @@ export interface AdvisorContent {
 
 defineProps<{ card: AdvisorContent }>();
 defineEmits<{ close: [] }>();
-const titles = { plan: "Plano de ação", priorities: "Prioridades", comparison: "Comparação" };
-const states = { pending: "Pendente", in_progress: "Em andamento", completed: "Concluída" };
-const number = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 2, signDisplay: "exceptZero" });
+const { t, formatNumber } = useI18n();
+const titleKeys: Record<AdvisorContent["kind"], MessageKey> = {
+  plan: "overlay.advisor.title.plan",
+  priorities: "overlay.advisor.title.priorities",
+  comparison: "overlay.advisor.title.comparison",
+};
+const stateKeys: Record<"pending" | "in_progress" | "completed", MessageKey> = {
+  pending: "overlay.advisor.state.pending",
+  in_progress: "overlay.advisor.state.in_progress",
+  completed: "overlay.advisor.state.completed",
+};
+
+function formatSigned(value: number): string {
+  return formatNumber(value, { maximumFractionDigits: 2, signDisplay: "exceptZero" });
+}
 </script>
 
 <template>
   <article class="advisor" aria-live="polite">
     <header>
-      <strong>{{ titles[card.kind] }}</strong>
-      <small v-if="card.content.version">Versão {{ card.content.version }}</small>
-      <button type="button" aria-label="Fechar cartão" @click="$emit('close')">Fechar · Esc</button>
+      <strong>{{ t(titleKeys[card.kind]) }}</strong>
+      <small v-if="card.content.version">{{ t("overlay.advisor.version", { version: card.content.version }) }}</small>
+      <button type="button" :aria-label="t('overlay.advisor.closeAria')" @click="$emit('close')">
+        {{ t("overlay.advisor.closeEsc") }}
+      </button>
     </header>
     <ol v-if="card.kind === 'plan'">
       <li v-for="action in card.content.actions" :key="action.id">
-        <small>P{{ action.priority }} · {{ states[action.status] }}</small>
+        <small>P{{ action.priority }} · {{ t(stateKeys[action.status]) }}</small>
         {{ action.text }}
       </li>
     </ol>
@@ -48,23 +64,32 @@ const number = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 2, signDi
     <template v-else>
       <strong>{{ card.content.current?.label ?? card.content.baseline?.label }}</strong>
       <table>
-        <thead><tr><th>Data no jogo</th><th>Valor</th><th>Estado</th></tr></thead>
+        <thead>
+          <tr>
+            <th>{{ t("overlay.advisor.colDate") }}</th>
+            <th>{{ t("overlay.advisor.colValue") }}</th>
+            <th>{{ t("overlay.advisor.colStatus") }}</th>
+          </tr>
+        </thead>
         <tbody>
           <template v-for="(reading, index) in [card.content.baseline, card.content.current]" :key="index">
             <tr v-if="reading">
-              <td>{{ reading.gameDate ?? "Desconhecida" }}</td>
+              <td>{{ reading.gameDate ?? t("common.unknown") }}</td>
               <td>{{ reading.value }} {{ reading.unit }}</td>
-              <td><span v-if="reading.stale">Revisar</span><span v-else>Registrado</span></td>
+              <td>
+                <span v-if="reading.stale">{{ t("overlay.advisor.review") }}</span>
+                <span v-else>{{ t("overlay.advisor.recorded") }}</span>
+              </td>
             </tr>
           </template>
         </tbody>
       </table>
       <p v-if="card.content.delta != null">
-        Variação {{ number.format(card.content.delta) }} {{ card.content.current?.unit }}
-        <span v-if="card.content.percent != null">({{ number.format(card.content.percent) }}%)</span>
+        {{ t("overlay.advisor.variation", { delta: formatSigned(card.content.delta) }) }} {{ card.content.current?.unit }}
+        <span v-if="card.content.percent != null">({{ formatSigned(card.content.percent) }}%)</span>
       </p>
-      <p v-else-if="card.content.status === 'missing_baseline'">Falta uma leitura anterior compatível.</p>
-      <p v-else>Verifique se há duas leituras com datas e unidades compatíveis.</p>
+      <p v-else-if="card.content.status === 'missing_baseline'">{{ t("overlay.advisor.missingBaseline") }}</p>
+      <p v-else>{{ t("overlay.advisor.needTwoReadings") }}</p>
     </template>
   </article>
 </template>

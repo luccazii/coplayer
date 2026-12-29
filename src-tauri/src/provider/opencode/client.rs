@@ -19,12 +19,16 @@ use std::time::Duration;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
-const STRUCTURED_JSON_OUTPUT_APPENDIX: &str = "\
+fn structured_json_output_appendix(locale: crate::i18n::Locale) -> String {
+    let reply_language = locale.ai_reply_language();
+
+    format!(
+        "\
 Output format requirement (mandatory):
 Return ONLY a single raw JSON object without markdown code fences or prose outside the JSON.
 The JSON object must have exactly these top-level keys, emitted in this exact order (\"schemaVersion\", then \"reply\", then \"proposals\") so \"reply\" streams as early as possible:
 - \"schemaVersion\": 1
-- \"reply\": string (your full Brazilian Portuguese advisory response in Markdown)
+- \"reply\": string (your full {reply_language} advisory response in Markdown)
 - \"proposals\": array of campaign memory proposal objects (may be empty []).
 Each proposal object in \"proposals\" must include:
 \"concept\" (\"country\"|\"in_game_date\"|\"objective\"|\"priority_order\"|\"goal_target\"|\"decision\"|\"open_question\"|\"indicator\"), \
@@ -34,7 +38,9 @@ Each proposal object in \"proposals\" must include:
 \"textValue\" (string|null), \"numberValue\" (number|null), \"booleanValue\" (boolean|null), \"listValue\" (string[]|null), \
 \"unit\" (string|null), \"targetMetric\" (string|null), \"targetDeadline\" (string|null), \"relatedObjectiveKey\" (string|null), \
 \"evidenceSource\" (\"current_message\"|\"current_image\"|\"historical_message\"|\"historical_image\"), \
-\"evidenceId\" (string), \"observedInGameDate\" (string|null), \"rationale\" (string).";
+\"evidenceId\" (string), \"observedInGameDate\" (string|null), \"rationale\" (string)."
+    )
+}
 
 fn encode_base64_image(path: &std::path::Path) -> Result<String, String> {
     let bytes = crate::storage::read_image(path)?;
@@ -590,7 +596,8 @@ pub(crate) async fn analyze_opencode_inner(
     };
 
     let chat_id = request.chat_id.clone();
-    let system_instructions = format!("{}\n\n{STRUCTURED_JSON_OUTPUT_APPENDIX}", job.instructions);
+    let appendix = structured_json_output_appendix(crate::i18n::current());
+    let system_instructions = format!("{}\n\n{appendix}", job.instructions);
 
     let body = match model.protocol {
         OpenCodeProtocol::ChatCompletions => build_chat_completions_body(

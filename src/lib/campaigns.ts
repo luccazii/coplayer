@@ -1,5 +1,6 @@
 import type { Attachment } from "./attachments";
 import { invoke } from "@tauri-apps/api/core";
+import { t, type MessageKey } from "../i18n";
 
 import type { CampaignGameView, GameSelection } from "./games";
 import type { ActiveProviderKind } from "./provider";
@@ -209,35 +210,39 @@ export type ChatSubmission =
   | { kind: "draft"; message: SubmitMessage }
   | { kind: "saved"; message: MessageTarget };
 
-const sourceLabels: Record<string, string> = {
-  player: "Confirmado pelo jogador",
-  statement: "Declaração do jogador",
-  observation: "Observação visual",
-  inference: "Inferência",
-  correction: "Corrigido pelo jogador",
+const sourceLabelKeys: Record<string, MessageKey> = {
+  player: "memory.source.player",
+  statement: "memory.source.statement",
+  observation: "memory.source.observation",
+  inference: "memory.source.inference",
+  correction: "memory.source.correction",
 };
 
-const reasonLabels: Record<string, string> = {
-  goal_target_requires_confirmation: "Meta proposta requer confirmação de indicador e prazo",
-  priority_change_requires_confirmation: "Alteração de prioridades requer confirmação",
-  goal_conflict: "Conflito entre objetivos requer decisão do jogador",
-  country_change_requires_confirmation: "Mudança de país requer confirmação",
-  mcp_review: "Revisão solicitada nas permissões do MCP",
-  configuration_confirmation: "Confirme a versão do jogo e as DLCs ativas",
-  context_confirmation: "Confirme o país ou a data da campanha",
-  mcp_sensitive: "Alteração sensível ou informação externa",
-  mcp_uncertain: "Informação incerta na conversa",
-  uncertain_reading: "Leitura incerta na captura",
-  suggestion_requires_confirmation: "Sugestão do copiloto aguarda confirmação",
-  stale_conflict: "Conflito com atualização mais recente da campanha",
+const reasonLabelKeys: Record<string, MessageKey> = {
+  goal_target_requires_confirmation: "memory.reason.goal_target_requires_confirmation",
+  priority_change_requires_confirmation: "memory.reason.priority_change_requires_confirmation",
+  goal_conflict: "memory.reason.goal_conflict",
+  country_change_requires_confirmation: "memory.reason.country_change_requires_confirmation",
+  mcp_review: "memory.reason.mcp_review",
+  configuration_confirmation: "memory.reason.configuration_confirmation",
+  context_confirmation: "memory.reason.context_confirmation",
+  mcp_sensitive: "memory.reason.mcp_sensitive",
+  mcp_uncertain: "memory.reason.mcp_uncertain",
+  uncertain_reading: "memory.reason.uncertain_reading",
+  suggestion_requires_confirmation: "memory.reason.suggestion_requires_confirmation",
+  stale_conflict: "memory.reason.stale_conflict",
 };
 
 export function formatSourceKind(sourceKind: string): string {
-  return sourceLabels[sourceKind] ?? "Registro local";
+  const key = sourceLabelKeys[sourceKind];
+
+  return t(key ?? "memory.source.default");
 }
 
 export function formatConfirmationReason(reason: string): string {
-  return reasonLabels[reason] ?? "Aguardando confirmação do jogador";
+  const key = reasonLabelKeys[reason];
+
+  return t(key ?? "memory.reason.default");
 }
 
 export const campaignWorkspace = () => invoke<Workspace>("campaign_workspace");

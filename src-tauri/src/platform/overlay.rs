@@ -176,7 +176,7 @@ fn hide_overlay(app: &AppHandle) -> Result<(), String> {
     let _guard = begin(&state)?;
     let panel = app
         .get_webview_window("main")
-        .ok_or("Painel indisponível.")?;
+        .ok_or_else(|| crate::i18n::pick("Panel unavailable.", "Painel indisponível."))?;
     hide_panel_surface(app, &panel, FocusReturnIntent::HideOverlay)
 }
 
@@ -208,7 +208,7 @@ pub(crate) fn show_advisor(app: &AppHandle, content: Value) -> Result<(), String
     let _guard = begin(&state)?;
     let panel = app
         .get_webview_window("main")
-        .ok_or("Painel indisponível.")?;
+        .ok_or_else(|| crate::i18n::pick("Panel unavailable.", "Painel indisponível."))?;
     if !panel.is_visible().map_err(|e| e.to_string())? {
         let resolved = refresh_auto_target_locked(app, false).ok().flatten();
         show_panel_surface(app, &panel, resolved.as_ref())?;
@@ -218,7 +218,11 @@ pub(crate) fn show_advisor(app: &AppHandle, content: Value) -> Result<(), String
         .0
         .lock()
         .map_err(|e| e.to_string())?
-        .active_strategy(content["campaignId"].as_str().ok_or("Campanha inválida.")?)?;
+        .active_strategy(
+            content["campaignId"]
+                .as_str()
+                .ok_or_else(|| crate::i18n::pick("Invalid campaign.", "Campanha inválida."))?,
+        )?;
 
     app.emit_to("main", "advisor-content", content)
         .map_err(|e| e.to_string())
@@ -229,7 +233,7 @@ pub(super) fn toggle_panel(app: &AppHandle) -> Result<(), String> {
     let _guard = begin(&state)?;
     let panel = app
         .get_webview_window("main")
-        .ok_or("Painel indisponível.")?;
+        .ok_or_else(|| crate::i18n::pick("Panel unavailable.", "Painel indisponível."))?;
 
     if panel.is_visible().map_err(|e| e.to_string())? {
         return hide_panel_surface(app, &panel, FocusReturnIntent::TogglePanel);
@@ -249,7 +253,7 @@ fn open_panel_with_capture(app: &AppHandle) -> Result<(), String> {
     let _guard = begin(&state)?;
     let panel = app
         .get_webview_window("main")
-        .ok_or("Painel indisponível.")?;
+        .ok_or_else(|| crate::i18n::pick("Panel unavailable.", "Painel indisponível."))?;
 
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     // Capture frontmost application BEFORE activating Coplayer.
@@ -317,7 +321,7 @@ pub async fn platform_open_panel_with_capture(app: AppHandle) -> Result<(), Stri
 #[tauri::command]
 pub fn platform_drag_icon(app: AppHandle) -> Result<(), String> {
     app.get_webview_window("coplayer-icon")
-        .ok_or("Ícone indisponível.")?
+        .ok_or_else(|| crate::i18n::pick("Icon unavailable.", "Ícone indisponível."))?
         .start_dragging()
         .map_err(|e| e.to_string())
 }
@@ -326,9 +330,12 @@ pub fn platform_drag_icon(app: AppHandle) -> Result<(), String> {
 pub fn platform_set_icon_visible(app: AppHandle, visible: bool) -> Result<(), String> {
     let state = app.state::<PlatformState>();
     let _guard = begin(&state)?;
-    let icon = app
-        .get_webview_window("coplayer-icon")
-        .ok_or("Ícone flutuante indisponível neste sistema.")?;
+    let icon = app.get_webview_window("coplayer-icon").ok_or_else(|| {
+        crate::i18n::pick(
+            "Floating icon is unavailable on this system.",
+            "Ícone flutuante indisponível neste sistema.",
+        )
+    })?;
     if visible { icon.show() } else { icon.hide() }.map_err(|e| e.to_string())?;
 
     if let Some(panel) = app.get_webview_window("main") {
@@ -396,7 +403,7 @@ pub(super) fn create_windows(app: &AppHandle) -> Result<(), Box<dyn std::error::
             "coplayer-icon",
             tauri::WebviewUrl::App("index.html?surface=icon".into()),
         )
-        .title("Coplayer · Ícone")
+        .title(crate::i18n::current().icon_window_title())
         .inner_size(48.0, 48.0)
         .position(24.0, 140.0)
         .transparent(true)

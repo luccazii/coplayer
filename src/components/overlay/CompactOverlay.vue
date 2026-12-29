@@ -2,6 +2,7 @@
 import "./overlay.css";
 import AdvisorCard from "./AdvisorCard.vue";
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { useI18n } from "../../i18n";
 import { analysisActive } from "../../lib/analysis";
 import { attachmentPolicy, type Attachment } from "../../lib/attachments";
 import {
@@ -51,6 +52,7 @@ import MessageComposer from "./MessageComposer.vue";
 import AttachmentPreview from "./AttachmentPreview.vue";
 
 const props = defineProps<{ info: AppInfo | null; desktop: boolean }>();
+const { t } = useI18n();
 
 const { workspace, draft, activeChat, target, dirty, applyWorkspace, saveDraft, changeSelection } =
   useCampaignWorkspace(resetPreview);
@@ -192,7 +194,7 @@ async function openNewChat() {
   const campaignId = workspace.value?.campaignId;
   if (!campaignId) return openCampaignForm();
 
-  await openChat(() => chatCreate(campaignId, "Nova conversa"));
+  await openChat(() => chatCreate(campaignId, t("overlay.newConversationTitle")));
 }
 
 async function openChat(select: () => Promise<Workspace>, showHistory = false) {
@@ -220,7 +222,7 @@ async function executeChatCommand(command: ChatCommand) {
 }
 
 async function createCampaign(input: NewCampaign) {
-  if (busy.value) throw new Error("Aguarde o término da operação em andamento.");
+  if (busy.value) throw new Error(t("overlay.error.operationBusy"));
 
   const completingOnboarding = onboardingActive.value;
 
@@ -229,7 +231,7 @@ async function createCampaign(input: NewCampaign) {
 
   try {
     await changeSelection(() => campaignCreate(input));
-    notice.value = "Campanha criada neste dispositivo. Nenhuma análise foi iniciada.";
+    notice.value = t("overlay.notice.campaignCreated");
   } finally {
     busy.value = false;
   }
@@ -242,7 +244,7 @@ async function createCampaign(input: NewCampaign) {
 
 async function handleCameraClick() {
   if (atAttachmentLimit.value) {
-    notice.value = "Limite de anexos atingido para este rascunho.";
+    notice.value = t("overlay.notice.attachmentLimit");
     return;
   }
 
@@ -261,7 +263,7 @@ async function removeAttachment(id: string) {
   if (!target.value) return;
 
   applyWorkspace(await chatRemoveAttachment(target.value, id), true);
-  notice.value = "Anexo removido do rascunho e do armazenamento local.";
+  notice.value = t("overlay.notice.attachmentRemoved");
 }
 
 async function pasteClipboardImage() {
@@ -278,11 +280,11 @@ async function pasteClipboardImage() {
       current.chatId === origin.chatId && current.generation === origin.generation
     ) {
       applyWorkspace(next, true);
-      notice.value = "Imagem colada adicionada ao rascunho. Nenhuma análise foi iniciada.";
+      notice.value = t("overlay.notice.imagePasted");
       return;
     }
 
-    notice.value = "Imagem colada salva no chat de origem. A conversa atual não foi alterada.";
+    notice.value = t("overlay.notice.imagePastedOrigin");
   });
 
   await nextTick();
@@ -323,7 +325,7 @@ async function submitMessage(sendAnalysis: boolean) {
   }
 
   applyWorkspace(await chatSubmitMessage(message));
-  notice.value = "Mensagem registrada neste dispositivo.";
+  notice.value = t("overlay.notice.messageSaved");
 }
 
 async function sendSavedMessage({ campaignId, chatId, id }: LocalMessage) {
@@ -341,31 +343,31 @@ async function resolveConfirmation(confirmationId: string, confirm: boolean) {
 
   applyWorkspace(await campaignResolveConfirmation(campaignId, confirmationId, confirm), true);
   if (confirm) {
-    notice.value = "Confirmação aplicada à memória da campanha.";
+    notice.value = t("overlay.notice.confirmationApplied");
     return;
   }
 
-  notice.value = "Sugestão dispensada; valores anteriores preservados.";
+  notice.value = t("overlay.notice.confirmationDismissed");
 }
 
 async function correctMemory(input: CorrectMemoryInput) {
   applyWorkspace(await campaignCorrectMemory(input), true);
-  notice.value = "Correção registrada pelo jogador na memória da campanha.";
+  notice.value = t("overlay.notice.correctionSaved");
 }
 
 async function updateConfiguration(input: UpdateCampaignConfiguration) {
   applyWorkspace(await campaignUpdateConfiguration(input), true);
-  notice.value = "Versão e DLCs atualizadas. Registros anteriores foram marcados para reavaliação.";
+  notice.value = t("overlay.notice.configurationUpdated");
 }
 
 async function branchFromSave(input: BranchCampaignInput) {
   await changeSelection(() => campaignBranchFromSave(input));
-  notice.value = "Nova campanha criada para o save anterior; a campanha original foi preservada.";
+  notice.value = t("overlay.notice.campaignBranched");
 }
 
 async function saveDraftWithNotice() {
   await saveDraft();
-  notice.value = "Rascunho salvo neste dispositivo.";
+  notice.value = t("overlay.notice.draftSaved");
 }
 
 async function chooseProvider(nextProvider: ActiveProviderKind) {
@@ -415,6 +417,24 @@ async function refreshKnowledge() {
   if (!props.desktop) return;
 
   knowledge.value = await knowledgeStatus();
+}
+
+async function handleLocaleChanged() {
+  if (!props.desktop || disposed) return;
+
+  try {
+    const [loadedCatalog, loadedWorkspace] = await Promise.all([
+      gameCatalog(),
+      campaignWorkspace(),
+      refreshPlatform(),
+    ]);
+    if (disposed) return;
+
+    catalog.value = loadedCatalog;
+    applyWorkspace(loadedWorkspace, true);
+  } catch {
+    // Keep existing UI state if refresh fails while offline/in tests.
+  }
 }
 
 async function initializeOverlay() {
@@ -501,7 +521,7 @@ onUnmounted(() => {
       />
 
       <!-- Bottom Floating Chat Dock (PR #23) -->
-      <section class="bottom-dock" aria-label="Chat compacto do Coplayer">
+      <section class="bottom-dock" :aria-label="t('overlay.dockAria')">
         <AdvisorCard v-if="advisor" :card="advisor" @close="advisor = null" />
         <ConversationHistory
           v-else-if="threadOpen && activeChat && workspace"
@@ -591,6 +611,7 @@ onUnmounted(() => {
         :catalog="catalog"
         :create-campaign="createCampaign"
         @refresh-provider="refreshProvider"
+        @locale-changed="handleLocaleChanged"
       />
     </Transition>
 
@@ -623,6 +644,7 @@ onUnmounted(() => {
       @refresh-platform="refreshPlatform"
       @refresh-provider="refreshProvider"
       @refresh-knowledge="refreshKnowledge"
+      @locale-changed="handleLocaleChanged"
     />
 
     <AttachmentPreview ref="previewDialog" />

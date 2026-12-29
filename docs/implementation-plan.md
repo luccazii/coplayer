@@ -507,6 +507,18 @@ SQLite v16 stores immutable strategy versions per campaign, idempotent requests 
 - Local macOS verification passed actionlint, JavaScript lint, the frontend build, Rust formatting and Clippy, all 115 Rust tests, and desktop bundle verification. The archived app retained its signature after extraction.
 - The [Windows suite](https://github.com/luccazii/coplayer/actions/runs/52042058498) and [Linux suite](https://github.com/luccazii/coplayer/actions/runs/52042057213) ran commit `65bd538` from the pull request branch. Both passed the frontend build, Clippy, and Rust tests. The runs also track the NSIS and AppImage packages.
 
+### Internationalization (`en` and `pt-BR`)
+
+- **Objective:** support English (`en`) and Brazilian Portuguese (`pt-BR`) under a single unified language setting controlling frontend UI copy, AI assistant response language across all providers, and Rust-originated catalog/error/status strings, with zero new npm or Cargo dependencies.
+- **Implementation:**
+  - Added `src-tauri/src/i18n.rs` with `Locale` (`en` / `pt-BR`), process-wide `AtomicU8` state, `#[cfg(test)]` thread-local test isolation, and `pick` / `ai_reply_language` helpers.
+  - Added SQLite migration v16 -> v17 (`src-tauri/src/storage/locale.sql`) adding `locale TEXT CHECK (locale IS NULL OR locale IN ('en', 'pt-BR'))` to `app_settings`, initializing backend locale on `Store::open`, and exposing `app_get_locale` and `app_set_locale` (which updates the floating icon window title and emits `locale-updated` across WebViews).
+  - Updated `compose_instructions`, OpenCode Go structured JSON appendix, proof instructions, knowledge instructions, game catalog `GameUiTerms`, custom game display name, and user-facing Rust validation/storage/platform/provider/knowledge errors to respect the active locale.
+  - Added a typed zero-dependency frontend i18n engine (`src/i18n/index.ts`, `src/i18n/messages/en.ts`, `src/i18n/messages/pt-BR.ts`) with compile-time key parity checked by `vue-tsc`, system locale auto-detection (`pt*` -> `pt-BR`, others -> `en`), `Intl` date/time/number formatting, and live `locale-updated` syncing in `src/App.vue`.
+  - Added language selectors in `OnboardingFlow.vue` (top bar) and `OverlaySettingsDialog.vue` (General tab), refreshing `game_catalog` and `campaign_workspace` on change, and wired `t(...)` across all onboarding, overlay, campaign, settings, MCP prompt, and floating icon components.
+- **Verification:** `npm run lint`, `npm run build`, `npm run check:rust`, `npm run test:rust`, `npm run test:overlay`, `node --test scripts/test-i18n.mjs`, and `node --test scripts/test-markdown.mjs` passed.
+- **Remaining:** interactive native desktop verification (first-launch auto-detection, live switching across overlay/floating icon, restart persistence, and live AI reply language check).
+
 ## Evolução após o MVP
 
 1. Ramificações e retenção dinâmica conforme [roadmap](roadmap.md), fechando relevância e exclusão antes de implementar.

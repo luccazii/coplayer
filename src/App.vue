@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from "vue";
+import { initLocale } from "./i18n";
 import { getAppInfo, isDesktop, type AppInfo } from "./lib/desktop";
 import CompactOverlay from "./components/overlay/CompactOverlay.vue";
 import FloatingIcon from "./components/overlay/FloatingIcon.vue";
@@ -7,8 +8,11 @@ import FloatingIcon from "./components/overlay/FloatingIcon.vue";
 const iconSurface = new URLSearchParams(window.location.search).get("surface") === "icon";
 const desktop = isDesktop();
 const info = ref<AppInfo | null>(null);
+let stopLocaleListener = () => {};
 
 onMounted(async () => {
+  stopLocaleListener = await initLocale(desktop);
+
   if (iconSurface) {
     document.documentElement.classList.add("native-overlay");
     return;
@@ -27,6 +31,7 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  stopLocaleListener();
   document.documentElement.classList.remove("native-overlay");
 });
 </script>

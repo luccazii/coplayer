@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from "vue";
+import { SUPPORTED_LOCALES, useI18n, type Locale } from "../../i18n";
 import { quitApp, type AppInfo } from "../../lib/desktop";
 import { bindDialogLightDismiss } from "../../lib/dialog";
 import type { KnowledgeStatus } from "../../lib/knowledge";
@@ -34,8 +35,10 @@ const emit = defineEmits<{
   refreshPlatform: [];
   refreshProvider: [];
   refreshKnowledge: [];
+  localeChanged: [];
   close: [];
 }>();
+const { locale, t, setLocale } = useI18n();
 
 const tab = ref<"general" | "mcp">("general");
 const dialog = ref<HTMLDialogElement | null>(null);
@@ -80,6 +83,14 @@ function close() {
   dialog.value?.close();
 }
 
+async function onLocaleChange(event: Event) {
+  if (!(event.target instanceof HTMLSelectElement)) return;
+
+  const next = event.target.value as Locale;
+  await setLocale(next, { desktop: props.desktop, persist: true });
+  emit("localeChanged");
+}
+
 onMounted(() => {
   if (dialog.value) stopDismiss = bindDialogLightDismiss(dialog.value);
 });
@@ -99,25 +110,46 @@ defineExpose({ open, close });
     <div class="dialog-head">
       <div>
         <p class="dialog-kicker">
-          COPLAYER · {{ info ? `${info.platform} / ${info.architecture}` : "PRÉVIA WEB" }}
+          COPLAYER · {{ info ? `${info.platform} / ${info.architecture}` : t("common.webPreviewUpper") }}
         </p>
-        <h1 id="settings-dialog-title">Configurações do overlay</h1>
+        <h1 id="settings-dialog-title">{{ t("settings.title") }}</h1>
       </div>
-      <button type="button" class="icon-btn" autofocus aria-label="Fechar configurações" @click="close">
+      <button type="button" class="icon-btn" autofocus :aria-label="t('settings.closeAria')" @click="close">
         <OverlayIcons name="close" :size="16" />
       </button>
     </div>
 
     <p v-if="error" role="alert" class="dialog-error">{{ error }}</p>
 
-    <nav v-if="info?.platform === 'macos' || info?.platform === 'windows'" class="settings-tabs" aria-label="Seções de configuração">
-      <button type="button" class="secondary-btn" :aria-pressed="tab === 'general'" @click="tab = 'general'">Geral</button>
-      <button type="button" class="secondary-btn" :aria-pressed="tab === 'mcp'" @click="tab = 'mcp'">MCP local</button>
+    <nav v-if="info?.platform === 'macos' || info?.platform === 'windows'" class="settings-tabs" :aria-label="t('settings.tabsAria')">
+      <button type="button" class="secondary-btn" :aria-pressed="tab === 'general'" @click="tab = 'general'">
+        {{ t("settings.tab.general") }}
+      </button>
+      <button type="button" class="secondary-btn" :aria-pressed="tab === 'mcp'" @click="tab = 'mcp'">
+        {{ t("settings.tab.mcp") }}
+      </button>
     </nav>
     <div v-if="tab === 'mcp'" class="settings-grid">
       <McpSettings :platform="info?.platform" :capture="platform" />
     </div>
     <div v-else class="settings-grid">
+      <section class="settings-card language-card" aria-labelledby="settings-language-title">
+        <div class="card-head">
+          <h2 id="settings-language-title">{{ t("settings.language.title") }}</h2>
+        </div>
+        <p class="muted">{{ t("settings.language.description") }}</p>
+        <label for="ov-locale-select">{{ t("settings.language.label") }}</label>
+        <select
+          id="ov-locale-select"
+          :value="locale"
+          :disabled="busy"
+          @change="onLocaleChange"
+        >
+          <option v-for="item in SUPPORTED_LOCALES" :key="item.code" :value="item.code">
+            {{ item.label }}
+          </option>
+        </select>
+      </section>
       <SubscriptionSettings
         :desktop="desktop"
         :busy="busy"
@@ -152,9 +184,9 @@ defineExpose({ open, close });
 
     <div class="dialog-footer">
       <button v-if="desktop" type="button" class="danger-btn" @click="quitApp()">
-        Encerrar Coplayer
+        {{ t("settings.quitBtn") }}
       </button>
-      <button type="button" class="secondary-btn" @click="close">Fechar</button>
+      <button type="button" class="secondary-btn" @click="close">{{ t("common.close") }}</button>
     </div>
   </dialog>
 </template>
@@ -215,6 +247,9 @@ h1 {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
   gap: 14px;
+}
+.language-card {
+  grid-column: 1 / -1;
 }
 .dialog-footer {
   display: flex;

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from "../../i18n";
 import type { Chat } from "../../lib/campaigns";
 import OverlayIcons from "./OverlayIcons.vue";
 
@@ -19,25 +20,26 @@ const emit = defineEmits<{
   selectChat: [id: string];
   toggleHistory: [];
 }>();
+const { t } = useI18n();
 </script>
 
 <template>
   <aside
     v-if="open"
     class="glass-panel left-panel"
-    aria-label="Conversas da campanha"
+    :aria-label="t('overlay.panel.conversations.aria')"
   >
     <div class="panel-header">
       <div class="panel-title">
         <img src="/coplayer.png" alt="" width="20" height="20" draggable="false" />
-        <h2>Conversas</h2>
+        <h2>{{ t("overlay.panel.conversations.title") }}</h2>
       </div>
       <button
         type="button"
         class="icon-action"
         :disabled="busy || !desktop"
-        aria-label="Nova conversa"
-        title="Nova conversa"
+        :aria-label="t('overlay.panel.conversations.new')"
+        :title="t('overlay.panel.conversations.new')"
         @click="emit('createChat')"
       >
         <OverlayIcons name="plus" :size="16" />
@@ -66,7 +68,7 @@ const emit = defineEmits<{
       </li>
     </ul>
     <p v-else class="panel-empty">
-      {{ desktop ? "Nenhuma conversa ainda." : "Abra no app desktop." }}
+      {{ desktop ? t("overlay.panel.conversations.emptyDesktop") : t("overlay.panel.conversations.emptyWeb") }}
     </p>
 
     <div class="panel-divider"></div>
@@ -79,7 +81,7 @@ const emit = defineEmits<{
       @click="emit('toggleHistory')"
     >
       <OverlayIcons name="history" :size="15" />
-      <span>Histórico</span>
+      <span>{{ t("overlay.panel.conversations.history") }}</span>
       <span v-if="messageCount" class="count-badge">
         {{ messageCount }}
       </span>
@@ -88,8 +90,8 @@ const emit = defineEmits<{
     <button
       type="button"
       class="edge-key edge-right"
-      aria-label="Recolher Conversas (F1)"
-      title="Alternar Conversas (F1)"
+      :aria-label="t('overlay.panel.conversations.collapseAria')"
+      :title="t('overlay.panel.conversations.toggleTitle')"
       @click="open = false"
     >
       <span class="led-bar" aria-hidden="true"></span>
@@ -101,8 +103,8 @@ const emit = defineEmits<{
     v-else
     type="button"
     class="collapsed-tab tab-left"
-    aria-label="Abrir Conversas (F1)"
-    title="Abrir Conversas (F1)"
+    :aria-label="t('overlay.panel.conversations.openAria')"
+    :title="t('overlay.panel.conversations.openAria')"
     @click="open = true"
   >
     <span class="led-bar" aria-hidden="true"></span>

@@ -194,13 +194,20 @@ impl Inner {
         let (state, message) = if !key_configured {
             (
                 "unconfigured".into(),
-                "Informe sua chave oc_sk_ do OpenCode Go para carregar os modelos com visão."
-                    .into(),
+                crate::i18n::pick(
+                    "Enter your OpenCode Go oc_sk_ key to load vision models.",
+                    "Informe sua chave oc_sk_ do OpenCode Go para carregar os modelos com visão.",
+                )
+                .into(),
             )
         } else if self.opencode_go.state == "unconfigured" {
             (
                 "unconfigured".into(),
-                "Chave do OpenCode Go detectada. Clique em Atualizar modelos para validar.".into(),
+                crate::i18n::pick(
+                    "OpenCode Go key detected. Click Refresh models to validate.",
+                    "Chave do OpenCode Go detectada. Clique em Atualizar modelos para validar.",
+                )
+                .into(),
             )
         } else {
             (
@@ -248,7 +255,11 @@ impl Inner {
             && let Err(error) = complete(analysis)
         {
             analysis.fail(&format!(
-                "Não foi possível salvar o resultado localmente. {error}"
+                "{} {error}",
+                crate::i18n::pick(
+                    "Could not save the result locally.",
+                    "Não foi possível salvar o resultado localmente.",
+                )
             ));
         }
     }
@@ -300,13 +311,21 @@ impl ProviderState {
                 inner.opencode_go = OpenCodeGoState::default();
             }
             runtime::emit_updated(app);
-            return Err("Configure uma chave do OpenCode Go antes de atualizar os modelos.".into());
+            return Err(crate::i18n::pick(
+                "Configure an OpenCode Go key before refreshing models.",
+                "Configure uma chave do OpenCode Go antes de atualizar os modelos.",
+            )
+            .into());
         };
 
         {
             let mut inner = self.inner.lock().await;
             inner.opencode_go.state = "loading".into();
-            inner.opencode_go.message = "Consultando modelos com visão do OpenCode Go…".into();
+            inner.opencode_go.message = crate::i18n::pick(
+                "Loading OpenCode Go vision models…",
+                "Consultando modelos com visão do OpenCode Go…",
+            )
+            .into();
         }
         runtime::emit_updated(app);
 
@@ -332,8 +351,14 @@ impl ProviderState {
 
                 let mut inner = self.inner.lock().await;
                 inner.opencode_go.state = "ready".into();
-                inner.opencode_go.message =
-                    format!("Conectado ao OpenCode Go ({count} modelo(s) com visão disponíveis).");
+                inner.opencode_go.message = match crate::i18n::current() {
+                    crate::i18n::Locale::En => {
+                        format!("Connected to OpenCode Go ({count} vision model(s) available).")
+                    }
+                    crate::i18n::Locale::PtBr => format!(
+                        "Conectado ao OpenCode Go ({count} modelo(s) com visão disponíveis)."
+                    ),
+                };
                 inner.opencode_go.specs = specs;
                 drop(inner);
                 runtime::emit_updated(app);
@@ -378,11 +403,16 @@ fn identifier(prefix: &str) -> String {
 async fn session(state: &ProviderState) -> Result<(Arc<Rpc>, u64), String> {
     let inner = state.inner.lock().await;
     if inner.status.runtime != "ready" {
-        return Err("Inicie o runtime primeiro.".into());
+        return Err(
+            crate::i18n::pick("Start the runtime first.", "Inicie o runtime primeiro.").into(),
+        );
     }
 
     Ok((
-        inner.rpc.clone().ok_or("Runtime indisponível.")?,
+        inner
+            .rpc
+            .clone()
+            .ok_or_else(|| crate::i18n::pick("Runtime unavailable.", "Runtime indisponível."))?,
         inner.epoch,
     ))
 }
@@ -415,9 +445,11 @@ pub async fn provider_set_active(
     {
         let inner = state.inner.lock().await;
         if inner.status.analysis.as_ref().is_some_and(Analysis::active) {
-            return Err(
-                "Aguarde ou cancele a análise em andamento antes de trocar o provedor.".into(),
-            );
+            return Err(crate::i18n::pick(
+                "Wait for or cancel the current analysis before switching providers.",
+                "Aguarde ou cancele a análise em andamento antes de trocar o provedor.",
+            )
+            .into());
         }
     }
 

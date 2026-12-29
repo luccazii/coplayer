@@ -12,6 +12,7 @@ unsafe extern "C" {}
 mod campaign;
 mod commands;
 mod game;
+pub(crate) mod i18n;
 mod knowledge;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod mcp;
@@ -66,6 +67,8 @@ pub fn run() {
             mcp::mcp_undo,
             commands::get_app_info,
             commands::app_quit,
+            commands::app_get_locale,
+            commands::app_set_locale,
             commands::game_catalog,
             commands::knowledge_status,
             commands::knowledge_save_settings,

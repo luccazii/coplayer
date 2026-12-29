@@ -26,7 +26,11 @@ fn resolve_capture_request(
 ) -> Result<CapturePlan, String> {
     match mode {
         CaptureMode::Window => selected.cloned().map(CapturePlan::Window).ok_or_else(|| {
-            "Nenhuma janela alvo encontrada. Selecione uma janela nas configurações (⚙) ou ative o modo Monitor inteiro.".into()
+            crate::i18n::pick(
+                "No target window found. Select a window in settings (⚙) or switch to Full display mode.",
+                "Nenhuma janela alvo encontrada. Selecione uma janela nas configurações (⚙) ou ative o modo Monitor inteiro.",
+            )
+            .into()
         }),
         CaptureMode::Display => Ok(CapturePlan::Display {
             hint: selected.cloned(),
@@ -37,7 +41,9 @@ fn resolve_capture_request(
 fn capture_attachment_name(plan: &CapturePlan) -> String {
     match plan {
         CapturePlan::Window(window) => format!("{} · {}", window.app_name, window.title),
-        CapturePlan::Display { .. } => "Monitor inteiro".to_string(),
+        CapturePlan::Display { .. } => {
+            crate::i18n::pick("Full display", "Monitor inteiro").to_string()
+        }
     }
 }
 
@@ -155,7 +161,11 @@ pub(super) fn capture_locked(
         result?;
         if let Some(error) = restoration_error {
             return Err(format!(
-                "Captura realizada, mas não foi possível restaurar o painel: {error}"
+                "{}: {error}",
+                crate::i18n::pick(
+                    "Capture succeeded, but the panel could not be restored",
+                    "Captura realizada, mas não foi possível restaurar o painel",
+                )
             ));
         }
 
@@ -172,7 +182,10 @@ pub(super) fn capture_locked(
             store
                 .add(Source::Capture, vec![pending])?
                 .pop()
-                .ok_or_else(|| "Nenhuma captura foi armazenada.".to_string())
+                .ok_or_else(|| {
+                    crate::i18n::pick("No capture was stored.", "Nenhuma captura foi armazenada.")
+                        .to_string()
+                })
         }
     })();
     let _ = std::fs::remove_file(&path);

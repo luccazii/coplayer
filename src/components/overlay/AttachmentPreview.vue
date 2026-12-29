@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { nextTick, onMounted, onUnmounted, ref } from "vue";
+import { useI18n } from "../../i18n";
 import type { Attachment } from "../../lib/attachments";
 import { bindDialogLightDismiss } from "../../lib/dialog";
 
+const { t } = useI18n();
 const preview = ref<Attachment | null>(null);
 const previewDialog = ref<HTMLDialogElement | null>(null);
 let stopPreviewDismiss = () => {};
@@ -31,12 +33,12 @@ defineExpose({ openPreview, closePreview });
     ref="previewDialog"
     class="preview-dialog"
     closedby="any"
-    aria-label="Prévia da captura"
+    :aria-label="t('overlay.preview.dialogAria')"
     @close="preview = null"
   >
     <div class="preview-head">
       <span>{{ preview?.name }}</span>
-      <button type="button" class="mini-ghost" autofocus @click="closePreview">Fechar</button>
+      <button type="button" class="mini-ghost" autofocus @click="closePreview">{{ t("common.close") }}</button>
     </div>
     <img v-if="preview" :src="preview.previewDataUrl" :alt="preview.name" />
   </dialog>

@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import { useI18n } from "../../i18n";
 import type { GameCatalogEntry } from "../../lib/games";
 
 const props = defineProps<{ game: GameCatalogEntry }>();
+const { t } = useI18n();
 const active = defineModel<string[]>("active", { required: true });
 const confirmed = defineModel<boolean>("confirmed", { required: true });
 const none = defineModel<boolean>("none", { required: true });
@@ -37,8 +39,8 @@ function removeDlc(name: string) {
 <template>
   <section v-if="game.dlcPolicy !== 'unsupported'" class="dlc-fields">
     <template v-if="checklist">
-      <h3>Checklist de DLCs ativas</h3>
-      <p>Marque apenas as DLCs ativas nesta partida.</p>
+      <h3>{{ t("campaigns.dlcs.checklistTitle") }}</h3>
+      <p>{{ t("campaigns.dlcs.checklistHint") }}</p>
       <ul class="dlc-list">
         <li v-for="name in game.knownDlcs" :key="name">
           <label class="check-row">
@@ -48,32 +50,32 @@ function removeDlc(name: string) {
         </li>
       </ul>
     </template>
-    <h3 v-else>DLCs ou expansões ativas (opcional)</h3>
+    <h3 v-else>{{ t("campaigns.dlcs.optionalTitle") }}</h3>
     <div class="dlc-entry dlc-add-row">
       <input
         v-model="draft"
         maxlength="120"
         autocomplete="off"
-        aria-label="Nome da DLC ou expansão ativa"
-        placeholder="Adicionar outra DLC"
+        :aria-label="t('campaigns.dlcs.inputAria')"
+        :placeholder="t('campaigns.dlcs.inputPlaceholder')"
         @keydown.enter.prevent="addDlc"
       />
-      <button type="button" :disabled="!draft.trim()" @click="addDlc">Adicionar</button>
+      <button type="button" :disabled="!draft.trim()" @click="addDlc">{{ t("common.add") }}</button>
     </div>
     <ul v-if="extra.length" class="dlc-chips">
       <li v-for="name in extra" :key="name">
         {{ name }}
-        <button type="button" :aria-label="`Remover ${name}`" @click="removeDlc(name)">×</button>
+        <button type="button" :aria-label="t('campaigns.dlcs.removeAria', { name })" @click="removeDlc(name)">×</button>
       </li>
     </ul>
     <template v-if="checklist">
       <label class="check-row confirm-row">
         <input v-model="confirmed" type="checkbox" required />
-        Revisei e confirmo o checklist de DLCs ativas.
+        {{ t("campaigns.dlcs.confirmChecklist") }}
       </label>
       <label v-if="!active.length" class="check-row confirm-row">
         <input v-model="none" type="checkbox" required />
-        Confirmo que esta campanha está sem DLCs ativas.
+        {{ t("campaigns.dlcs.confirmNone") }}
       </label>
     </template>
   </section>

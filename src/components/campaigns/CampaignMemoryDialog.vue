@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
+import { useI18n } from "../../i18n";
 import {
   formatConfirmationReason,
   formatSourceKind,
@@ -31,6 +32,7 @@ const emit = defineEmits<{
   updateConfiguration: [input: UpdateCampaignConfiguration];
   branchFromSave: [input: BranchCampaignInput];
 }>();
+const { t, formatTime } = useI18n();
 
 type MemoryTab = "summary" | "config";
 
@@ -116,7 +118,7 @@ function submitCorrection() {
   if (!props.campaign || !editingRecordId.value) return;
 
   if (!correctionValue.value.trim()) {
-    formError.value = "Informe o valor corrigido.";
+    formError.value = t("memory.correctRequired");
     return;
   }
 
@@ -131,7 +133,7 @@ function submitCorrection() {
 }
 
 function formatVersion(version: string) {
-  if (!version) return "Versão não informada";
+  if (!version) return t("campaigns.versionMissing");
 
   return "v" + version;
 }
@@ -153,7 +155,7 @@ function submitBranchFromSave() {
   if (!props.campaign || !props.configuration) return;
 
   if (!branchName.value.trim()) {
-    formError.value = "Informe o nome da nova campanha para o save anterior.";
+    formError.value = t("memory.branch.nameRequired");
     return;
   }
 
@@ -173,20 +175,9 @@ function submitBranchFromSave() {
 }
 
 function historyStatusLabel(status: string): string {
-  if (status === "corrected") return "Corrigido";
+  if (status === "corrected") return t("memory.status.corrected");
 
-  return "Histórico";
-}
-
-function formatTime(ms: number): string {
-  if (!ms) return "";
-
-  return new Date(ms).toLocaleString("pt-BR", {
-    day: "2-digit",
-    month: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  return t("memory.status.historical");
 }
 
 onMounted(() => {
@@ -201,31 +192,31 @@ defineExpose({ open, close });
 </script>
 
 <template>
-  <dialog ref="dialog" class="memory-dialog" closedby="any" aria-label="Memória completa da campanha">
+  <dialog ref="dialog" class="memory-dialog" closedby="any" :aria-label="t('memory.dialogAria')">
     <div class="dialog-shell">
       <header class="dialog-head">
         <div>
-          <p class="dialog-kicker">Memória da campanha</p>
-          <h2>{{ campaign?.name ?? "Campanha" }}</h2>
+          <p class="dialog-kicker">{{ t("memory.kicker") }}</p>
+          <h2>{{ campaign?.name ?? t("memory.fallbackTitle") }}</h2>
         </div>
         <button
           type="button"
           class="icon-btn"
-          aria-label="Fechar memória completa"
+          :aria-label="t('memory.closeAria')"
           @click="close"
         >
           <OverlayIcons name="close" :size="16" />
         </button>
       </header>
 
-      <nav class="tab-bar" aria-label="Seções da memória">
+      <nav class="tab-bar" :aria-label="t('memory.tabsAria')">
         <button
           type="button"
           class="tab-btn"
           :class="{ active: activeTab === 'summary' }"
           @click="activeTab = 'summary'"
         >
-          Resumo e fatos
+          {{ t("memory.tab.summary") }}
         </button>
         <button
           type="button"
@@ -233,7 +224,7 @@ defineExpose({ open, close });
           :class="{ active: activeTab === 'config' }"
           @click="activeTab = 'config'"
         >
-          Versão, DLCs e save anterior
+          {{ t("memory.tab.config") }}
         </button>
       </nav>
 
@@ -241,7 +232,7 @@ defineExpose({ open, close });
 
       <div v-if="activeTab === 'summary'" class="dialog-body">
         <section v-if="pendingList.length" class="mem-section">
-          <h3>Confirmações pendentes ({{ pendingList.length }})</h3>
+          <h3>{{ t("memory.pendingTitle", { count: pendingList.length }) }}</h3>
           <ul class="mem-list">
             <li v-for="item in pendingList" :key="item.id" class="mem-card pending-card">
               <div class="card-top">
@@ -250,7 +241,12 @@ defineExpose({ open, close });
               </div>
               <p class="card-value">{{ item.displayValue }}</p>
               <p v-if="item.targetMetric || item.targetDeadline" class="card-meta">
-                Indicador: {{ item.targetMetric ?? "—" }} · Prazo: {{ item.targetDeadline ?? "—" }}
+                {{
+                  t("memory.metricAndDeadline", {
+                    metric: item.targetMetric ?? "—",
+                    deadline: item.targetDeadline ?? "—",
+                  })
+                }}
               </p>
               <p class="card-meta">{{ item.rationale }} · {{ formatVersion(item.gameVersion) }}</p>
               <div class="card-actions">
@@ -260,7 +256,7 @@ defineExpose({ open, close });
                   :disabled="busy"
                   @click="emit('resolveConfirmation', item.id, true)"
                 >
-                  Confirmar
+                  {{ t("common.confirm") }}
                 </button>
                 <button
                   type="button"
@@ -268,7 +264,7 @@ defineExpose({ open, close });
                   :disabled="busy"
                   @click="emit('resolveConfirmation', item.id, false)"
                 >
-                  Dispensar
+                  {{ t("common.dismiss") }}
                 </button>
               </div>
             </li>
@@ -276,7 +272,7 @@ defineExpose({ open, close });
         </section>
 
         <section class="mem-section">
-          <h3>Objetivos e prioridades</h3>
+          <h3>{{ t("memory.objectivesTitle") }}</h3>
           <div v-if="summary?.country || summary?.inGameDate" class="meta-strip">
             <span v-if="summary.country" class="chip">
               {{ game?.entityLabel }}: {{ summary.country.displayValue }}
@@ -299,7 +295,7 @@ defineExpose({ open, close });
               </p>
             </li>
           </ul>
-          <p v-else class="empty-note">Nenhum objetivo registrado ainda.</p>
+          <p v-else class="empty-note">{{ t("memory.objectivesEmpty") }}</p>
 
           <ol v-if="summary?.priorities.length" class="priority-list">
             <li v-for="(prio, idx) in summary.priorities" :key="prio">
@@ -311,19 +307,26 @@ defineExpose({ open, close });
           <ul v-if="summary?.confirmedTargets.length" class="mem-list">
             <li v-for="target in summary.confirmedTargets" :key="target.id" class="mem-card">
               <div class="card-top">
-                <strong>Meta: {{ target.label }}</strong>
-                <span v-if="target.provenance.needsReevaluation" class="badge warn">Reavaliar</span>
+                <strong>{{ t("memory.targetPrefix", { label: target.label }) }}</strong>
+                <span v-if="target.provenance.needsReevaluation" class="badge warn">
+                  {{ t("memory.reevaluate") }}
+                </span>
               </div>
               <p class="card-value">{{ target.displayValue }}</p>
               <p class="card-meta">
-                Indicador: {{ target.targetMetric ?? "—" }} · Prazo: {{ target.targetDeadline ?? "—" }}
+                {{
+                  t("memory.metricAndDeadline", {
+                    metric: target.targetMetric ?? "—",
+                    deadline: target.targetDeadline ?? "—",
+                  })
+                }}
               </p>
             </li>
           </ul>
         </section>
 
         <section class="mem-section">
-          <h3>Situação conhecida e indicadores</h3>
+          <h3>{{ t("memory.situationTitle") }}</h3>
           <ul v-if="summary?.knownSituation.length" class="mem-list">
             <li v-for="obs in summary.knownSituation" :key="obs.id" class="mem-card">
               <div class="card-top">
@@ -331,7 +334,7 @@ defineExpose({ open, close });
                 <div class="badge-group">
                   <span class="badge">{{ formatSourceKind(obs.provenance.sourceKind) }}</span>
                   <span v-if="obs.provenance.needsReevaluation" class="badge warn">
-                    Reavaliar ({{ formatVersion(obs.provenance.gameVersion) }})
+                    {{ t("memory.reevaluateVersion", { version: formatVersion(obs.provenance.gameVersion) }) }}
                   </span>
                 </div>
               </div>
@@ -343,7 +346,7 @@ defineExpose({ open, close });
                 </template>
                 · {{ formatTime(obs.provenance.observedAtMs) }}
                 <template v-if="obs.provenance.correctedFromValue">
-                  · Corrigiu: {{ obs.provenance.correctedFromValue }}
+                  · {{ t("memory.correctedFrom", { value: obs.provenance.correctedFromValue }) }}
                 </template>
               </p>
 
@@ -355,19 +358,21 @@ defineExpose({ open, close });
                 <input
                   v-model="correctionValue"
                   type="text"
-                  placeholder="Novo valor corrigido"
-                  aria-label="Novo valor corrigido"
+                  :placeholder="t('memory.correctValuePlaceholder')"
+                  :aria-label="t('memory.correctValueAria')"
                 />
                 <input
                   v-model="correctionUnit"
                   type="text"
                   class="unit-input"
-                  placeholder="Unidade (opcional)"
-                  aria-label="Unidade opcional"
+                  :placeholder="t('memory.correctUnitPlaceholder')"
+                  :aria-label="t('memory.correctUnitAria')"
                 />
-                <button type="submit" class="primary-btn small" :disabled="busy">Salvar</button>
+                <button type="submit" class="primary-btn small" :disabled="busy">
+                  {{ t("common.save") }}
+                </button>
                 <button type="button" class="ghost-btn small" @click="cancelCorrection">
-                  Cancelar
+                  {{ t("common.cancel") }}
                 </button>
               </form>
               <div v-else class="card-actions">
@@ -377,22 +382,22 @@ defineExpose({ open, close });
                   :disabled="busy"
                   @click="startCorrection(obs)"
                 >
-                  Corrigir
+                  {{ t("memory.correctBtn") }}
                 </button>
               </div>
             </li>
           </ul>
-          <p v-else class="empty-note">Nenhum indicador observado ainda.</p>
+          <p v-else class="empty-note">{{ t("memory.situationEmpty") }}</p>
         </section>
 
         <section class="mem-section">
-          <h3>Decisões e dúvidas pendentes</h3>
+          <h3>{{ t("memory.decisionsTitle") }}</h3>
           <ul v-if="summary?.decisions.length" class="mem-list">
             <li v-for="dec in summary.decisions" :key="dec.id" class="mem-card">
               <div class="card-top">
                 <strong>{{ dec.label }}</strong>
                 <span v-if="dec.provenance.needsReevaluation" class="badge warn">
-                  Reavaliar após mudança de versão/DLCs
+                  {{ t("memory.reevaluateConfig") }}
                 </span>
               </div>
               <p class="card-value">{{ dec.displayValue }}</p>
@@ -404,7 +409,7 @@ defineExpose({ open, close });
           <ul v-if="summary?.openQuestions.length" class="mem-list">
             <li v-for="q in summary.openQuestions" :key="q.id" class="mem-card">
               <div class="card-top">
-                <strong>Dúvida: {{ q.label }}</strong>
+                <strong>{{ t("memory.questionPrefix", { label: q.label }) }}</strong>
               </div>
               <p class="card-value">{{ q.displayValue }}</p>
             </li>
@@ -413,12 +418,12 @@ defineExpose({ open, close });
             v-if="!summary?.decisions.length && !summary?.openQuestions.length"
             class="empty-note"
           >
-            Nenhuma decisão ou dúvida pendente registrada.
+            {{ t("memory.decisionsEmpty") }}
           </p>
         </section>
 
         <details v-if="historicalList.length" class="mem-history">
-          <summary>Histórico de observações e correções ({{ historicalList.length }})</summary>
+          <summary>{{ t("memory.historySummary", { count: historicalList.length }) }}</summary>
           <ul class="mem-list">
             <li v-for="hist in historicalList" :key="hist.id" class="mem-card muted-card">
               <div class="card-top">
@@ -437,14 +442,16 @@ defineExpose({ open, close });
 
       <div v-else class="dialog-body">
         <section class="mem-section">
-          <h3>Atualizar versão ou DLCs da campanha</h3>
+          <h3>{{ t("memory.config.updateTitle") }}</h3>
           <p class="empty-note">
-            Preserva a configuração histórica de origem das observações anteriores e marca
-            orientações afetadas para reavaliação.
+            {{ t("memory.config.updateNote") }}
           </p>
           <form class="config-form" @submit.prevent="submitConfigurationUpdate">
             <label class="field">
-              <span>Nova versão de {{ game?.displayName }}<template v-if="!game?.versionRequired"> (opcional)</template></span>
+              <span>
+                {{ t("memory.config.newVersion", { game: game?.displayName ?? "" }) }}
+                <template v-if="!game?.versionRequired"> ({{ t("common.optional") }})</template>
+              </span>
               <input
                 v-model="configVersion"
                 type="text"
@@ -466,20 +473,19 @@ defineExpose({ open, close });
               class="primary-btn"
               :disabled="busy || !canSaveConfig"
             >
-              Salvar nova configuração
+              {{ t("memory.config.saveBtn") }}
             </button>
           </form>
         </section>
 
         <section class="mem-section">
-          <h3>Voltar a um save anterior</h3>
+          <h3>{{ t("memory.branch.title") }}</h3>
           <p class="empty-note">
-            Cria uma nova campanha separada com histórico vazio, preservando a campanha atual
-            intacta.
+            {{ t("memory.branch.note") }}
           </p>
           <form class="config-form" @submit.prevent="submitBranchFromSave">
             <label class="field">
-              <span>Nome da nova campanha</span>
+              <span>{{ t("memory.branch.nameLabel") }}</span>
               <input
                 v-model="branchName"
                 type="text"
@@ -488,10 +494,10 @@ defineExpose({ open, close });
             </label>
             <label class="check-row">
               <input v-model="branchCopyObjectives" type="checkbox" />
-              <span>Copiar objetivos, prioridades e metas confirmadas desta campanha</span>
+              <span>{{ t("memory.branch.copyObjectives") }}</span>
             </label>
             <button type="submit" class="secondary-btn" :disabled="busy || !branchName.trim()">
-              Criar nova campanha para save anterior
+              {{ t("memory.branch.createBtn") }}
             </button>
           </form>
         </section>

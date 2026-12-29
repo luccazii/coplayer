@@ -232,7 +232,12 @@ pub async fn platform_select_window(
         let selected = targets()?
             .into_iter()
             .find(|window| window.id == window_id && window.pid == pid)
-            .ok_or("A janela não está mais disponível. Atualize a lista.")?;
+            .ok_or_else(|| {
+                crate::i18n::pick(
+                    "The window is no longer available. Refresh the list.",
+                    "A janela não está mais disponível. Atualize a lista.",
+                )
+            })?;
 
         {
             let mut target = state.target.lock().map_err(|e| e.to_string())?;

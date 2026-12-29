@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { useI18n } from "../../i18n";
 import type { AppInfo } from "../../lib/desktop";
 import {
   autoDetectCaptureTarget,
@@ -29,6 +30,7 @@ const emit = defineEmits<{
   refreshPlatform: [];
   close: [];
 }>();
+const { locale, t } = useI18n();
 const windows = defineModel<WindowTarget[]>("windows", { required: true });
 const selectedKey = ref("");
 const root = ref<HTMLElement | null>(null);
@@ -38,18 +40,22 @@ const shortcutMessage = ref("");
 let settingsDialog: HTMLDialogElement | null = null;
 
 const permissionLabel = computed(() => {
-  if (!props.desktop) return "Prévia web";
+  if (!props.desktop) return t("common.webPreview");
 
-  if (props.platform && !props.platform.supported) return "Indisponível neste sistema";
+  if (props.platform && !props.platform.supported) return t("settings.capture.permission.unavailable");
 
-  if (props.platform?.permissionGranted) return "Permissão ativa";
+  if (props.platform?.permissionGranted) return t("settings.capture.permission.granted");
 
-  return "Sem permissão";
+  return t("settings.capture.permission.denied");
 });
 
-const panelShortcutLabel = computed(
-  () => props.platform?.panelShortcut ?? (props.info?.platform === "windows" ? "Ctrl+Shift+Espaço" : "⌘⇧Espaço"),
-);
+const panelShortcutLabel = computed(() => {
+  if (props.platform?.panelShortcut) return props.platform.panelShortcut;
+
+  const space = locale.value === "en" ? "Space" : "Espaço";
+
+  return props.info?.platform === "windows" ? `Ctrl+Shift+${space}` : `⌘⇧${space}`;
+});
 
 const captureShortcutLabel = computed(
   () => props.platform?.captureShortcut ?? (props.info?.platform === "windows" ? "Ctrl+Shift+9" : "⌘⇧9"),
@@ -163,7 +169,7 @@ function onShortcutKeydown(event: KeyboardEvent) {
 
   const { accelerator, error } = shortcutAccelerator(event);
   if (error || !accelerator) {
-    shortcutMessage.value = error ?? "Tecla não reconhecida. Tente outra combinação.";
+    shortcutMessage.value = error ?? t("settings.capture.shortcutErrorKey");
     return;
   }
 
@@ -189,21 +195,21 @@ onBeforeUnmount(() => {
 <template>
   <section ref="root" class="settings-card" aria-labelledby="settings-capture-title">
     <div class="card-head">
-      <h2 id="settings-capture-title">Captura e overlay</h2>
+      <h2 id="settings-capture-title">{{ t("settings.capture.title") }}</h2>
       <span class="pill" :class="{ online: platform?.permissionGranted }">
         {{ permissionLabel }}
       </span>
     </div>
 
     <p v-if="!desktop" class="muted">
-      Abra o aplicativo desktop para selecionar a janela do jogo, capturar telas e alternar o foco.
+      {{ t("settings.capture.webNote") }}
     </p>
     <p v-else-if="info?.platform === 'linux'" class="muted" role="status">
-      Prova inicial Linux · 0.4 em andamento. Captura, ícone flutuante e retorno de foco ainda não estão implementados no Linux.
+      {{ t("settings.capture.linuxNote") }}
     </p>
     <template v-else-if="platform?.supported">
       <fieldset class="mode-fieldset">
-        <legend>Modo de captura</legend>
+        <legend>{{ t("settings.capture.modeLegend") }}</legend>
         <div class="mode-options">
           <button
             type="button"
@@ -212,7 +218,7 @@ onBeforeUnmount(() => {
             :disabled="busy"
             @click="run(() => chooseCaptureMode('window'))"
           >
-            Janela do jogo (padrão)
+            {{ t("settings.capture.modeWindow") }}
           </button>
           <button
             type="button"
@@ -221,13 +227,13 @@ onBeforeUnmount(() => {
             :disabled="busy"
             @click="run(() => chooseCaptureMode('display'))"
           >
-            Monitor inteiro
+            {{ t("settings.capture.modeDisplay") }}
           </button>
         </div>
       </fieldset>
 
       <p v-if="platform.captureMode === 'display'" role="note" class="privacy-warning">
-        <strong>Aviso de privacidade:</strong> no modo Monitor inteiro, notificações do sistema e outras janelas visíveis nesse monitor entram na captura enviada ao provedor. O overlay e o ícone do Coplayer continuam excluídos da imagem.
+        <strong>{{ t("settings.capture.privacyTitle") }}</strong> {{ t("settings.capture.privacyBody") }}
       </p>
 
       <div class="action-row">
@@ -238,7 +244,7 @@ onBeforeUnmount(() => {
           :disabled="busy"
           @click="run(requestCapturePermission)"
         >
-          Solicitar permissão de captura
+          {{ t("settings.capture.requestPermission") }}
         </button>
         <button
           type="button"
@@ -246,7 +252,7 @@ onBeforeUnmount(() => {
           :disabled="busy || !platform.permissionGranted"
           @click="run(detectTarget)"
         >
-          Detectar automaticamente
+          {{ t("settings.capture.autoDetect") }}
         </button>
         <button
           type="button"
@@ -254,15 +260,15 @@ onBeforeUnmount(() => {
           :disabled="busy"
           @click="run(refreshWindows)"
         >
-          Atualizar janelas
+          {{ t("settings.capture.refreshWindows") }}
         </button>
       </div>
 
       <label for="ov-capture-target">
         {{
           platform.captureMode === "display"
-            ? "Janela de referência do monitor (opcional)"
-            : "Janela do jogo"
+            ? t("settings.capture.displayRefLabel")
+            : t("settings.capture.windowLabel")
         }}
       </label>
       <select
@@ -272,7 +278,7 @@ onBeforeUnmount(() => {
         @change="run(selectWindow)"
       >
         <option value="" disabled>
-          {{ windows.length ? "Escolha uma janela" : "Clique em Atualizar janelas" }}
+          {{ windows.length ? t("settings.capture.chooseWindow") : t("settings.capture.clickRefresh") }}
         </option>
         <option v-for="win in windows" :key="windowKey(win)" :value="windowKey(win)">
           {{ win.appName }} · {{ win.title }} ({{ Math.round(win.width) }} × {{ Math.round(win.height) }})
@@ -280,16 +286,23 @@ onBeforeUnmount(() => {
       </select>
 
       <p v-if="platform.captureMode === 'display'" class="selected-note">
-        Modo ativo: Monitor inteiro (Coplayer excluído)<template v-if="platform.selected">
-          · monitor de {{ platform.selected.appName }}{{ platform.autoDetected ? " (automático)" : "" }}
+        {{ t("settings.capture.activeDisplay") }}<template v-if="platform.selected">
+          {{ " " + t("settings.capture.activeDisplayMonitor", { app: platform.selected.appName }) }}{{ platform.autoDetected ? t("settings.capture.autoTag") : "" }}
         </template>
       </p>
       <p v-else-if="platform.selected" class="selected-note">
-        Alvo ativo: {{ platform.selected.appName }} · {{ platform.selected.title }} ·
-        {{ platform.autoDetected ? "detectado automaticamente" : "selecionado manualmente" }}
+        {{
+          t("settings.capture.activeTarget", {
+            app: platform.selected.appName,
+            title: platform.selected.title,
+            source: platform.autoDetected
+              ? t("settings.capture.detectedAuto")
+              : t("settings.capture.selectedManual"),
+          })
+        }}
       </p>
       <p v-else class="muted">
-        Abra o overlay com <kbd>{{ panelShortcutLabel }}</kbd> sobre o jogo para detectar o alvo automaticamente ou escolha uma janela acima.
+        {{ t("settings.capture.autoHint", { shortcut: panelShortcutLabel }) }}
       </p>
 
       <div class="action-row">
@@ -299,7 +312,7 @@ onBeforeUnmount(() => {
           :disabled="busy"
           @click="run(toggleIcon)"
         >
-          {{ platform.iconVisible ? "Ocultar ícone flutuante" : "Mostrar ícone flutuante" }}
+          {{ platform.iconVisible ? t("settings.capture.hideIcon") : t("settings.capture.showIcon") }}
         </button>
         <button
           type="button"
@@ -307,20 +320,20 @@ onBeforeUnmount(() => {
           :disabled="busy"
           @click="run(returnToGame)"
         >
-          Voltar ao jogo
+          {{ t("settings.capture.returnToGame") }}
         </button>
       </div>
 
       <div class="shortcut-editor" :class="{ recording: recordingShortcut }">
         <div class="shortcut-head">
-          <span class="shortcut-title">Atalho de captura</span>
-          <kbd id="ov-capture-shortcut">{{ recordingShortcut ? "Pressione…" : captureShortcutLabel }}</kbd>
+          <span class="shortcut-title">{{ t("settings.capture.shortcutTitle") }}</span>
+          <kbd id="ov-capture-shortcut">{{ recordingShortcut ? t("settings.capture.shortcutPress") : captureShortcutLabel }}</kbd>
         </div>
         <p class="muted">
           {{
             recordingShortcut
-              ? "Pressione a combinação desejada agora. Esc cancela."
-              : "Combinação global para tirar print e anexar ao chat selecionado. Use Ctrl, ⌘/Win ou Alt com uma tecla."
+              ? t("settings.capture.shortcutRecording")
+              : t("settings.capture.shortcutHelp")
           }}
         </p>
         <div class="action-row">
@@ -331,7 +344,7 @@ onBeforeUnmount(() => {
             class="secondary-btn"
             @click="cancelRecording"
           >
-            Cancelar
+            {{ t("common.cancel") }}
           </button>
           <button
             v-else
@@ -341,7 +354,7 @@ onBeforeUnmount(() => {
             :disabled="busy || savingShortcut"
             @click="startRecording"
           >
-            {{ savingShortcut ? "Salvando…" : "Alterar atalho" }}
+            {{ savingShortcut ? t("common.saving") : t("settings.capture.shortcutChange") }}
           </button>
           <button
             v-if="!recordingShortcut && platform.captureShortcutCustom"
@@ -351,18 +364,18 @@ onBeforeUnmount(() => {
             :disabled="busy || savingShortcut"
             @click="restoreDefaultShortcut"
           >
-            Restaurar padrão
+            {{ t("settings.capture.shortcutReset") }}
           </button>
         </div>
         <p v-if="shortcutMessage" role="alert" class="dialog-error">{{ shortcutMessage }}</p>
       </div>
 
       <p class="muted shortcuts-line">
-        Globais: <kbd>{{ panelShortcutLabel }}</kbd> alterna overlay · <kbd>{{ captureShortcutLabel }}</kbd> captura para o chat.<br />
-        No overlay: <kbd>F1</kbd> Conversas · <kbd>F2</kbd> Campanha · <kbd>Esc</kbd> fecha camada aberta ou oculta o overlay.
+        {{ t("settings.capture.shortcutsGlobal", { panel: panelShortcutLabel, capture: captureShortcutLabel }) }}<br />
+        {{ t("settings.capture.shortcutsOverlay") }}
       </p>
       <p v-if="platform.shortcutError" role="alert" class="dialog-error">
-        Atalho indisponível: {{ platform.shortcutError }}
+        {{ t("settings.capture.shortcutUnavailable", { error: platform.shortcutError }) }}
       </p>
     </template>
   </section>
