@@ -392,6 +392,128 @@ async fn call(
         return Ok(json!({"content": text_content(json!(report))}));
     }
 
+    if params["name"] == "analyze_poe2_map_hazards" {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct MapArgs {
+            #[serde(default)]
+            campaign_id: Option<String>,
+            #[serde(flatten)]
+            request: crate::game::poe2_endgame::MapHazardRequest,
+        }
+
+        let input: MapArgs = serde_json::from_value(params["arguments"].clone())
+            .map_err(|_| "Invalid PoE2 map hazard arguments.")?;
+        let store = lock()?;
+        let campaign = match input.campaign_id {
+            Some(id) => id,
+            None => {
+                store
+                    .selected_draft()
+                    .map_err(|_| "Nenhuma campanha ativa.")?
+                    .campaign_id
+            }
+        };
+        let game = store.campaign_game(&campaign)?.resolve()?;
+        if game.preset.id != "poe2" {
+            return Err(
+                "Map hazard analysis is available only for Path of Exile 2 campaigns.".into(),
+            );
+        }
+
+        let config = store.current_campaign_configuration(&campaign)?;
+        let report = crate::game::poe2_endgame::analyze_map_hazards(
+            &campaign,
+            &config.game_version,
+            &input.request,
+            crate::i18n::current(),
+        );
+
+        return Ok(json!({"content": text_content(json!(report))}));
+    }
+
+    if params["name"] == "plan_poe2_atlas_route" {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct AtlasArgs {
+            #[serde(default)]
+            campaign_id: Option<String>,
+            #[serde(flatten)]
+            request: crate::game::poe2_endgame::AtlasRouteRequest,
+        }
+
+        let input: AtlasArgs = serde_json::from_value(params["arguments"].clone())
+            .map_err(|_| "Invalid PoE2 Atlas route arguments.")?;
+        let store = lock()?;
+        let campaign = match input.campaign_id {
+            Some(id) => id,
+            None => {
+                store
+                    .selected_draft()
+                    .map_err(|_| "Nenhuma campanha ativa.")?
+                    .campaign_id
+            }
+        };
+        let game = store.campaign_game(&campaign)?.resolve()?;
+        if game.preset.id != "poe2" {
+            return Err(
+                "Atlas route planning is available only for Path of Exile 2 campaigns.".into(),
+            );
+        }
+
+        let config = store.current_campaign_configuration(&campaign)?;
+        let report = crate::game::poe2_endgame::plan_atlas_route(
+            &campaign,
+            &config.game_version,
+            &input.request,
+            crate::i18n::current(),
+        );
+
+        return Ok(json!({"content": text_content(json!(report))}));
+    }
+
+    if params["name"] == "get_poe2_encounter_guide" {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct EncounterArgs {
+            #[serde(default)]
+            campaign_id: Option<String>,
+            #[serde(flatten)]
+            request: crate::game::poe2_encounters::EncounterGuideRequest,
+        }
+
+        let input: EncounterArgs = serde_json::from_value(params["arguments"].clone())
+            .map_err(|_| "Invalid PoE2 encounter guide arguments.")?;
+        let store = lock()?;
+        let campaign = match input.campaign_id {
+            Some(id) => id,
+            None => {
+                store
+                    .selected_draft()
+                    .map_err(|_| "Nenhuma campanha ativa.")?
+                    .campaign_id
+            }
+        };
+        let game = store.campaign_game(&campaign)?.resolve()?;
+        if game.preset.id != "poe2" {
+            return Err(
+                "Encounter guides are available only for Path of Exile 2 campaigns.".into(),
+            );
+        }
+
+        let config = store.current_campaign_configuration(&campaign)?;
+        let snapshot = store.knowledge_snapshot_for_request(&campaign, None).ok();
+        let report = crate::game::poe2_encounters::query_encounter_guide(
+            &campaign,
+            &config.game_version,
+            &input.request,
+            snapshot.as_ref(),
+            crate::i18n::current(),
+        );
+
+        return Ok(json!({"content": text_content(json!(report))}));
+    }
+
     if params["name"] == "import_capture" {
         use base64::{Engine as _, engine::general_purpose::STANDARD};
         let mut input: crate::storage::imports::Import =
@@ -631,6 +753,34 @@ async fn respond(frame: &[u8], session: &mut Session<'_>, store: &StorageState) 
                 "threat":{"type":"object"},
                 "captureStale":{"type":"boolean"},
                 "unknownBuffs":{"type":"boolean"}}},
+              "annotations":{"readOnlyHint":true,"destructiveHint":false}}),
+            json!({"name":"analyze_poe2_map_hazards","description":"Evaluate pasted Path of Exile 2 waystone/map modifier lines locally against optional character defenses, reporting conditional vs matched-build risks and supported compound hazards. Strictly local.",
+              "inputSchema":{"type":"object","additionalProperties":false,"required":["mapText"],"properties":{
+                "campaignId":{"type":"string"},
+                "mapText":{"type":"string","maxLength":16384},
+                "characterTotals":{"type":"object"},
+                "reliesOnRecovery":{"type":"boolean"},
+                "reliesOnEvasion":{"type":"boolean"}}},
+              "annotations":{"readOnlyHint":true,"destructiveHint":false}}),
+            json!({"name":"plan_poe2_atlas_route","description":"Compute reachable Path of Exile 2 Atlas skill nodes locally from confirmed allocated nodes and available points, respecting exclusive choices and excluding unconfirmed/unused trees.",
+              "inputSchema":{"type":"object","additionalProperties":false,"properties":{
+                "campaignId":{"type":"string"},
+                "treeId":{"type":"string"},
+                "mode":{"type":"string"},
+                "allocated":{"type":"array","items":{"type":"string"}},
+                "availablePoints":{"type":"integer","minimum":0,"maximum":200},
+                "subtree":{"type":"string"},
+                "target":{"type":"string"},
+                "allocationRulesIncomplete":{"type":"boolean"}}},
+              "annotations":{"readOnlyHint":true,"destructiveHint":false}}),
+            json!({"name":"get_poe2_encounter_guide","description":"Resolve Path of Exile 2 boss and encounter cues locally with variant disambiguation, campaign spoiler boundaries, brief in-fight cue/response separated from long-form evidence, and optional defense checks.",
+              "inputSchema":{"type":"object","additionalProperties":false,"required":["query"],"properties":{
+                "campaignId":{"type":"string"},
+                "query":{"type":"string","minLength":1,"maxLength":256},
+                "areaOrVariant":{"type":"string","maxLength":256},
+                "currentAct":{"type":"integer","minimum":1,"maximum":6},
+                "includeSpoilers":{"type":"boolean"},
+                "characterTotals":{"type":"object"}}},
               "annotations":{"readOnlyHint":true,"destructiveHint":false}}),
             json!({"name":"import_capture","description":"Import one image explicitly provided by the player into a specific chat. Use attachment only for exact original base64 bytes, or picker to let the player choose in Coplayer. PNG or JPEG up to 8 MiB, 4096 pixels per side. Never invent bytes or use paths. Omit unknown original time. Retry with identical requestId. Then call read_capture.",
               "inputSchema":{"type":"object","additionalProperties":false,"required":["campaignId","chatId","requestId","source"],"properties":{
@@ -1133,7 +1283,7 @@ mod tests {
                 .unwrap()
                 .contains("freshness")
         );
-        assert_eq!(replies[1]["tools"].as_array().unwrap().len(), 22);
+        assert_eq!(replies[1]["tools"].as_array().unwrap().len(), 25);
         assert_eq!(replies[2]["isError"], true);
         let context: Value =
             serde_json::from_str(replies[3]["content"][0]["text"].as_str().unwrap()).unwrap();

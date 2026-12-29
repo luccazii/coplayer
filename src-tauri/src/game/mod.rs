@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 pub mod poe2;
 pub mod poe2_campaign;
 pub mod poe2_comparison;
+pub mod poe2_encounters;
+pub mod poe2_endgame;
 pub mod victoria3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

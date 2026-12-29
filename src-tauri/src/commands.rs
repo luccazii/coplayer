@@ -704,3 +704,106 @@ pub fn poe2_compare_equipment(
         crate::i18n::current(),
     ))
 }
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Poe2MapHazardInput {
+    pub campaign_id: String,
+    #[serde(flatten)]
+    pub request: crate::game::poe2_endgame::MapHazardRequest,
+}
+
+#[tauri::command]
+pub fn poe2_analyze_map_hazards(
+    input: Poe2MapHazardInput,
+    state: State<'_, StorageState>,
+) -> Result<crate::game::poe2_endgame::MapHazardReport, String> {
+    let store = state.0.lock().map_err(|e| e.to_string())?;
+    let game = store.campaign_game(&input.campaign_id)?.resolve()?;
+    if game.preset.id != "poe2" {
+        return Err(crate::i18n::pick(
+            "Map hazard analysis is available only for Path of Exile 2 campaigns.",
+            "A análise de riscos de mapa está disponível apenas para campanhas de Path of Exile 2.",
+        )
+        .into());
+    }
+
+    let config = store.current_campaign_configuration(&input.campaign_id)?;
+
+    Ok(crate::game::poe2_endgame::analyze_map_hazards(
+        &input.campaign_id,
+        &config.game_version,
+        &input.request,
+        crate::i18n::current(),
+    ))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Poe2AtlasRouteInput {
+    pub campaign_id: String,
+    #[serde(flatten)]
+    pub request: crate::game::poe2_endgame::AtlasRouteRequest,
+}
+
+#[tauri::command]
+pub fn poe2_atlas_reachable_nodes(
+    input: Poe2AtlasRouteInput,
+    state: State<'_, StorageState>,
+) -> Result<crate::game::poe2_endgame::AtlasRouteReport, String> {
+    let store = state.0.lock().map_err(|e| e.to_string())?;
+    let game = store.campaign_game(&input.campaign_id)?.resolve()?;
+    if game.preset.id != "poe2" {
+        return Err(crate::i18n::pick(
+            "Atlas route planning is available only for Path of Exile 2 campaigns.",
+            "O planejamento de rotas do Atlas está disponível apenas para campanhas de Path of Exile 2.",
+        )
+        .into());
+    }
+
+    let config = store.current_campaign_configuration(&input.campaign_id)?;
+
+    Ok(crate::game::poe2_endgame::plan_atlas_route(
+        &input.campaign_id,
+        &config.game_version,
+        &input.request,
+        crate::i18n::current(),
+    ))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Poe2EncounterGuideInput {
+    pub campaign_id: String,
+    #[serde(flatten)]
+    pub request: crate::game::poe2_encounters::EncounterGuideRequest,
+}
+
+#[tauri::command]
+pub fn poe2_encounter_guide(
+    input: Poe2EncounterGuideInput,
+    state: State<'_, StorageState>,
+) -> Result<crate::game::poe2_encounters::EncounterGuideReport, String> {
+    let store = state.0.lock().map_err(|e| e.to_string())?;
+    let game = store.campaign_game(&input.campaign_id)?.resolve()?;
+    if game.preset.id != "poe2" {
+        return Err(crate::i18n::pick(
+            "Encounter guides are available only for Path of Exile 2 campaigns.",
+            "Os guias de encontros estão disponíveis apenas para campanhas de Path of Exile 2.",
+        )
+        .into());
+    }
+
+    let config = store.current_campaign_configuration(&input.campaign_id)?;
+    let snapshot = store
+        .knowledge_snapshot_for_request(&input.campaign_id, None)
+        .ok();
+
+    Ok(crate::game::poe2_encounters::query_encounter_guide(
+        &input.campaign_id,
+        &config.game_version,
+        &input.request,
+        snapshot.as_ref(),
+        crate::i18n::current(),
+    ))
+}

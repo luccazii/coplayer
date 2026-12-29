@@ -968,3 +968,28 @@ Character totals: Fire Res 78%, Dex 112, Level 42";
     assert!(!serialized.contains("Fire Res 78%"));
     assert!(!serialized.contains("Dex 112"));
 }
+
+#[test]
+fn poe2_outbound_search_never_contains_raw_map_modifiers_or_private_atlas_allocations() {
+    let map_and_atlas_question = "\
+Esse mapa é perigoso para minha Lightning Arrow?
+Waystone (Tier 14)
+Players have -14% to all Maximum Resistances
+Monsters gain 28% of Damage as Extra Fire Damage
+My allocated Atlas nodes: AtlasGenericStart, Delwyn's Tracking (14 points left)";
+
+    let plan = sample_plan(
+        Some("poe2"),
+        "1.0.0",
+        map_and_atlas_question,
+        "http://127.0.0.1:8000",
+    );
+    let request =
+        super::client::build_search_request(&plan, "poe2").expect("expected canonical gem key");
+    let serialized = serde_json::to_string(&request).unwrap();
+
+    assert_eq!(request.terms, vec!["lightning_arrow"]);
+    assert!(!serialized.contains("Waystone (Tier 14)"));
+    assert!(!serialized.contains("-14% to all Maximum Resistances"));
+    assert!(!serialized.contains("AtlasGenericStart"));
+}
