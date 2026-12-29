@@ -2388,7 +2388,8 @@ fn poe2_campaign_reopens_and_retrieves_only_with_the_selected_game_identity() {
         .unwrap();
     assert_eq!(prepared.retrieval.game_id.as_deref(), Some("poe2"));
     assert_eq!(prepared.retrieval.game_version, "1.0.0");
-    assert!(!prepared.retrieval.settings.enabled);
+    assert!(prepared.retrieval.settings.enabled);
+    assert!(prepared.retrieval.settings.api_url.is_empty());
 
     let prompt =
         crate::game::compose_instructions(&prepared.request.game, crate::i18n::Locale::PtBr);
