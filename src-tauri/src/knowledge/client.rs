@@ -4,7 +4,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{RetrievalOutcome, RetrievalPlan, games, resolve_search_token};
+use super::{RetrievalOutcome, RetrievalPlan, TokenSource, auth, games};
 
 pub const MAX_EVIDENCE_BYTES: usize = 6144;
 pub const MAX_EVIDENCE_ITEMS: usize = 5;
@@ -224,57 +224,177 @@ pub fn validate_api_url(raw: &str) -> Result<String, String> {
         return Ok(String::new());
     }
 
-    let remainder = trimmed
-        .strip_prefix("http://127.0.0.1:")
-        .or_else(|| trimmed.strip_prefix("http://localhost:"))
-        .ok_or_else(|| {
-            crate::i18n::pick(
-                "Use a local address in the format http://127.0.0.1:PORT.",
-                "Use um endereço local no formato http://127.0.0.1:PORTA.",
-            )
-        })?;
+    let parsed = tauri::Url::parse(trimmed).map_err(|_| {
+        crate::i18n::pick(
+            "Enter a valid HTTPS URL (e.g. https://content.example.com) or local address (http://127.0.0.1:PORT).",
+            "Informe um endereço HTTPS válido (ex.: https://content.example.com) ou local (http://127.0.0.1:PORTA).",
+        )
+        .to_string()
+    })?;
 
-    let port = remainder
-        .parse::<u16>()
-        .ok()
-        .filter(|port| *port != 0)
-        .ok_or_else(|| {
-            crate::i18n::pick(
-                "Enter a valid port in http://127.0.0.1:PORT (with no extra path).",
-                "Informe uma porta válida em http://127.0.0.1:PORTA (sem caminho extra).",
-            )
-        })?;
+    if !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        return Err(crate::i18n::pick(
+            "Do not include credentials, query parameters, or fragments in the knowledge base URL.",
+            "Não inclua credenciais, parâmetros de consulta ou fragmentos no endereço da base.",
+        )
+        .into());
+    }
 
-    Ok(format!("http://127.0.0.1:{port}"))
+    if parsed.path() != "/" {
+        return Err(crate::i18n::pick(
+            "Enter only the base URL with no extra path (e.g. https://content.example.com or http://127.0.0.1:8000).",
+            "Informe apenas o endereço base sem caminho extra (ex.: https://content.example.com ou http://127.0.0.1:8000).",
+        )
+        .into());
+    }
+
+    match parsed.scheme() {
+        "http" => {
+            let host = match parsed.host_str() {
+                Some("127.0.0.1" | "localhost") => "127.0.0.1",
+                Some("[::1]") => "[::1]",
+                _ => {
+                    return Err(crate::i18n::pick(
+                        "Plain HTTP is only allowed for local loopback addresses (http://127.0.0.1:PORT). Use HTTPS for remote hosts.",
+                        "HTTP sem criptografia só é permitido para endereços locais (http://127.0.0.1:PORTA). Use HTTPS para servidores remotos.",
+                    )
+                    .into());
+                }
+            };
+
+            let port = parsed.port().filter(|port| *port != 0).ok_or_else(|| {
+                crate::i18n::pick(
+                    "Enter a valid port in http://127.0.0.1:PORT (with no extra path).",
+                    "Informe uma porta válida em http://127.0.0.1:PORTA (sem caminho extra).",
+                )
+            })?;
+
+            Ok(format!("http://{host}:{port}"))
+        }
+        "https" => {
+            let host = parsed.host_str().filter(|h| !h.is_empty()).ok_or_else(|| {
+                crate::i18n::pick(
+                    "Enter a valid HTTPS host.",
+                    "Informe um servidor HTTPS válido.",
+                )
+            })?;
+
+            if parsed.port() == Some(0) {
+                return Err(crate::i18n::pick(
+                    "Enter a valid port in the HTTPS URL.",
+                    "Informe uma porta válida no endereço HTTPS.",
+                )
+                .into());
+            }
+
+            match parsed.port() {
+                Some(port) => Ok(format!("https://{host}:{port}")),
+                None => Ok(format!("https://{host}")),
+            }
+        }
+        _ => Err(crate::i18n::pick(
+            "Use https:// for remote servers or http://127.0.0.1:PORT for a local server.",
+            "Use https:// para servidores remotos ou http://127.0.0.1:PORTA para um servidor local.",
+        )
+        .into()),
+    }
 }
 
-fn http_client(timeout: Duration) -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
-        .no_proxy()
+pub(super) fn http_client(api_url: &str, timeout: Duration) -> Result<reqwest::Client, String> {
+    let mut builder = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(CONNECT_TIMEOUT)
-        .timeout(timeout)
-        .build()
-        .map_err(|_| {
-            crate::i18n::pick(
-                "Failed to initialize local HTTP client.",
-                "Falha ao inicializar cliente HTTP local.",
-            )
-            .to_string()
-        })
+        .timeout(timeout);
+
+    if api_url.starts_with("http://127.0.0.1:") || api_url.starts_with("http://[::1]:") {
+        builder = builder.no_proxy();
+    }
+
+    builder.build().map_err(|err| {
+        eprintln!("[coplayer::knowledge] http_client build failed: {err:?}");
+
+        crate::i18n::pick(
+            "Failed to initialize HTTP client.",
+            "Falha ao inicializar cliente HTTP.",
+        )
+        .to_string()
+    })
+}
+
+pub async fn fetch_games_authenticated(api_url: &str) -> Result<Vec<RemoteGameSummary>, String> {
+    let normalized = validate_api_url(api_url)?;
+    if normalized.is_empty() {
+        return Err(crate::i18n::pick(
+            "Enter the knowledge base URL before testing the connection.",
+            "Informe o endereço da base de conhecimento antes de testar a conexão.",
+        )
+        .into());
+    }
+
+    let Some((token, source)) = auth::resolve_bearer_for_api(&normalized).await? else {
+        return Err(crate::i18n::pick(
+            "Sign in with your account or configure a search token first.",
+            "Entre com sua conta ou configure um token de busca primeiro.",
+        )
+        .into());
+    };
+
+    match fetch_games_with_status(&normalized, &token).await {
+        Ok(games) => Ok(games),
+        Err(FetchGamesError::Unauthorized) if source == TokenSource::Oauth => {
+            let fresh = auth::refresh_oauth_session(&normalized, &token)
+                .await
+                .map_err(|err| match err {
+                    auth::RefreshFailure::InvalidGrant(msg)
+                    | auth::RefreshFailure::Transient(msg) => msg,
+                })?;
+
+            fetch_games(&normalized, &fresh).await
+        }
+        Err(FetchGamesError::Unauthorized) => Err(crate::i18n::pick(
+            "Knowledge base credential expired or rejected.",
+            "Credencial da base expirada ou recusada.",
+        )
+        .into()),
+        Err(FetchGamesError::Other(message)) => Err(message),
+    }
+}
+
+enum FetchGamesError {
+    Unauthorized,
+    Other(String),
 }
 
 pub async fn fetch_games(api_url: &str, token: &str) -> Result<Vec<RemoteGameSummary>, String> {
     let normalized = validate_api_url(api_url)?;
     if normalized.is_empty() {
         return Err(crate::i18n::pick(
-            "Enter the local API URL before testing the connection.",
-            "Informe o endereço da API local antes de testar a conexão.",
+            "Enter the knowledge base URL before testing the connection.",
+            "Informe o endereço da base de conhecimento antes de testar a conexão.",
         )
         .into());
     }
 
-    let client = http_client(REQUEST_TIMEOUT)?;
+    match fetch_games_with_status(&normalized, token).await {
+        Ok(games) => Ok(games),
+        Err(FetchGamesError::Unauthorized) => Err(crate::i18n::pick(
+            "Knowledge base credential expired or rejected.",
+            "Credencial da base expirada ou recusada.",
+        )
+        .into()),
+        Err(FetchGamesError::Other(message)) => Err(message),
+    }
+}
+
+async fn fetch_games_with_status(
+    normalized: &str,
+    token: &str,
+) -> Result<Vec<RemoteGameSummary>, FetchGamesError> {
+    let client = http_client(normalized, REQUEST_TIMEOUT).map_err(FetchGamesError::Other)?;
     let response = client
         .get(format!("{normalized}/v1/games"))
         .bearer_auth(token)
@@ -283,43 +403,55 @@ pub async fn fetch_games(api_url: &str, token: &str) -> Result<Vec<RemoteGameSum
         .await
         .map_err(|err| {
             if err.is_timeout() {
-                crate::i18n::pick(
-                    "Timed out connecting to the knowledge base.",
-                    "Tempo esgotado ao conectar na base de conhecimento.",
+                FetchGamesError::Other(
+                    crate::i18n::pick(
+                        "Timed out connecting to the knowledge base.",
+                        "Tempo esgotado ao conectar na base de conhecimento.",
+                    )
+                    .to_string(),
                 )
-                .to_string()
             } else {
-                crate::i18n::pick(
-                    "Could not connect to the local knowledge base.",
-                    "Não foi possível conectar na base de conhecimento local.",
+                FetchGamesError::Other(
+                    crate::i18n::pick(
+                        "Could not connect to the knowledge base.",
+                        "Não foi possível conectar na base de conhecimento.",
+                    )
+                    .to_string(),
                 )
-                .to_string()
             }
         })?;
 
     let status = response.status();
-    if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-        return Err(crate::i18n::pick(
-            "Knowledge base credential expired or rejected.",
-            "Credencial da base expirada ou recusada.",
-        )
-        .into());
+    if status == reqwest::StatusCode::UNAUTHORIZED {
+        return Err(FetchGamesError::Unauthorized);
+    }
+
+    if status == reqwest::StatusCode::FORBIDDEN {
+        return Err(FetchGamesError::Other(
+            crate::i18n::pick(
+                "Knowledge base credential expired or rejected.",
+                "Credencial da base expirada ou recusada.",
+            )
+            .into(),
+        ));
     }
 
     if !status.is_success() {
         let code = status.as_u16();
-        return Err(match crate::i18n::current() {
+        return Err(FetchGamesError::Other(match crate::i18n::current() {
             crate::i18n::Locale::En => format!("The knowledge base returned HTTP {code}."),
             crate::i18n::Locale::PtBr => format!("A base de conhecimento retornou HTTP {code}."),
-        });
+        }));
     }
 
     let envelope: WireGamesEnvelope = response.json().await.map_err(|_| {
-        crate::i18n::pick(
-            "Invalid response from the knowledge base.",
-            "Resposta inválida da base de conhecimento.",
+        FetchGamesError::Other(
+            crate::i18n::pick(
+                "Invalid response from the knowledge base.",
+                "Resposta inválida da base de conhecimento.",
+            )
+            .to_string(),
         )
-        .to_string()
     })?;
 
     let games = envelope
@@ -471,11 +603,11 @@ pub(super) async fn retrieve_with_timeout(
         };
     };
 
-    let token = match token_override {
-        Some(value) if !value.trim().is_empty() => value.trim().to_string(),
-        _ => match resolve_search_token() {
-            Some((value, _)) => value,
-            None => {
+    let (token, source) = match token_override {
+        Some(value) if !value.trim().is_empty() => (value.trim().to_string(), TokenSource::Env),
+        _ => match auth::resolve_bearer_for_api(&api_url).await {
+            Ok(Some(resolved)) => resolved,
+            Ok(None) => {
                 return RetrievalOutcome::Fallback {
                     reason: crate::i18n::pick(
                         "Knowledge base token not configured; analysis continued without lookup.",
@@ -484,10 +616,19 @@ pub(super) async fn retrieve_with_timeout(
                     .into(),
                 };
             }
+            Err(_) => {
+                return RetrievalOutcome::Fallback {
+                    reason: crate::i18n::pick(
+                        "Knowledge base credential expired or rejected; analysis continued without lookup.",
+                        "Credencial da base expirada ou recusada; análise continuou sem consulta.",
+                    )
+                    .into(),
+                };
+            }
         },
     };
 
-    let Ok(client) = http_client(timeout) else {
+    let Ok(client) = http_client(&api_url, timeout) else {
         return RetrievalOutcome::Fallback {
             reason: crate::i18n::pick(
                 "Failed to initialize knowledge base client; analysis continued without lookup.",
@@ -497,7 +638,7 @@ pub(super) async fn retrieve_with_timeout(
         };
     };
 
-    let response = match client
+    let mut response = match client
         .post(format!("{api_url}/v1/search"))
         .bearer_auth(&token)
         .header("Accept", "application/json")
@@ -525,6 +666,20 @@ pub(super) async fn retrieve_with_timeout(
             };
         }
     };
+
+    if response.status() == reqwest::StatusCode::UNAUTHORIZED
+        && source == TokenSource::Oauth
+        && let Ok(fresh_token) = auth::refresh_oauth_session(&api_url, &token).await
+        && let Ok(retried) = client
+            .post(format!("{api_url}/v1/search"))
+            .bearer_auth(&fresh_token)
+            .header("Accept", "application/json")
+            .json(&request_body)
+            .send()
+            .await
+    {
+        response = retried;
+    }
 
     let status = response.status();
     if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {

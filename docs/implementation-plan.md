@@ -480,6 +480,12 @@ COPLAYER_POE2_CASES="$PWD/../coplayer-content-host/importer/data/eval/poe2.pilot
   - Added `scripts/verify-windows-bundle.mjs`, `build:desktop:windows` in `package.json`, `.github/workflows/windows.yml` (triggered by `/ci` or `workflow_dispatch`), and the on-device verification checklist in `docs/windows-proof.md`.
 - **Status:** Automated macOS checks (`npm run lint`, `npm run build`, `npm run test:overlay`, `npm run check:rust`, `npm run test:rust`) verified locally; Windows CI build (`windows-latest`) and on-device Windows 10/11 verification (install, OAuth, capture, overlay, Victoria 3 focus, multi-monitor/DPI) remain pending.
 
+### Desktop release workflows
+
+- The Windows, Linux, and macOS workflows publish individually. The [combined workflow](../.github/workflows/desktop-release.yml) runs the same verified packages in parallel for the dispatched commit and publishes one release after all requested builds and checksum checks pass. All four workflows support draft and prerelease options.
+- On the development checkout, local verification passed Actionlint, frontend lint and build, Rust formatting and Clippy, 157 Rust tests, and the macOS desktop build. The macOS ZIP preserved the built app's signature and executable permissions. An AppImage fixture verified archive layout, file permissions, and checksums. A stubbed GitHub CLI verified the release arguments and confirmed that missing or altered assets and tags pointing to a different commit block publication.
+- GitHub-hosted release execution and native install acceptance remain pending.
+
 ### First-Arrival Onboarding Flow (2026-12-26)
 
 - **Scope:** Implemented the 4-step animated Vue 3 / TypeScript onboarding experience for new desktop players (`workspace.campaigns.length === 0`) without introducing database migrations or backend abstractions:
