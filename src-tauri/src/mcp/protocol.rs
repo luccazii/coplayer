@@ -311,8 +311,10 @@ async fn call(
         } else {
             store.session_briefing(&campaign)?
         };
+        let knowledge = store.knowledge_settings()?;
+        let rules_enabled = knowledge.enabled && !knowledge.api_url.trim().is_empty();
         briefing["capabilities"] = json!({"captureGameScreen":session.app.is_some_and(|app|crate::platform::game_capture::enabled(app,&campaign)),
-            "rulesEnabled":store.knowledge_settings()?.enabled,"automaticUpdates":briefing["memoryPolicy"]["automatic"],"readCapture":briefing["latestCaptureId"].is_string()});
+            "rulesEnabled":rules_enabled,"automaticUpdates":briefing["memoryPolicy"]["automatic"],"readCapture":briefing["latestCaptureId"].is_string()});
 
         if let Ok(selection) = store.campaign_game(&campaign)
             && selection.resolve().is_ok_and(|g| g.preset.id == "poe2")

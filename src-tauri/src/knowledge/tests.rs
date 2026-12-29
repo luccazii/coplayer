@@ -180,13 +180,29 @@ fn api_url_and_game_id_validation_reject_unsafe_inputs() {
         validate_api_url("http://localhost:8000/").unwrap(),
         "http://127.0.0.1:8000"
     );
+    assert_eq!(
+        validate_api_url("http://[::1]:8000/").unwrap(),
+        "http://[::1]:8000"
+    );
+    assert_eq!(
+        validate_api_url("https://content.example.com/").unwrap(),
+        "https://content.example.com"
+    );
+    assert_eq!(
+        validate_api_url("https://content.example.com:8443/").unwrap(),
+        "https://content.example.com:8443"
+    );
 
     for bad in [
         "http://example.org:8000",
-        "https://example.org:8443",
         "http://127.0.0.1:8000/v1",
         "http://127.0.0.1:0",
         "http://user@127.0.0.1:8000",
+        "https://user:pass@content.example.com",
+        "https://content.example.com/v1",
+        "https://content.example.com?a=1",
+        "https://content.example.com#frag",
+        "file:///etc/passwd",
     ] {
         assert!(validate_api_url(bad).is_err(), "{bad} should be rejected");
     }
@@ -195,6 +211,10 @@ fn api_url_and_game_id_validation_reject_unsafe_inputs() {
     for bad in ["", "Victoria 3", "_bad", "bad/id"] {
         assert!(validate_game_id(bad).is_err(), "{bad} should be rejected");
     }
+
+    let defaults = KnowledgeSettings::default();
+    assert!(defaults.enabled);
+    assert!(defaults.api_url.is_empty());
 }
 
 #[tokio::test]
@@ -1344,4 +1364,301 @@ Qual troca ajuda mais para minha Lightning Arrow?
     assert!(!serialized.contains("PathOfBuilding"));
     assert!(!serialized.contains("PrivatePlayer123"));
     assert!(!serialized.contains("100,101,102"));
+}
+
+static OAUTH_TEST_GUARD: std::sync::LazyLock<tokio::sync::Mutex<()>> =
+    std::sync::LazyLock::new(|| tokio::sync::Mutex::new(()));
+
+#[test]
+fn pkce_s256_generation_produces_rfc7636_compliant_pair() {
+    use base64::Engine;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use sha2::{Digest, Sha256};
+
+    let (verifier, challenge) = super::auth::generate_pkce().unwrap();
+
+    assert_eq!(verifier.len(), 43);
+    assert_eq!(challenge.len(), 43);
+    assert!(
+        verifier
+            .bytes()
+            .all(|b| matches!(b, b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_'))
+    );
+    assert_eq!(
+        challenge,
+        URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
+    );
+
+    let local_auth = super::auth::build_authorize_url(
+        &validate_api_url("http://localhost:8001/").unwrap(),
+        "http://127.0.0.1:49200/callback",
+        "state-custom-port",
+        &challenge,
+        "MacBook",
+    )
+    .unwrap();
+    assert!(local_auth.starts_with("http://127.0.0.1:8001/oauth/authorize?"));
+
+    let https_auth = super::auth::build_authorize_url(
+        &validate_api_url("https://content.example.com:8443/").unwrap(),
+        "http://127.0.0.1:49200/callback",
+        "state-custom-https-port",
+        &challenge,
+        "MacBook",
+    )
+    .unwrap();
+    assert!(https_auth.starts_with("https://content.example.com:8443/oauth/authorize?"));
+}
+
+#[tokio::test]
+async fn oauth_loopback_listener_exchanges_code_ignores_favicon_and_handles_disconnect() {
+    let _serial = OAUTH_TEST_GUARD.lock().await;
+    super::test_store::clear_all();
+
+    let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = server.local_addr().unwrap().port();
+    let api_url = format!("http://127.0.0.1:{port}");
+    let logout_called = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let logout_flag = logout_called.clone();
+
+    tokio::spawn(async move {
+        for _ in 0..2 {
+            let Ok((mut stream, _)) = server.accept().await else {
+                break;
+            };
+            let mut buf = vec![0u8; 8192];
+            let read = stream.read(&mut buf).await.unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..read]);
+
+            if req.starts_with("POST /v1/auth/token ") {
+                let body = json!({
+                    "access_token": "cph_initial_access",
+                    "refresh_token": "cpr_initial_refresh",
+                    "token_type": "Bearer",
+                    "expires_in": 900,
+                    "expires_at": "2026-12-29T14:00:00Z",
+                    "scope": "search",
+                    "session_id": 42,
+                    "user": {
+                        "id": 7,
+                        "name": "Lucca",
+                        "email": "lucca@example.test",
+                        "role": "user"
+                    }
+                })
+                .to_string();
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            } else if req.starts_with("POST /v1/auth/logout ") {
+                logout_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                let _ = stream
+                    .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+                    .await;
+            }
+            let _ = stream.shutdown().await;
+        }
+    });
+
+    let auth_state = super::auth::KnowledgeAuthState::default();
+    let snapshot = auth_state
+        .start_login(&api_url, None, false)
+        .await
+        .expect("start_login should succeed");
+    assert!(snapshot.pending);
+
+    let authorize_url = tauri::Url::parse(snapshot.login_url.as_deref().unwrap()).unwrap();
+    let params: std::collections::HashMap<_, _> =
+        authorize_url.query_pairs().into_owned().collect();
+    let redirect_uri = params.get("redirect_uri").unwrap();
+    let state = params.get("state").unwrap();
+
+    // First send /favicon.ico to verify the listener returns 404 and keeps listening.
+    let cb_origin = redirect_uri.trim_end_matches("/callback");
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let fav = client
+        .get(format!("{cb_origin}/favicon.ico"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(fav.status(), reqwest::StatusCode::NOT_FOUND);
+
+    // Then deliver the real OAuth callback.
+    let cb = client
+        .get(format!("{redirect_uri}?code=cpc_mock_code&state={state}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cb.status(), reqwest::StatusCode::OK);
+
+    // Wait briefly for the background task to finalize snapshot.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let done = auth_state.snapshot().await;
+    assert!(!done.pending);
+    assert!(done.error.is_none());
+
+    let session = super::load_oauth_session_for_url(&api_url).expect("oauth session saved");
+    assert_eq!(session.access_token, "cph_initial_access");
+    assert_eq!(session.user.email, "lucca@example.test");
+
+    // Different host must NEVER receive this host's OAuth session.
+    assert!(super::load_oauth_session_for_url("https://other.example.com").is_none());
+
+    // Disconnect calls POST /v1/auth/logout and clears the stored session.
+    super::auth::disconnect(&api_url, &auth_state)
+        .await
+        .expect("disconnect should succeed");
+    assert!(logout_called.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(super::load_oauth_session_for_url(&api_url).is_none());
+}
+
+#[tokio::test]
+async fn concurrent_401_requests_deduplicate_refresh_and_invalid_grant_clears_session() {
+    let _serial = OAUTH_TEST_GUARD.lock().await;
+    super::test_store::clear_all();
+
+    let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = server.local_addr().unwrap().port();
+    let api_url = format!("http://127.0.0.1:{port}");
+    let refresh_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let refresh_counter = refresh_calls.clone();
+
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = server.accept().await else {
+                break;
+            };
+            let counter = refresh_counter.clone();
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 8192];
+                let read = stream.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..read]);
+
+                if req.starts_with("POST /v1/auth/refresh ") {
+                    counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    tokio::time::sleep(Duration::from_millis(60)).await;
+                    let body = json!({
+                        "access_token": "cph_rotated_access",
+                        "refresh_token": "cpr_rotated_refresh",
+                        "token_type": "Bearer",
+                        "expires_in": 900,
+                        "expires_at": "2026-12-29T15:00:00Z",
+                        "scope": "search",
+                        "session_id": 42,
+                        "user": {
+                            "id": 7,
+                            "name": "Lucca",
+                            "email": "lucca@example.test",
+                            "role": "user"
+                        }
+                    })
+                    .to_string();
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes()).await;
+                } else if req.starts_with("GET /v1/games ") {
+                    if req.contains("Bearer cph_rotated_access") {
+                        let body = json!({ "games": [] }).to_string();
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        );
+                        let _ = stream.write_all(resp.as_bytes()).await;
+                    } else {
+                        let _ = stream
+                            .write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                            .await;
+                    }
+                }
+                let _ = stream.shutdown().await;
+            });
+        }
+    });
+
+    // Save an OAuth session whose access_token will be rejected with 401 by the mock server.
+    super::save_oauth_session(&super::StoredOAuthSession {
+        api_url: api_url.clone(),
+        client_id: super::auth::OAUTH_CLIENT_ID.into(),
+        access_token: "cph_stale_access".into(),
+        refresh_token: "cpr_valid_refresh".into(),
+        expires_at: "2026-12-29T15:00:00Z".into(),
+        expires_at_epoch: super::auth::now_unix_secs() + 600,
+        session_id: 42,
+        user: super::KnowledgeAccount {
+            id: 7,
+            name: "Lucca".into(),
+            email: "lucca@example.test".into(),
+            role: "user".into(),
+        },
+    })
+    .unwrap();
+
+    // Fire two concurrent fetch_games_authenticated requests that both hit 401.
+    let (res_a, res_b) = tokio::join!(
+        super::client::fetch_games_authenticated(&api_url),
+        super::client::fetch_games_authenticated(&api_url),
+    );
+    assert!(res_a.is_ok(), "first call failed: {res_a:?}");
+    assert!(res_b.is_ok(), "second call failed: {res_b:?}");
+    assert_eq!(
+        refresh_calls.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "concurrent 401s must deduplicate to a single /v1/auth/refresh call"
+    );
+
+    // Now test invalid_grant clearing the stored session vs 500 preserving it.
+    let bad_server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let bad_port = bad_server.local_addr().unwrap().port();
+    let bad_url = format!("http://127.0.0.1:{bad_port}");
+
+    tokio::spawn(async move {
+        for status in ["500 Internal Server Error", "401 Unauthorized"] {
+            let Ok((mut stream, _)) = bad_server.accept().await else {
+                break;
+            };
+            let mut buf = vec![0u8; 4096];
+            let _ = stream.read(&mut buf).await;
+            let resp =
+                format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            let _ = stream.write_all(resp.as_bytes()).await;
+            let _ = stream.shutdown().await;
+        }
+    });
+
+    super::save_oauth_session(&super::StoredOAuthSession {
+        api_url: bad_url.clone(),
+        client_id: super::auth::OAUTH_CLIENT_ID.into(),
+        access_token: "cph_exp".into(),
+        refresh_token: "cpr_revoked".into(),
+        expires_at: "2026-12-29T15:00:00Z".into(),
+        expires_at_epoch: 1,
+        session_id: 99,
+        user: super::KnowledgeAccount {
+            id: 7,
+            name: "Lucca".into(),
+            email: "lucca@example.test".into(),
+            role: "user".into(),
+        },
+    })
+    .unwrap();
+
+    // 500 must NOT clear the stored session.
+    let transient = super::auth::refresh_oauth_session(&bad_url, "cph_exp").await;
+    assert!(matches!(
+        transient,
+        Err(super::auth::RefreshFailure::Transient(_))
+    ));
+    assert!(super::load_oauth_session_for_url(&bad_url).is_some());
+
+    // 401 invalid_grant MUST clear the stored session.
+    let revoked = super::auth::refresh_oauth_session(&bad_url, "cph_exp").await;
+    assert!(matches!(
+        revoked,
+        Err(super::auth::RefreshFailure::InvalidGrant(_))
+    ));
+    assert!(super::load_oauth_session_for_url(&bad_url).is_none());
 }

@@ -424,44 +424,133 @@ pub async fn chat_analysis_status(
 }
 
 #[tauri::command]
-pub fn knowledge_status(storage: State<'_, StorageState>) -> Result<KnowledgeStatus, String> {
+pub async fn knowledge_status(
+    storage: State<'_, StorageState>,
+    auth: State<'_, knowledge::auth::KnowledgeAuthState>,
+) -> Result<KnowledgeStatus, String> {
     let settings = storage
         .0
         .lock()
         .map_err(|e| e.to_string())?
         .knowledge_settings()?;
+    let login = auth.snapshot().await;
 
-    Ok(knowledge::build_status(settings))
+    Ok(knowledge::build_status(settings, login))
 }
 
 #[tauri::command]
-pub fn knowledge_save_settings(
+pub async fn knowledge_save_settings(
     enabled: bool,
     api_url: String,
     storage: State<'_, StorageState>,
+    auth: State<'_, knowledge::auth::KnowledgeAuthState>,
 ) -> Result<KnowledgeStatus, String> {
     let settings = storage
         .0
         .lock()
         .map_err(|e| e.to_string())?
         .save_knowledge_settings(enabled, &api_url)?;
+    let login = auth.snapshot().await;
 
-    Ok(knowledge::build_status(settings))
+    Ok(knowledge::build_status(settings, login))
 }
 
 #[tauri::command]
-pub fn knowledge_save_token(
+pub async fn knowledge_save_token(
     token: String,
     storage: State<'_, StorageState>,
+    auth: State<'_, knowledge::auth::KnowledgeAuthState>,
 ) -> Result<KnowledgeStatus, String> {
     knowledge::save_search_token(&token)?;
-    knowledge_status(storage)
+
+    knowledge_status(storage, auth).await
 }
 
 #[tauri::command]
-pub fn knowledge_clear_token(storage: State<'_, StorageState>) -> Result<KnowledgeStatus, String> {
+pub async fn knowledge_clear_token(
+    storage: State<'_, StorageState>,
+    auth: State<'_, knowledge::auth::KnowledgeAuthState>,
+) -> Result<KnowledgeStatus, String> {
     knowledge::clear_search_token()?;
-    knowledge_status(storage)
+
+    knowledge_status(storage, auth).await
+}
+
+#[tauri::command]
+pub async fn knowledge_start_login(
+    api_url: Option<String>,
+    app: AppHandle,
+    storage: State<'_, StorageState>,
+    auth: State<'_, knowledge::auth::KnowledgeAuthState>,
+) -> Result<KnowledgeStatus, String> {
+    let settings = {
+        let mut store = storage.0.lock().map_err(|e| e.to_string())?;
+        let current = store.knowledge_settings()?;
+        match api_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|url| !url.is_empty())
+        {
+            Some(raw) if raw != current.api_url => {
+                store.save_knowledge_settings(current.enabled, raw)?
+            }
+            _ => current,
+        }
+    };
+
+    let login = auth.start_login(&settings.api_url, Some(app), true).await?;
+
+    Ok(knowledge::build_status(settings, login))
+}
+
+#[tauri::command]
+pub async fn knowledge_cancel_login(
+    app: AppHandle,
+    storage: State<'_, StorageState>,
+    auth: State<'_, knowledge::auth::KnowledgeAuthState>,
+) -> Result<KnowledgeStatus, String> {
+    let settings = storage
+        .0
+        .lock()
+        .map_err(|e| e.to_string())?
+        .knowledge_settings()?;
+    let login = auth.cancel_login(Some(&app)).await;
+
+    Ok(knowledge::build_status(settings, login))
+}
+
+#[tauri::command]
+pub async fn knowledge_disconnect(
+    storage: State<'_, StorageState>,
+    auth: State<'_, knowledge::auth::KnowledgeAuthState>,
+) -> Result<KnowledgeStatus, String> {
+    let settings = storage
+        .0
+        .lock()
+        .map_err(|e| e.to_string())?
+        .knowledge_settings()?;
+
+    knowledge::auth::disconnect(&settings.api_url, &auth).await?;
+    let login = auth.snapshot().await;
+
+    Ok(knowledge::build_status(settings, login))
+}
+
+#[tauri::command]
+pub async fn knowledge_refresh_account(
+    storage: State<'_, StorageState>,
+    auth: State<'_, knowledge::auth::KnowledgeAuthState>,
+) -> Result<KnowledgeStatus, String> {
+    let settings = storage
+        .0
+        .lock()
+        .map_err(|e| e.to_string())?
+        .knowledge_settings()?;
+
+    let _ = knowledge::auth::fetch_me(&settings.api_url).await?;
+    let login = auth.snapshot().await;
+
+    Ok(knowledge::build_status(settings, login))
 }
 
 #[tauri::command]
@@ -478,27 +567,15 @@ pub async fn knowledge_test_connection(
         return Ok(ConnectionTestResult {
             ok: false,
             message: crate::i18n::pick(
-                "Enter and save the local API URL before testing.",
-                "Informe e salve o endereço da API local antes de testar.",
+                "Enter and save the knowledge base URL before testing.",
+                "Informe e salve o endereço da base de conhecimento antes de testar.",
             )
             .into(),
             games: Vec::new(),
         });
     }
 
-    let Some((token, _)) = knowledge::resolve_search_token() else {
-        return Ok(ConnectionTestResult {
-            ok: false,
-            message: crate::i18n::pick(
-                "Configure the search token in the system keychain or in COPLAYER_SEARCH_TOKEN.",
-                "Configure o token de busca no cofre do sistema ou em COPLAYER_SEARCH_TOKEN.",
-            )
-            .into(),
-            games: Vec::new(),
-        });
-    };
-
-    match knowledge::client::fetch_games(&settings.api_url, &token).await {
+    match knowledge::client::fetch_games_authenticated(&settings.api_url).await {
         Ok(games) => {
             let count = games.len();
             let message = if count == 0 {

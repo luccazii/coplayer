@@ -1,0 +1,28 @@
+name: Linux x86_64 release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (e.g. v0.1.0-linux.1)
+        required: true
+        type: string
+      prerelease:
+        description: Mark as prerelease
+        default: true
+        type: boolean
+      draft:
+        description: Create as draft release
+        default: false
+        type: boolean
+
+jobs:
+  release:
+    permissions:
+      contents: write
+    uses: ./.github/workflows/desktop-release.yml
+    with:
+      platform: linux
+      tag: ${{ inputs.tag }}
+      prerelease: ${{ inputs.prerelease }}
+      draft: ${{ inputs.draft }}
