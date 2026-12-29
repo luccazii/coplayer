@@ -33,34 +33,68 @@ async fn spawn_mock_server(
     body: Value,
     delay: Duration,
 ) -> (String, Arc<Mutex<Vec<Value>>>) {
+    spawn_scoped_mock_server(status, body, None, delay).await
+}
+
+async fn spawn_scoped_mock_server(
+    status: &'static str,
+    body: Value,
+    wiki_body: Option<Value>,
+    delay: Duration,
+) -> (String, Arc<Mutex<Vec<Value>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let recorded = Arc::new(Mutex::new(Vec::new()));
     let captured = recorded.clone();
-    let payload = body.to_string();
+    let patch_body = Arc::new(body.to_string());
+    let wiki_body = Arc::new(wiki_body.map(|body| body.to_string()));
 
     tokio::spawn(async move {
-        if let Ok((mut stream, _)) = listener.accept().await {
-            let mut buffer = vec![0u8; 16_384];
-            let read = stream.read(&mut buffer).await.unwrap_or(0);
-            let raw = String::from_utf8_lossy(&buffer[..read]);
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let captured = captured.clone();
+            let patch_body = patch_body.clone();
+            let wiki_body = wiki_body.clone();
 
-            if let Some((_, body_part)) = raw.split_once("\r\n\r\n")
-                && let Ok(parsed) = serde_json::from_str::<Value>(body_part.trim())
-            {
+            tokio::spawn(async move {
+                let mut raw = Vec::new();
+                let parsed = loop {
+                    let mut buffer = [0; 4096];
+                    let read = stream.read(&mut buffer).await.unwrap_or(0);
+                    if read == 0 || raw.len() > 16_384 {
+                        return;
+                    }
+
+                    raw.extend_from_slice(&buffer[..read]);
+                    if let Some((_, body)) = String::from_utf8_lossy(&raw).split_once("\r\n\r\n")
+                        && let Ok(parsed) = serde_json::from_str::<Value>(body.trim())
+                    {
+                        break parsed;
+                    }
+                };
+
+                let wiki = parsed["version"] == "wiki-reference";
                 captured.lock().await.push(parsed);
-            }
 
-            if !delay.is_zero() {
-                tokio::time::sleep(delay).await;
-            }
+                if !delay.is_zero() {
+                    tokio::time::sleep(delay).await;
+                }
 
-            let response = format!(
-                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
-                payload.len()
-            );
-            let _ = stream.write_all(response.as_bytes()).await;
-            let _ = stream.shutdown().await;
+                let (status, payload) = if wiki {
+                    match wiki_body.as_deref() {
+                        Some(body) => ("200 OK", body),
+                        None => ("404 Not Found", "{}"),
+                    }
+                } else {
+                    (status, patch_body.as_str())
+                };
+
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+                    payload.len()
+                );
+                let _ = stream.write_all(response.as_bytes()).await;
+                let _ = stream.shutdown().await;
+            });
         }
     });
 
@@ -215,6 +249,7 @@ async fn retrieval_attaches_matching_evidence_and_strips_raw_prompt() {
     else {
         panic!("expected attached evidence, got {outcome:?}");
     };
+    let evidence = evidence.versioned.as_ref().unwrap();
 
     assert_eq!(snapshot_id, 7);
     assert_eq!(evidence_count, 2);
@@ -224,11 +259,294 @@ async fn retrieval_attaches_matching_evidence_and_strips_raw_prompt() {
     assert_eq!(evidence.facts[0].value.as_deref(), Some("12"));
 
     let requests = recorded.lock().await;
-    assert_eq!(requests.len(), 1);
-    let wire = requests[0].to_string();
-    assert!(!wire.contains("campanha secreta"));
-    assert_eq!(requests[0]["game_id"], "victoria_3");
-    assert_eq!(requests[0]["terms"], json!(["ferrovia"]));
+    assert_eq!(requests.len(), 2);
+    for request in requests.iter() {
+        assert!(!request.to_string().contains("campanha secreta"));
+        assert_eq!(request["game_id"], "victoria_3");
+        assert_eq!(request["terms"], json!(["ferrovia"]));
+    }
+}
+
+fn wiki_response() -> Value {
+    json!({
+        "game_id": "victoria_3",
+        "requested_version": "wiki-reference",
+        "version": "wiki-reference",
+        "version_match": "exact",
+        "snapshot_id": 9,
+        "notes": [{
+            "id": 90,
+            "topic": "Market — Market access",
+            "body": "Reference with attribution: https://vic3.paradoxwikis.com/index.php?oldid=39866",
+            "provenance_id": "prov:wiki",
+            "verified_version": "wiki-reference"
+        }]
+    })
+}
+
+#[tokio::test]
+async fn victoria_sends_patch_and_wiki_as_separate_scopes() {
+    let (url, requests) = spawn_scoped_mock_server(
+        "200 OK",
+        json!({
+            "game_id": "victoria_3",
+            "requested_version": "1.15.3",
+            "version": "1.15.3",
+            "version_match": "exact",
+            "snapshot_id": 8,
+            "dlc_status": "confirmed",
+            "notes": [{
+                "id": 80,
+                "topic": "acesso ao mercado",
+                "body": "Patch-verified note.",
+                "provenance_id": "prov:patch",
+                "verified_version": "1.15.3"
+            }]
+        }),
+        Some(wiki_response()),
+        Duration::ZERO,
+    )
+    .await;
+    let plan = sample_plan(
+        Some("victoria_3"),
+        "1.15.3",
+        "Como o acesso ao mercado afeta meu comércio? Campanha privada.",
+        &url,
+    );
+    let RetrievalOutcome::Attached {
+        evidence,
+        evidence_count,
+        ..
+    } = retrieve_with_timeout(&plan, Some("test-token"), Duration::from_secs(2)).await
+    else {
+        panic!("expected both scopes");
+    };
+
+    let evidence = json!(evidence);
+    assert_eq!(evidence_count, 2);
+    assert_eq!(evidence["requestedVersion"], "1.15.3");
+    assert_eq!(evidence["notes"][0]["verifiedVersion"], "1.15.3");
+    assert_eq!(evidence["wikiReference"]["snapshotId"], 9);
+    assert!(
+        evidence["wikiReference"]["notes"][0]
+            .get("verifiedVersion")
+            .is_none()
+    );
+    assert!(
+        evidence["wikiReference"]["notes"][0]["body"]
+            .as_str()
+            .unwrap()
+            .contains("oldid=39866")
+    );
+
+    let requests = requests.lock().await;
+    let patch = requests
+        .iter()
+        .find(|request| request["version"] == "1.15.3")
+        .unwrap();
+    let wiki = requests
+        .iter()
+        .find(|request| request["version"] == "wiki-reference")
+        .unwrap();
+    assert_eq!(patch["applicable_dlcs"], json!([]));
+    assert_eq!(patch["version_policy"], "fallback_previous");
+    assert!(wiki["applicable_dlcs"].is_null());
+    assert_eq!(wiki["version_policy"], "exact");
+    assert_eq!(wiki["terms"], patch["terms"]);
+    assert!(
+        wiki["terms"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("comércio"))
+    );
+    assert!(
+        wiki["terms"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("acesso ao mercado"))
+    );
+    assert!(
+        !requests
+            .iter()
+            .any(|request| request.to_string().contains("Campanha privada"))
+    );
+}
+
+#[tokio::test]
+async fn victoria_reference_remains_available_without_a_matching_patch() {
+    let (url, _) = spawn_scoped_mock_server(
+        "200 OK",
+        json!({"game_id":"victoria_3","version":"1.16.0","snapshot_id":null}),
+        Some(wiki_response()),
+        Duration::ZERO,
+    )
+    .await;
+    let plan = sample_plan(
+        Some("victoria_3"),
+        "1.16.0",
+        "Como funciona o mercado?",
+        &url,
+    );
+    let RetrievalOutcome::Attached {
+        evidence,
+        evidence_count,
+        ..
+    } = retrieve_with_timeout(&plan, Some("test-token"), Duration::from_secs(2)).await
+    else {
+        panic!("expected wiki reference only");
+    };
+
+    let wire = json!(evidence);
+    assert_eq!(plan.game_version, "1.16.0");
+    assert_eq!(evidence_count, 1);
+    assert!(wire.get("version").is_none());
+    assert!(wire.get("notes").is_none());
+    assert_eq!(
+        wire["wikiReference"]["notes"][0]["topic"],
+        "Market — Market access"
+    );
+}
+
+#[tokio::test]
+async fn victoria_rejects_a_wiki_snapshot_presented_as_a_patch_fallback() {
+    let mut wrong_scope = wiki_response();
+    wrong_scope["requested_version"] = json!("1.16.0");
+    wrong_scope["version_match"] = json!("latest_fallback");
+    let (url, _) = spawn_mock_server("200 OK", wrong_scope, Duration::ZERO).await;
+    let plan = sample_plan(
+        Some("victoria_3"),
+        "1.16.0",
+        "Como funciona o mercado?",
+        &url,
+    );
+
+    let outcome = retrieve_with_timeout(&plan, Some("test-token"), Duration::from_secs(2)).await;
+
+    assert!(matches!(outcome, RetrievalOutcome::Fallback { .. }));
+}
+
+#[tokio::test]
+#[ignore = "requires the local Content Host with the verified 1.15.3 and wiki-reference snapshots"]
+async fn victoria_wiki_content_host_smoke() {
+    let url = std::env::var("COPLAYER_VICTORIA_WIKI_API").unwrap();
+    let token = std::env::var("COPLAYER_SEARCH_TOKEN").unwrap();
+    for (question, topic) in [
+        ("Como funciona o acesso ao mercado?", "acesso ao mercado"),
+        ("Quais são as categorias de leis?", "categorias de leis"),
+        (
+            "Como os grupos de interesse ganham influência?",
+            "influência dos grupos de interesse",
+        ),
+        ("Como funciona o comércio?", "centros de comércio"),
+    ] {
+        let plan = sample_plan(Some("victoria_3"), "1.15.3", question, &url);
+        let RetrievalOutcome::Attached { evidence, .. } =
+            retrieve_with_timeout(&plan, Some(&token), Duration::from_secs(3)).await
+        else {
+            panic!("expected sourced evidence for {question}");
+        };
+
+        let patch = evidence.versioned.unwrap();
+        assert_eq!(patch.version, "1.15.3");
+        assert_eq!(patch.version_match, VersionMatch::Exact);
+        assert!(patch.notes.iter().any(|note| note.topic == topic));
+        let reference = evidence.wiki_reference.unwrap();
+        assert!(!reference.notes.is_empty());
+        assert!(
+            reference
+                .notes
+                .iter()
+                .all(|note| note.body.contains("oldid="))
+        );
+    }
+
+    let plan = sample_plan(
+        Some("victoria_3"),
+        "1.16.0",
+        "Como funciona o comércio?",
+        &url,
+    );
+    let RetrievalOutcome::Attached { evidence, .. } =
+        retrieve_with_timeout(&plan, Some(&token), Duration::from_secs(3)).await
+    else {
+        panic!("expected wiki reference for a newer campaign");
+    };
+
+    let patch = evidence.versioned.unwrap();
+    assert_eq!(patch.requested_version.as_deref(), Some("1.16.0"));
+    assert_eq!(patch.version, "1.15.3");
+    assert_eq!(patch.version_match, VersionMatch::PreviousFallback);
+    assert!(evidence.wiki_reference.is_some());
+
+    let plan = sample_plan(
+        Some("victoria_3"),
+        "1.15.3",
+        "Quanto custa a ferrovia?",
+        &url,
+    );
+    let RetrievalOutcome::Attached {
+        evidence, detail, ..
+    } = retrieve_with_timeout(&plan, Some(&token), Duration::from_secs(3)).await
+    else {
+        panic!("expected the search to continue from 1.15.3 to the older railway notes");
+    };
+
+    let patch = evidence.versioned.unwrap();
+    assert_eq!(patch.requested_version.as_deref(), Some("1.15.3"));
+    assert_eq!(patch.version, "1.8");
+    assert_eq!(patch.version_match, VersionMatch::PreviousFallback);
+    assert!(detail.contains("1.8"));
+}
+
+#[tokio::test]
+async fn victoria_labels_previous_patch_evidence_and_rejects_newer_sources() {
+    for origin in ["1.14.1", "1.15.4"] {
+        let (url, _) = spawn_scoped_mock_server(
+            "200 OK",
+            json!({
+                "game_id": "victoria_3",
+                "requested_version": "1.15.3",
+                "version": origin,
+                "version_match": "previous_fallback",
+                "snapshot_id": 8,
+                "dlc_status": "confirmed",
+                "notes": [{
+                    "id": 80,
+                    "topic": "acesso ao mercado",
+                    "body": "Patch-verified note.",
+                    "provenance_id": "prov:patch",
+                    "verified_version": origin
+                }]
+            }),
+            Some(wiki_response()),
+            Duration::ZERO,
+        )
+        .await;
+        let plan = sample_plan(
+            Some("victoria_3"),
+            "1.15.3",
+            "Como funciona o mercado?",
+            &url,
+        );
+        let RetrievalOutcome::Attached {
+            evidence, detail, ..
+        } = retrieve_with_timeout(&plan, Some("token"), Duration::from_secs(2)).await
+        else {
+            panic!("expected wiki reference");
+        };
+
+        assert!(evidence.wiki_reference.is_some());
+        if origin == "1.14.1" {
+            let patch = evidence.versioned.unwrap();
+            assert_eq!(patch.requested_version.as_deref(), Some("1.15.3"));
+            assert_eq!(patch.version, origin);
+            assert_eq!(patch.version_match, VersionMatch::PreviousFallback);
+            assert!(patch.version_notice.unwrap().contains("older patch 1.14.1"));
+            assert!(detail.contains("versão 1.14.1 (patch anterior)"));
+        } else {
+            assert!(evidence.versioned.is_none());
+        }
+    }
 }
 
 #[tokio::test]
@@ -402,6 +720,7 @@ async fn retrieval_handles_auth_outage_timeout_and_omits_local_paths() {
     else {
         panic!("expected safe fact to remain attached");
     };
+    let evidence = evidence.versioned.as_ref().unwrap();
 
     assert_eq!(evidence_count, 1);
     assert_eq!(evidence.facts.len(), 1);
@@ -461,6 +780,7 @@ async fn retrieval_handles_auth_outage_timeout_and_omits_local_paths() {
     else {
         panic!("expected latest_fallback when game_version is empty");
     };
+    let evidence = evidence.versioned.as_ref().unwrap();
 
     assert_eq!(evidence.version, "1.15.3");
     assert_eq!(evidence.requested_version, None);
@@ -475,9 +795,12 @@ async fn retrieval_handles_auth_outage_timeout_and_omits_local_paths() {
     assert!(detail.contains("v1.15.3 — última disponível; versão da campanha não informada"));
 
     let empty_reqs = empty_recorded.lock().await;
-    assert_eq!(empty_reqs.len(), 1);
-    assert!(empty_reqs[0].get("version").is_none());
-    assert_eq!(empty_reqs[0]["version_policy"], "fallback_latest");
+    assert_eq!(empty_reqs.len(), 2);
+    let patch = empty_reqs
+        .iter()
+        .find(|request| request.get("version").is_none())
+        .unwrap();
+    assert_eq!(patch["version_policy"], "fallback_latest");
 }
 
 #[tokio::test]
@@ -523,6 +846,7 @@ async fn retrieval_handles_labeled_version_fallback_and_rejects_unlabeled_mismat
     else {
         panic!("expected minor_fallback evidence");
     };
+    let evidence = evidence.versioned.as_ref().unwrap();
 
     assert_eq!(evidence.requested_version.as_deref(), Some("1.15.4"));
     assert_eq!(evidence.version, "1.15.3");
@@ -714,6 +1038,7 @@ async fn retrieval_preserves_evergreen_provenance_and_filters_removal_notices() 
     else {
         panic!("expected attached evidence with evergreen note and removal notice");
     };
+    let evidence = evidence.versioned.as_ref().unwrap();
 
     assert_eq!(evidence_count, 2);
     assert_eq!(evidence.notes.len(), 1);
@@ -801,6 +1126,7 @@ async fn poe2_rejects_version_fallback_and_outdated_notes_without_sending_player
             let RetrievalOutcome::Attached { evidence, .. } = result else {
                 panic!("expected the current note");
             };
+            let evidence = evidence.versioned.as_ref().unwrap();
             assert_eq!(evidence.notes.len(), 1);
             assert_eq!(evidence.notes[0].id, 1);
         } else {

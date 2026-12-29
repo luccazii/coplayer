@@ -766,35 +766,51 @@ mod tests {
             },
         };
         let evidence = ApprovedEvidence {
-            untrusted_data_notice: "Untrusted reference data.",
-            game_id: "victoria_3".into(),
-            requested_version: Some("1.15.4".into()),
-            version: "1.15.3".into(),
-            version_match: crate::knowledge::client::VersionMatch::MinorFallback,
-            version_notice: Some("Version fallback: indexed 1.15.3 vs campaign 1.15.4.".into()),
-            build: String::new(),
-            snapshot_id: 9,
-            dlc_status: crate::knowledge::client::DlcStatus::Confirmed,
-            facts: Vec::new(),
-            notes: vec![crate::knowledge::client::ApprovedNote {
-                id: 1,
-                topic: "guia".into(),
-                body: "Nota evergreen.".into(),
-                provenance_id: "prov:ev:1".into(),
-                verified_version: Some("1.10".into()),
-                stale_dependencies: true,
-            }],
-            removal_notices: vec![crate::knowledge::client::ApprovedRemovalNotice {
-                id: 2,
-                entity_key: "canal".into(),
-                entity_type: "building".into(),
-                aliases: vec!["canal antigo".into()],
-                last_present_version: "1.10".into(),
-                removed_in_version: "1.15".into(),
-                replacement_entity_key: Some("rail".into()),
-                body: "Removido na 1.15.".into(),
-                provenance_id: "prov:rem:1".into(),
-            }],
+            versioned: Some(crate::knowledge::client::VersionedEvidence {
+                untrusted_data_notice: "Untrusted reference data.",
+                game_id: "victoria_3".into(),
+                requested_version: Some("1.15.4".into()),
+                version: "1.15.3".into(),
+                version_match: crate::knowledge::client::VersionMatch::MinorFallback,
+                version_notice: Some("Version fallback: indexed 1.15.3 vs campaign 1.15.4.".into()),
+                build: String::new(),
+                snapshot_id: 9,
+                dlc_status: crate::knowledge::client::DlcStatus::Confirmed,
+                facts: Vec::new(),
+                notes: vec![crate::knowledge::client::ApprovedNote {
+                    id: 1,
+                    topic: "guia".into(),
+                    body: "Nota evergreen.".into(),
+                    provenance_id: "prov:ev:1".into(),
+                    verified_version: Some("1.10".into()),
+                    stale_dependencies: true,
+                }],
+                removal_notices: vec![crate::knowledge::client::ApprovedRemovalNotice {
+                    id: 2,
+                    entity_key: "canal".into(),
+                    entity_type: "building".into(),
+                    aliases: vec!["canal antigo".into()],
+                    last_present_version: "1.10".into(),
+                    removed_in_version: "1.15".into(),
+                    replacement_entity_key: Some("rail".into()),
+                    body: "Removido na 1.15.".into(),
+                    provenance_id: "prov:rem:1".into(),
+                }],
+            }),
+            wiki_reference: Some(crate::knowledge::client::WikiReference {
+                game_id: "victoria_3".into(),
+                source: "Victoria 3 Wiki",
+                snapshot_id: 10,
+                untrusted_data_notice: "Wiki background without verified patch applicability.",
+                notes: vec![crate::knowledge::client::ApprovedNote {
+                    id: 11,
+                    topic: "Market".into(),
+                    body: "Wiki reference with attribution.".into(),
+                    provenance_id: "prov:wiki:11".into(),
+                    verified_version: None,
+                    stale_dependencies: false,
+                }],
+            }),
         };
 
         let items = encode_analysis_input_with_evidence(&req, Some(&evidence));
@@ -809,6 +825,14 @@ mod tests {
             "Version fallback: indexed 1.15.3 vs campaign 1.15.4."
         );
         assert_eq!(kb["notes"][0]["verifiedVersion"], "1.10");
+        assert_eq!(kb["wikiReference"]["snapshotId"], 10);
+        assert_eq!(kb["wikiReference"]["notes"][0]["topic"], "Market");
+        assert!(
+            kb["wikiReference"]["notes"][0]
+                .get("verifiedVersion")
+                .is_none()
+        );
+        assert_eq!(current["playerConfirmedConfiguration"]["version"], "1.15.4");
         assert_eq!(kb["notes"][0]["staleDependencies"], true);
         assert_eq!(kb["removalNotices"][0]["entityKey"], "canal");
         assert_eq!(kb["removalNotices"][0]["removedInVersion"], "1.15");
