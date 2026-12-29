@@ -78,6 +78,18 @@ See [Local development](docs/development.md) for prerequisites, checks, and comp
 
 See [AGENTS.md](AGENTS.md) for repository instructions, including the English-language requirement for pull requests and implementation documentation.
 
+### Desktop releases
+
+In **Actions**, choose **Desktop release (all platforms)** or an individual release workflow, then select **Run workflow**. Choose the branch or tag to build and enter a release tag such as `v0.1.0-preview.1`. Releases default to prerelease. Enable **Create as draft release** to review the release before publishing.
+
+| Workflow | Package |
+| --- | --- |
+| **Windows x86_64 release** | Per-user NSIS installer and [Windows verification guide](docs/windows-proof.md) |
+| **Linux x86_64 release** | Experimental Legion archive with the AppImage, launcher, and [Legion verification guide](docs/legion-proof.md) |
+| **macOS ARM64 release** | ZIP with the ad hoc signed, unnotarized app for macOS 14+ on Apple Silicon |
+
+The combined workflow builds all three packages from the selected commit in parallel and creates one GitHub Release with the packages and checksums after every build passes. If the release tag already exists, it must point to that commit.
+
 ## Documentation
 
 | Document | Purpose |
