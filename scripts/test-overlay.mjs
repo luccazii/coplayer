@@ -1212,6 +1212,55 @@ test("knowledge settings save loopback url and test connection", async (t) => {
   assert.match(ui.get(".test-message").textContent, /Conexão validada/);
 });
 
+test("knowledge settings auto-save custom port url on test and oauth sign-in", async (t) => {
+  const saved = [];
+  const started = [];
+  let status = {
+    enabled: true,
+    apiUrl: "http://127.0.0.1:8000",
+    tokenConfigured: false,
+    tokenSource: "none",
+    knownGames: [],
+  };
+  const ui = await overlay(t, {
+    knowledge_status: () => status,
+    knowledge_save_settings(args) {
+      saved.push({ ...args });
+      status = { ...status, enabled: args.enabled, apiUrl: args.apiUrl };
+
+      return status;
+    },
+    knowledge_test_connection: () => ({
+      ok: false,
+      message: "Entre com sua conta ou configure um token de busca primeiro.",
+      games: [],
+    }),
+    knowledge_start_login(args) {
+      started.push({ ...args });
+      status = {
+        ...status,
+        loginPending: true,
+        loginUrl: `${args.apiUrl}/oauth/authorize?client_id=coplayer-desktop`,
+      };
+
+      return status;
+    },
+  });
+
+  await ui.click('[aria-label="Configurações do overlay"]');
+  await ui.input("#ov-knowledge-url", "http://127.0.0.1:8001");
+  assert.match(ui.get(".unsaved-hint").textContent, /Alterações não salvas/);
+
+  // Clicking Test Connection without clicking Save auto-saves the custom port first.
+  await ui.click(".knowledge-card .action-row .secondary-btn");
+  assert.deepEqual(saved, [{ enabled: true, apiUrl: "http://127.0.0.1:8001" }]);
+  assert.match(ui.get(".test-message").textContent, /Entre com sua conta/);
+
+  // Clicking Sign in via browser inside the test failure card passes the custom port.
+  await ui.click(".knowledge-card .test-cta .connect-btn");
+  assert.deepEqual(started, [{ apiUrl: "http://127.0.0.1:8001" }]);
+});
+
 test("clicking the floating icon invokes capture-and-open for the open chat", async (t) => {
   const { window } = new JSDOM('<div id="app"></div>', { runScripts: "outside-only" });
   const calls = [];

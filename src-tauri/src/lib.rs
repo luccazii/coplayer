@@ -31,6 +31,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(platform::PlatformState::default())
         .manage(provider::ProviderState::default())
+        .manage(knowledge::auth::KnowledgeAuthState::default())
         .setup(|app| {
             let root = app.path().app_local_data_dir()?.join("data-v1");
             app.manage(storage::StorageState(std::sync::Mutex::new(
@@ -74,6 +75,10 @@ pub fn run() {
             commands::knowledge_save_settings,
             commands::knowledge_save_token,
             commands::knowledge_clear_token,
+            commands::knowledge_start_login,
+            commands::knowledge_cancel_login,
+            commands::knowledge_disconnect,
+            commands::knowledge_refresh_account,
             commands::knowledge_test_connection,
             commands::campaign_workspace,
             commands::campaign_create,
