@@ -227,13 +227,23 @@ pub fn validate_api_url(raw: &str) -> Result<String, String> {
     let remainder = trimmed
         .strip_prefix("http://127.0.0.1:")
         .or_else(|| trimmed.strip_prefix("http://localhost:"))
-        .ok_or("Use um endereço local no formato http://127.0.0.1:PORTA.")?;
+        .ok_or_else(|| {
+            crate::i18n::pick(
+                "Use a local address in the format http://127.0.0.1:PORT.",
+                "Use um endereço local no formato http://127.0.0.1:PORTA.",
+            )
+        })?;
 
     let port = remainder
         .parse::<u16>()
         .ok()
         .filter(|port| *port != 0)
-        .ok_or("Informe uma porta válida em http://127.0.0.1:PORTA (sem caminho extra).")?;
+        .ok_or_else(|| {
+            crate::i18n::pick(
+                "Enter a valid port in http://127.0.0.1:PORT (with no extra path).",
+                "Informe uma porta válida em http://127.0.0.1:PORTA (sem caminho extra).",
+            )
+        })?;
 
     Ok(format!("http://127.0.0.1:{port}"))
 }
@@ -245,13 +255,23 @@ fn http_client(timeout: Duration) -> Result<reqwest::Client, String> {
         .connect_timeout(CONNECT_TIMEOUT)
         .timeout(timeout)
         .build()
-        .map_err(|_| "Falha ao inicializar cliente HTTP local.".to_string())
+        .map_err(|_| {
+            crate::i18n::pick(
+                "Failed to initialize local HTTP client.",
+                "Falha ao inicializar cliente HTTP local.",
+            )
+            .to_string()
+        })
 }
 
 pub async fn fetch_games(api_url: &str, token: &str) -> Result<Vec<RemoteGameSummary>, String> {
     let normalized = validate_api_url(api_url)?;
     if normalized.is_empty() {
-        return Err("Informe o endereço da API local antes de testar a conexão.".into());
+        return Err(crate::i18n::pick(
+            "Enter the local API URL before testing the connection.",
+            "Informe o endereço da API local antes de testar a conexão.",
+        )
+        .into());
     }
 
     let client = http_client(REQUEST_TIMEOUT)?;
@@ -263,28 +283,44 @@ pub async fn fetch_games(api_url: &str, token: &str) -> Result<Vec<RemoteGameSum
         .await
         .map_err(|err| {
             if err.is_timeout() {
-                "Tempo esgotado ao conectar na base de conhecimento.".to_string()
+                crate::i18n::pick(
+                    "Timed out connecting to the knowledge base.",
+                    "Tempo esgotado ao conectar na base de conhecimento.",
+                )
+                .to_string()
             } else {
-                "Não foi possível conectar na base de conhecimento local.".to_string()
+                crate::i18n::pick(
+                    "Could not connect to the local knowledge base.",
+                    "Não foi possível conectar na base de conhecimento local.",
+                )
+                .to_string()
             }
         })?;
 
     let status = response.status();
     if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
-        return Err("Credencial da base expirada ou recusada.".into());
+        return Err(crate::i18n::pick(
+            "Knowledge base credential expired or rejected.",
+            "Credencial da base expirada ou recusada.",
+        )
+        .into());
     }
 
     if !status.is_success() {
-        return Err(format!(
-            "A base de conhecimento retornou HTTP {}.",
-            status.as_u16()
-        ));
+        let code = status.as_u16();
+        return Err(match crate::i18n::current() {
+            crate::i18n::Locale::En => format!("The knowledge base returned HTTP {code}."),
+            crate::i18n::Locale::PtBr => format!("A base de conhecimento retornou HTTP {code}."),
+        });
     }
 
-    let envelope: WireGamesEnvelope = response
-        .json()
-        .await
-        .map_err(|_| "Resposta inválida da base de conhecimento.".to_string())?;
+    let envelope: WireGamesEnvelope = response.json().await.map_err(|_| {
+        crate::i18n::pick(
+            "Invalid response from the knowledge base.",
+            "Resposta inválida da base de conhecimento.",
+        )
+        .to_string()
+    })?;
 
     let games = envelope
         .games
@@ -362,8 +398,11 @@ pub(super) async fn retrieve_with_timeout(
 
     let Ok(api_url) = validate_api_url(&plan.settings.api_url) else {
         return RetrievalOutcome::Fallback {
-            reason: "Endereço da base de conhecimento inválido; análise continuou sem consulta."
-                .into(),
+            reason: crate::i18n::pick(
+                "Invalid knowledge base URL; analysis continued without lookup.",
+                "Endereço da base de conhecimento inválido; análise continuou sem consulta.",
+            )
+            .into(),
         };
     };
 
@@ -373,23 +412,34 @@ pub(super) async fn retrieve_with_timeout(
 
     let Some(game_id) = plan.game_id.as_deref() else {
         return RetrievalOutcome::Fallback {
-            reason: "Jogo sem base compatível cadastrada; análise continuou sem consulta.".into(),
+            reason: crate::i18n::pick(
+                "Game has no compatible knowledge base configured; analysis continued without lookup.",
+                "Jogo sem base compatível cadastrada; análise continuou sem consulta.",
+            )
+            .into(),
         };
     };
 
     if !games::is_supported_for_retrieval(game_id) {
         return RetrievalOutcome::Fallback {
-            reason: format!(
-                "Jogo \"{game_id}\" sem base compatível cadastrada; análise continuou sem consulta."
-            ),
+            reason: match crate::i18n::current() {
+                crate::i18n::Locale::En => format!(
+                    "Game \"{game_id}\" has no compatible knowledge base configured; analysis continued without lookup."
+                ),
+                crate::i18n::Locale::PtBr => format!(
+                    "Jogo \"{game_id}\" sem base compatível cadastrada; análise continuou sem consulta."
+                ),
+            },
         };
     }
 
     let Some(request_body) = build_search_request(plan, game_id) else {
         return RetrievalOutcome::Fallback {
-            reason:
-                "Nenhum termo mapeado na base para esta pergunta; análise continuou sem consulta."
-                    .into(),
+            reason: crate::i18n::pick(
+                "No mapped knowledge base terms for this question; analysis continued without lookup.",
+                "Nenhum termo mapeado na base para esta pergunta; análise continuou sem consulta.",
+            )
+            .into(),
         };
     };
 
@@ -399,9 +449,11 @@ pub(super) async fn retrieve_with_timeout(
             Some((value, _)) => value,
             None => {
                 return RetrievalOutcome::Fallback {
-                    reason:
-                        "Token da base de conhecimento não configurado; análise continuou sem consulta."
-                            .into(),
+                    reason: crate::i18n::pick(
+                        "Knowledge base token not configured; analysis continued without lookup.",
+                        "Token da base de conhecimento não configurado; análise continuou sem consulta.",
+                    )
+                    .into(),
                 };
             }
         },
@@ -409,7 +461,11 @@ pub(super) async fn retrieve_with_timeout(
 
     let Ok(client) = http_client(timeout) else {
         return RetrievalOutcome::Fallback {
-            reason: "Falha ao inicializar cliente da base; análise continuou sem consulta.".into(),
+            reason: crate::i18n::pick(
+                "Failed to initialize knowledge base client; analysis continued without lookup.",
+                "Falha ao inicializar cliente da base; análise continuou sem consulta.",
+            )
+            .into(),
         };
     };
 
@@ -424,13 +480,20 @@ pub(super) async fn retrieve_with_timeout(
         Ok(response) => response,
         Err(error) if error.is_timeout() => {
             return RetrievalOutcome::Fallback {
-                reason: "Tempo esgotado ao consultar a base; análise continuou sem consulta."
-                    .into(),
+                reason: crate::i18n::pick(
+                    "Timed out querying the knowledge base; analysis continued without lookup.",
+                    "Tempo esgotado ao consultar a base; análise continuou sem consulta.",
+                )
+                .into(),
             };
         }
         Err(_) => {
             return RetrievalOutcome::Fallback {
-                reason: "Base de conhecimento indisponível; análise continuou sem consulta.".into(),
+                reason: crate::i18n::pick(
+                    "Knowledge base unavailable; analysis continued without lookup.",
+                    "Base de conhecimento indisponível; análise continuou sem consulta.",
+                )
+                .into(),
             };
         }
     };
@@ -438,28 +501,41 @@ pub(super) async fn retrieve_with_timeout(
     let status = response.status();
     if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
         return RetrievalOutcome::Fallback {
-            reason: "Credencial da base expirada ou recusada; análise continuou sem consulta."
-                .into(),
+            reason: crate::i18n::pick(
+                "Knowledge base credential expired or rejected; analysis continued without lookup.",
+                "Credencial da base expirada ou recusada; análise continuou sem consulta.",
+            )
+            .into(),
         };
     }
 
     if status.is_server_error() {
         return RetrievalOutcome::Fallback {
-            reason: "Base de conhecimento indisponível; análise continuou sem consulta.".into(),
+            reason: crate::i18n::pick(
+                "Knowledge base unavailable; analysis continued without lookup.",
+                "Base de conhecimento indisponível; análise continuou sem consulta.",
+            )
+            .into(),
         };
     }
 
     if !status.is_success() {
         return RetrievalOutcome::Fallback {
-            reason: "Resposta inválida da base de conhecimento; análise continuou sem consulta."
-                .into(),
+            reason: crate::i18n::pick(
+                "Invalid response from the knowledge base; analysis continued without lookup.",
+                "Resposta inválida da base de conhecimento; análise continuou sem consulta.",
+            )
+            .into(),
         };
     }
 
     let Ok(wire) = response.json::<WireSearchResponse>().await else {
         return RetrievalOutcome::Fallback {
-            reason: "Resposta inválida da base de conhecimento; análise continuou sem consulta."
-                .into(),
+            reason: crate::i18n::pick(
+                "Invalid response from the knowledge base; analysis continued without lookup.",
+                "Resposta inválida da base de conhecimento; análise continuou sem consulta.",
+            )
+            .into(),
         };
     };
 
@@ -473,19 +549,31 @@ fn validate_and_filter_response(
 ) -> RetrievalOutcome {
     if wire.game_id != expected_game_id {
         return RetrievalOutcome::Fallback {
-            reason: "Resposta da base descartada: jogo incompatível.".into(),
+            reason: crate::i18n::pick(
+                "Knowledge base response discarded: incompatible game.",
+                "Resposta da base descartada: jogo incompatível.",
+            )
+            .into(),
         };
     }
 
     let Some(snapshot_id) = wire.snapshot_id else {
         return RetrievalOutcome::Fallback {
-            reason: "Sem base compatível com esta versão.".into(),
+            reason: crate::i18n::pick(
+                "No compatible knowledge base for this version.",
+                "Sem base compatível com esta versão.",
+            )
+            .into(),
         };
     };
 
     if wire.dlc_status == DlcStatus::UnresolvedRelease {
         return RetrievalOutcome::Fallback {
-            reason: "Sem base compatível com esta versão.".into(),
+            reason: crate::i18n::pick(
+                "No compatible knowledge base for this version.",
+                "Sem base compatível com esta versão.",
+            )
+            .into(),
         };
     }
 
@@ -495,7 +583,11 @@ fn validate_and_filter_response(
 
     if wire_version.is_empty() {
         return RetrievalOutcome::Fallback {
-            reason: "Resposta da base descartada: versão incompatível.".into(),
+            reason: crate::i18n::pick(
+                "Knowledge base response discarded: incompatible version.",
+                "Resposta da base descartada: versão incompatível.",
+            )
+            .into(),
         };
     }
 
@@ -504,7 +596,11 @@ fn validate_and_filter_response(
         None if !requested.is_empty() && wire_version == requested => VersionMatch::Exact,
         None => {
             return RetrievalOutcome::Fallback {
-                reason: "Resposta da base descartada: versão incompatível.".into(),
+                reason: crate::i18n::pick(
+                    "Knowledge base response discarded: incompatible version.",
+                    "Resposta da base descartada: versão incompatível.",
+                )
+                .into(),
             };
         }
     };
@@ -523,18 +619,30 @@ fn validate_and_filter_response(
 
     if !version_valid {
         return RetrievalOutcome::Fallback {
-            reason: "Resposta da base descartada: versão incompatível.".into(),
+            reason: crate::i18n::pick(
+                "Knowledge base response discarded: incompatible version.",
+                "Resposta da base descartada: versão incompatível.",
+            )
+            .into(),
         };
     }
 
     if wire.dlc_status == DlcStatus::Unmapped {
         let reason = if version_match == VersionMatch::Exact {
-            "DLCs da campanha não mapeadas na base desta versão; análise continuou sem consulta."
-                .into()
-        } else {
-            format!(
-                "DLCs da campanha não mapeadas na base v{wire_version} (versão de referência); análise continuou sem consulta."
+            crate::i18n::pick(
+                "Campaign DLCs are not mapped in the knowledge base for this version; analysis continued without lookup.",
+                "DLCs da campanha não mapeadas na base desta versão; análise continuou sem consulta.",
             )
+            .into()
+        } else {
+            match crate::i18n::current() {
+                crate::i18n::Locale::En => format!(
+                    "Campaign DLCs are not mapped in knowledge base v{wire_version} (reference version); analysis continued without lookup."
+                ),
+                crate::i18n::Locale::PtBr => format!(
+                    "DLCs da campanha não mapeadas na base v{wire_version} (versão de referência); análise continuou sem consulta."
+                ),
+            }
         };
 
         return RetrievalOutcome::Fallback { reason };
@@ -604,7 +712,11 @@ fn validate_and_filter_response(
 
     if evidence_count == 0 {
         return RetrievalOutcome::Fallback {
-            reason: "Nenhuma evidência compatível encontrada na base para esta pergunta.".into(),
+            reason: crate::i18n::pick(
+                "No compatible evidence found in the knowledge base for this question.",
+                "Nenhuma evidência compatível encontrada na base para esta pergunta.",
+            )
+            .into(),
         };
     }
 
@@ -625,21 +737,37 @@ fn validate_and_filter_response(
         }
     };
 
-    let detail = match version_match {
-        VersionMatch::Exact => format!(
+    let detail = match (crate::i18n::current(), version_match) {
+        (crate::i18n::Locale::En, VersionMatch::Exact) => format!(
+            "{evidence_count} knowledge base item(s) (snapshot #{snapshot_id}, v{wire_version}) sent to the AI provider."
+        ),
+        (crate::i18n::Locale::PtBr, VersionMatch::Exact) => format!(
             "{evidence_count} evidência(s) da base (snapshot #{snapshot_id}, v{wire_version}) enviadas ao provedor de IA."
         ),
-        VersionMatch::MinorFallback => format!(
+        (crate::i18n::Locale::En, VersionMatch::MinorFallback) => format!(
+            "{evidence_count} knowledge base item(s) (v{wire_version} — closest available version; campaign on v{requested}) sent to the AI provider."
+        ),
+        (crate::i18n::Locale::PtBr, VersionMatch::MinorFallback) => format!(
             "{evidence_count} evidência(s) da base (v{wire_version} — versão mais próxima disponível; campanha em v{requested}) enviadas ao provedor de IA."
         ),
-        VersionMatch::LatestFallback => match requested_opt.as_deref() {
+        (crate::i18n::Locale::En, VersionMatch::LatestFallback) => match requested_opt.as_deref() {
             Some(req) => format!(
-                "{evidence_count} evidência(s) da base (v{wire_version} — última disponível; campanha em v{req}) enviadas ao provedor de IA."
+                "{evidence_count} knowledge base item(s) (v{wire_version} — latest available; campaign on v{req}) sent to the AI provider."
             ),
             None => format!(
-                "{evidence_count} evidência(s) da base (v{wire_version} — última disponível; versão da campanha não informada) enviadas ao provedor de IA."
+                "{evidence_count} knowledge base item(s) (v{wire_version} — latest available; campaign version not specified) sent to the AI provider."
             ),
         },
+        (crate::i18n::Locale::PtBr, VersionMatch::LatestFallback) => {
+            match requested_opt.as_deref() {
+                Some(req) => format!(
+                    "{evidence_count} evidência(s) da base (v{wire_version} — última disponível; campanha em v{req}) enviadas ao provedor de IA."
+                ),
+                None => format!(
+                    "{evidence_count} evidência(s) da base (v{wire_version} — última disponível; versão da campanha não informada) enviadas ao provedor de IA."
+                ),
+            }
+        }
     };
 
     RetrievalOutcome::Attached {

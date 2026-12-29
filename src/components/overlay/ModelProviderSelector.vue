@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
+import { useI18n } from "../../i18n";
 import type {
   ActiveProviderKind,
   OpenCodeGoStatus,
@@ -43,6 +44,7 @@ const emit = defineEmits<{
   refresh: [];
   configure: [provider: ActiveProviderKind];
 }>();
+const { t } = useI18n();
 
 const open = ref(false);
 const trigger = ref<HTMLButtonElement | null>(null);
@@ -91,13 +93,12 @@ const groups = computed<ProviderGroup[]>(() => [
     state: chatGptState.value,
     stateLabel: stateLabel(
       chatGptState.value,
-      "Conectada",
-      "Conectando…",
-      "Falha na conexão",
-      "Desconectada",
+      t("provider.state.connectedFem"),
+      t("common.connecting"),
+      t("provider.state.failed"),
+      t("provider.state.disconnected"),
     ),
-    emptyMessage:
-      props.provider?.message || "Conecte sua assinatura ChatGPT para carregar os modelos.",
+    emptyMessage: props.provider?.message || t("provider.selector.chatgptEmpty"),
     models: props.provider?.models ?? [],
   },
   {
@@ -106,13 +107,12 @@ const groups = computed<ProviderGroup[]>(() => [
     state: opencodeState.value,
     stateLabel: stateLabel(
       opencodeState.value,
-      "Conectado",
-      "Carregando…",
-      "Falha na conexão",
-      "Não configurado",
+      t("provider.state.connectedMasc"),
+      t("common.loading"),
+      t("provider.state.failed"),
+      t("provider.state.unconfigured"),
     ),
-    emptyMessage:
-      props.opencodeGo?.message || "Informe sua chave do OpenCode Go para carregar os modelos.",
+    emptyMessage: props.opencodeGo?.message || t("provider.selector.opencodeEmpty"),
     models: props.opencodeGo?.models ?? [],
   },
 ]);
@@ -129,7 +129,10 @@ const currentModelLabel = computed(() => {
 const triggerLabel = computed(() => {
   const providerLabel = props.activeProvider === "opencode_go" ? "OpenCode Go" : "OpenAI / ChatGPT";
 
-  return `Selecionar modelo e provedor: ${providerLabel} · ${currentModelLabel.value}`;
+  return t("provider.selector.triggerAria", {
+    provider: providerLabel,
+    model: currentModelLabel.value,
+  });
 });
 const menuStyle = computed(() => ({
   left: `${menuPosition.value.left}px`,
@@ -245,18 +248,18 @@ onUnmounted(() => {
       ref="menu"
       class="model-menu"
       role="dialog"
-      aria-label="Selecionar modelo e provedor"
+      :aria-label="t('provider.selector.dialogAria')"
       :style="menuStyle"
       @contextmenu.prevent
     >
       <header class="model-menu-head">
-        <span class="model-menu-title">Modelo</span>
+        <span class="model-menu-title">{{ t("provider.selector.title") }}</span>
         <button
           type="button"
           class="model-refresh"
           :disabled="disabled"
-          aria-label="Atualizar modelos"
-          title="Atualizar modelos e conexão"
+          :aria-label="t('provider.selector.refreshAria')"
+          :title="t('provider.selector.refreshTitle')"
           @click="refresh"
         >
           <OverlayIcons name="refresh" :size="14" />
@@ -289,7 +292,7 @@ onUnmounted(() => {
           v-if="group.models.length"
           class="model-list"
           role="listbox"
-          :aria-label="`Modelos de ${group.label}`"
+          :aria-label="t('provider.selector.modelsAria', { provider: group.label })"
         >
           <li v-for="option in group.models" :key="option.id">
             <button
@@ -320,7 +323,11 @@ onUnmounted(() => {
           :disabled="disabled || !desktop"
           @click="configure(group.kind)"
         >
-          {{ group.kind === "opencode_go" ? "Configurar OpenCode Go" : "Configurar assinatura ChatGPT" }}
+          {{
+            group.kind === "opencode_go"
+              ? t("provider.selector.configureOpencode")
+              : t("provider.selector.configureChatgpt")
+          }}
         </button>
       </section>
     </div>

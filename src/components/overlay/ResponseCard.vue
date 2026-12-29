@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import { useI18n } from "../../i18n";
 import {
   formatConfirmationReason,
   type LocalMessage,
@@ -10,7 +11,7 @@ import { useStreamingScroll } from "../../composables/useStreamingScroll";
 import MarkdownContent from "../markdown/MarkdownContent.vue";
 import OverlayIcons from "./OverlayIcons.vue";
 import ReasoningDisclosure from "./ReasoningDisclosure.vue";
-import { analysisActive, analysisLabels } from "../../lib/analysis";
+import { analysisActive, analysisStatusLabel } from "../../lib/analysis";
 
 interface Props {
   chatTitle?: string;
@@ -32,6 +33,7 @@ const emit = defineEmits<{
   createCampaign: [];
   resolveConfirmation: [confirmationId: string, confirm: boolean];
 }>();
+const { t } = useI18n();
 
 const messageConfirmations = computed(() => {
   const id = props.message?.id;
@@ -78,9 +80,9 @@ const cardStatusBadge = computed(() => {
   const analysis = props.message?.analysis;
   if (!analysis) return "";
 
-  if (analysis.status === "completed") return analysis.model || "Concluída";
+  if (analysis.status === "completed") return analysis.model || analysisStatusLabel("completed");
 
-  return analysisLabels[analysis.status];
+  return analysisStatusLabel(analysis.status);
 });
 
 const cardCautionNote = computed(() => {
@@ -88,7 +90,9 @@ const cardCautionNote = computed(() => {
   if (!analysis || analysis.status === "completed") return "";
 
   if (analysis.text && (analysis.status === "cancelled" || analysis.status === "failed")) {
-    return `Resposta parcial · ${analysis.detail || analysisLabels[analysis.status]}`;
+    return t("overlay.response.partialDetail", {
+      detail: analysis.detail || analysisStatusLabel(analysis.status),
+    });
   }
 
   if (analysis.detail && (analysis.status === "cancelled" || analysis.status === "failed")) {
@@ -128,14 +132,14 @@ const cardCautionNote = computed(() => {
           :disabled="busy || activeAnalysisMessage.analysis?.status === 'cancelling'"
           @click="emit('cancel', activeAnalysisMessage)"
         >
-          Cancelar
+          {{ t("common.cancel") }}
         </button>
 
         <button
           v-if="error"
           type="button"
           class="icon-action small"
-          aria-label="Dispensar erro"
+          :aria-label="t('overlay.history.dismissError')"
           @click="emit('dismiss')"
         >
           <OverlayIcons name="close" :size="14" />
@@ -144,7 +148,7 @@ const cardCautionNote = computed(() => {
           v-else-if="notice"
           type="button"
           class="icon-action small"
-          aria-label="Dispensar aviso"
+          :aria-label="t('overlay.history.dismissNotice')"
           @click="emit('dismiss')"
         >
           <OverlayIcons name="close" :size="14" />
@@ -154,8 +158,8 @@ const cardCautionNote = computed(() => {
           v-if="hasHistory"
           type="button"
           class="icon-action small"
-          aria-label="Expandir histórico da conversa"
-          title="Expandir conversa completa"
+          :aria-label="t('overlay.response.expandAria')"
+          :title="t('overlay.response.expandTitle')"
           @click="emit('expand')"
         >
           <OverlayIcons name="expand" :size="14" />
@@ -203,7 +207,7 @@ const cardCautionNote = computed(() => {
             aria-hidden="true"
           ></span>
           <span>
-            {{ analysisLabels[message.analysis.status] }} ·
+            {{ analysisStatusLabel(message.analysis.status) }} ·
             {{ message.analysis.model }}<template v-if="activeAnalysisMessage && elapsedSeconds > 0"> · {{ elapsedSeconds }}s</template>
           </span>
         </p>
@@ -215,7 +219,7 @@ const cardCautionNote = computed(() => {
       <ul
         v-if="messageConfirmations.length"
         class="card-confirmations"
-        aria-label="Confirmações pendentes"
+        :aria-label="t('overlay.response.pendingConfirmationsAria')"
       >
         <li v-for="item in messageConfirmations" :key="item.id" class="card-confirm-row">
           <div class="card-confirm-text">
@@ -229,7 +233,7 @@ const cardCautionNote = computed(() => {
               :disabled="busy"
               @click="emit('resolveConfirmation', item.id, true)"
             >
-              Confirmar
+              {{ t("common.confirm") }}
             </button>
             <button
               type="button"
@@ -237,7 +241,7 @@ const cardCautionNote = computed(() => {
               :disabled="busy"
               @click="emit('resolveConfirmation', item.id, false)"
             >
-              Dispensar
+              {{ t("common.dismiss") }}
             </button>
           </div>
         </li>
@@ -245,7 +249,7 @@ const cardCautionNote = computed(() => {
     </template>
     <div v-else-if="!error && !notice && !desktop" class="response-card-onboarding">
       <p class="response-card-notice">
-        Prévia visual no navegador · abra o aplicativo desktop para captura, foco e assinatura.
+        {{ t("overlay.response.webPreviewNote") }}
       </p>
     </div>
     <div
@@ -253,10 +257,10 @@ const cardCautionNote = computed(() => {
       class="response-card-onboarding"
     >
       <p class="response-card-notice">
-        Crie sua primeira campanha para iniciar conversas com contexto isolado.
+        {{ t("overlay.response.firstCampaignNote") }}
       </p>
       <button type="button" class="mini-primary" @click="emit('createCampaign')">
-        Criar campanha
+        {{ t("overlay.panel.campaign.createPrompt") }}
       </button>
     </div>
   </article>

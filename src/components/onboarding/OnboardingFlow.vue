@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import { SUPPORTED_LOCALES, useI18n, type Locale } from "../../i18n";
 import type { NewCampaign } from "../../lib/campaigns";
 import { quitApp } from "../../lib/desktop";
 import type { GameCatalogEntry } from "../../lib/games";
@@ -31,7 +32,9 @@ interface Props {
 const props = defineProps<Props>();
 const emit = defineEmits<{
   refreshProvider: [];
+  localeChanged: [];
 }>();
+const { locale, t, setLocale } = useI18n();
 
 const step = ref<OnboardingStep>(1);
 const direction = ref<"forward" | "back">("forward");
@@ -86,6 +89,14 @@ async function confirmProviderAndContinue() {
   goTo(3);
 }
 
+async function onLocaleChange(event: Event) {
+  if (!(event.target instanceof HTMLSelectElement)) return;
+
+  const next = event.target.value as Locale;
+  await setLocale(next, { desktop: props.desktop, persist: true });
+  emit("localeChanged");
+}
+
 function exitApp() {
   void quitApp();
 }
@@ -93,23 +104,35 @@ function exitApp() {
 
 <template>
   <div class="onboarding-backdrop" @click.stop>
-    <div class="onboarding-shell" role="region" aria-label="Configuração inicial do Coplayer">
+    <div class="onboarding-shell" role="region" :aria-label="t('onboarding.shellAria')">
       <div class="shell-topbar">
         <div class="brand-lockup">
           <img src="/coplayer.png" alt="" width="22" height="22" class="brand-icon" />
           <span class="brand-name">Coplayer</span>
         </div>
-        <button
-          v-if="desktop"
-          type="button"
-          class="exit-btn"
-          @click="exitApp"
-        >
-          Sair
-        </button>
+        <div class="topbar-actions">
+          <select
+            class="locale-select"
+            :value="locale"
+            :aria-label="t('common.languageAria')"
+            @change="onLocaleChange"
+          >
+            <option v-for="item in SUPPORTED_LOCALES" :key="item.code" :value="item.code">
+              {{ item.label }}
+            </option>
+          </select>
+          <button
+            v-if="desktop"
+            type="button"
+            class="exit-btn"
+            @click="exitApp"
+          >
+            {{ t("common.exit") }}
+          </button>
+        </div>
       </div>
 
-      <nav class="step-progress" aria-label="Etapas da configuração inicial">
+      <nav class="step-progress" :aria-label="t('onboarding.stepsAria')">
         <ol class="step-list">
           <li
             v-for="item in ONBOARDING_STEPS"
@@ -122,7 +145,7 @@ function exitApp() {
             :aria-current="item.step === step ? 'step' : undefined"
           >
             <span class="step-num">{{ item.number }}</span>
-            <span class="step-label">{{ item.label }}</span>
+            <span class="step-label">{{ t(item.labelKey) }}</span>
           </li>
         </ol>
         <div class="progress-track" aria-hidden="true">
@@ -226,6 +249,28 @@ function exitApp() {
   font-weight: 600;
   letter-spacing: 0.2px;
   color: #dce7ec;
+}
+
+.topbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.locale-select {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: #dce7ec;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.locale-select:hover {
+  border-color: rgba(56, 189, 248, 0.45);
+  background: rgba(255, 255, 255, 0.09);
 }
 
 .exit-btn {

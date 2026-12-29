@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useI18n } from "../../i18n";
 import {
   ONBOARDING_PROVIDERS,
   type OnboardingProviderId,
@@ -8,6 +9,7 @@ import OverlayIcons from "../overlay/OverlayIcons.vue";
 
 const selected = defineModel<OnboardingProviderId>({ required: true });
 const emit = defineEmits<{ back: []; next: [] }>();
+const { t } = useI18n();
 
 function selectProvider(option: OnboardingProviderOption) {
   if (option.status !== "available") return;
@@ -19,12 +21,12 @@ function selectProvider(option: OnboardingProviderOption) {
 <template>
   <section class="provider-step" aria-labelledby="onboarding-provider-title">
     <header class="step-header" style="--stagger: 0">
-      <p class="step-kicker">PASSO 2 DE 4</p>
-      <h1 id="onboarding-provider-title">Provedor de IA</h1>
-      <p class="step-lead">Escolha como o Coplayer vai se conectar.</p>
+      <p class="step-kicker">{{ t("onboarding.provider.kicker") }}</p>
+      <h1 id="onboarding-provider-title">{{ t("onboarding.provider.title") }}</h1>
+      <p class="step-lead">{{ t("onboarding.provider.lead") }}</p>
     </header>
 
-    <div class="provider-grid" role="group" aria-label="Provedores de IA">
+    <div class="provider-grid" role="group" :aria-label="t('onboarding.provider.groupAria')">
       <button
         v-for="(option, index) in ONBOARDING_PROVIDERS"
         :key="option.id"
@@ -45,7 +47,7 @@ function selectProvider(option: OnboardingProviderOption) {
 
         <div class="provider-titles">
           <span class="provider-name">{{ option.name }}</span>
-          <span class="provider-subtitle">{{ option.subtitle }}</span>
+          <span class="provider-subtitle">{{ t(option.subtitleKey) }}</span>
         </div>
 
         <div class="provider-meta">
@@ -53,7 +55,7 @@ function selectProvider(option: OnboardingProviderOption) {
             class="provider-badge"
             :class="{ available: option.status === 'available' }"
           >
-            {{ option.badge }}
+            {{ t(option.badgeKey) }}
           </span>
           <span v-if="selected === option.id" class="selected-check" aria-hidden="true">
             <OverlayIcons name="check" :size="14" />
@@ -65,10 +67,10 @@ function selectProvider(option: OnboardingProviderOption) {
     <div class="step-actions" style="--stagger: 4">
       <button type="button" class="ob-secondary-btn" @click="emit('back')">
         <OverlayIcons name="arrow-left" :size="14" />
-        <span>Voltar</span>
+        <span>{{ t("common.back") }}</span>
       </button>
       <button type="button" class="ob-primary-btn" @click="emit('next')">
-        <span>Continuar</span>
+        <span>{{ t("common.continue") }}</span>
         <OverlayIcons name="arrow-right" :size="15" />
       </button>
     </div>

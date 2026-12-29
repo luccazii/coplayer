@@ -98,7 +98,13 @@ fn begin(state: &PlatformState) -> Result<OperationGuard<'_>, String> {
     state
         .busy
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-        .map_err(|_| "Aguarde a operação de captura ou foco em andamento.".to_string())?;
+        .map_err(|_| {
+            crate::i18n::pick(
+                "Wait for the current capture or focus operation to finish.",
+                "Aguarde a operação de captura ou foco em andamento.",
+            )
+            .to_string()
+        })?;
     Ok(OperationGuard(&state.busy))
 }
 
@@ -151,11 +157,11 @@ pub async fn platform_status(app: AppHandle) -> Result<PlatformStatus, String> {
 fn panel_shortcut_label() -> &'static str {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     {
-        shortcuts::PANEL_SHORTCUT_LABEL
+        shortcuts::panel_shortcut_label()
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
-        "Ctrl+Shift+Espaço"
+        crate::i18n::pick("Ctrl+Shift+Space", "Ctrl+Shift+Espaço")
     }
 }
 
@@ -216,7 +222,11 @@ pub async fn platform_set_capture_shortcut(
     {
         let _ = (app, shortcut);
 
-        Err("Atalhos globais ainda não estão disponíveis neste sistema.".into())
+        Err(crate::i18n::pick(
+            "Global shortcuts are not yet available on this system.",
+            "Atalhos globais ainda não estão disponíveis neste sistema.",
+        )
+        .into())
     }
 }
 

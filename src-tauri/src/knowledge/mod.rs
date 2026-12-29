@@ -133,7 +133,11 @@ pub fn resolve_search_token() -> Option<(String, TokenSource)> {
 pub fn save_search_token(raw: &str) -> Result<(), String> {
     let token = raw.trim();
     if token.is_empty() || token.len() > 512 || token.chars().any(char::is_control) {
-        return Err("Informe um token válido (até 512 caracteres, sem quebras de linha).".into());
+        return Err(crate::i18n::pick(
+            "Enter a valid token (up to 512 characters, no line breaks).",
+            "Informe um token válido (até 512 caracteres, sem quebras de linha).",
+        )
+        .into());
     }
 
     #[cfg(target_os = "macos")]
@@ -150,10 +154,20 @@ pub fn save_search_token(raw: &str) -> Result<(), String> {
                 token,
             ])
             .output()
-            .map_err(|_| "Não foi possível acessar o Keychain do macOS.".to_string())?;
+            .map_err(|_| {
+                crate::i18n::pick(
+                    "Could not access the macOS Keychain.",
+                    "Não foi possível acessar o Keychain do macOS.",
+                )
+                .to_string()
+            })?;
 
         if !output.status.success() {
-            return Err("Falha ao salvar o token no Keychain do macOS.".into());
+            return Err(crate::i18n::pick(
+                "Failed to save the token in the macOS Keychain.",
+                "Falha ao salvar o token no Keychain do macOS.",
+            )
+            .into());
         }
 
         Ok(())
@@ -166,10 +180,11 @@ pub fn save_search_token(raw: &str) -> Result<(), String> {
 
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
-        Err(
-            "O armazenamento seguro de credenciais está disponível no macOS e no Windows. Defina COPLAYER_SEARCH_TOKEN neste sistema."
-                .into(),
+        Err(crate::i18n::pick(
+            "Secure credential storage is available on macOS and Windows. Set COPLAYER_SEARCH_TOKEN on this system.",
+            "O armazenamento seguro de credenciais está disponível no macOS e no Windows. Defina COPLAYER_SEARCH_TOKEN neste sistema.",
         )
+        .into())
     }
 }
 
@@ -185,11 +200,21 @@ pub fn clear_search_token() -> Result<(), String> {
                 KEYCHAIN_ACCOUNT,
             ])
             .output()
-            .map_err(|_| "Não foi possível acessar o Keychain do macOS.".to_string())?;
+            .map_err(|_| {
+                crate::i18n::pick(
+                    "Could not access the macOS Keychain.",
+                    "Não foi possível acessar o Keychain do macOS.",
+                )
+                .to_string()
+            })?;
 
         // Exit status 44 is errSecItemNotFound on macOS security CLI.
         if !output.status.success() && output.status.code() != Some(44) {
-            return Err("Falha ao remover o token do Keychain do macOS.".into());
+            return Err(crate::i18n::pick(
+                "Failed to remove the token from the macOS Keychain.",
+                "Falha ao remover o token do Keychain do macOS.",
+            )
+            .into());
         }
 
         Ok(())

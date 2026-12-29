@@ -1,32 +1,34 @@
 <script setup lang="ts">
+import { useI18n, type MessageKey } from "../../i18n";
 import OverlayIcons, { type IconName } from "../overlay/OverlayIcons.vue";
 
 interface HighlightItem {
   icon: IconName;
-  title: string;
-  detail: string;
+  titleKey: MessageKey;
+  detailKey: MessageKey;
   stagger: number;
 }
 
 const emit = defineEmits<{ next: [] }>();
+const { t } = useI18n();
 
 const highlights: readonly HighlightItem[] = [
   {
     icon: "camera",
-    title: "Capturas sob demanda",
-    detail: "Você decide quando capturar a tela e o que enviar para análise.",
+    titleKey: "onboarding.welcome.highlight.capture.title",
+    detailKey: "onboarding.welcome.highlight.capture.detail",
     stagger: 1,
   },
   {
     icon: "sparkles",
-    title: "Memória por campanha",
-    detail: "Versão do jogo, DLCs e objetivos ficam organizados por partida.",
+    titleKey: "onboarding.welcome.highlight.memory.title",
+    detailKey: "onboarding.welcome.highlight.memory.detail",
     stagger: 2,
   },
   {
     icon: "shield",
-    title: "Overlay sob controle",
-    detail: "Abra ou oculte quando quiser sem interromper o ritmo do jogo.",
+    titleKey: "onboarding.welcome.highlight.overlay.title",
+    detailKey: "onboarding.welcome.highlight.overlay.detail",
     stagger: 3,
   },
 ];
@@ -40,18 +42,15 @@ const highlights: readonly HighlightItem[] = [
     </div>
 
     <div class="hero-copy" style="--stagger: 1">
-      <p class="step-kicker">PRIMEIRO ACESSO</p>
-      <h1 id="onboarding-welcome-title">Bem-vindo ao Coplayer</h1>
-      <p class="step-lead">
-        Seu copiloto consultivo para jogos de estratégia. Analise situações da partida, compare caminhos
-        e preserve o contexto de cada campanha neste dispositivo.
-      </p>
+      <p class="step-kicker">{{ t("onboarding.welcome.kicker") }}</p>
+      <h1 id="onboarding-welcome-title">{{ t("onboarding.welcome.title") }}</h1>
+      <p class="step-lead">{{ t("onboarding.welcome.lead") }}</p>
     </div>
 
-    <ul class="highlights-grid" aria-label="Destaques do Coplayer">
+    <ul class="highlights-grid" :aria-label="t('onboarding.welcome.highlightsAria')">
       <li
         v-for="item in highlights"
-        :key="item.title"
+        :key="item.titleKey"
         class="highlight-card"
         :style="{ '--stagger': item.stagger }"
       >
@@ -59,15 +58,15 @@ const highlights: readonly HighlightItem[] = [
           <OverlayIcons :name="item.icon" :size="16" />
         </span>
         <div class="highlight-text">
-          <h2>{{ item.title }}</h2>
-          <p>{{ item.detail }}</p>
+          <h2>{{ t(item.titleKey) }}</h2>
+          <p>{{ t(item.detailKey) }}</p>
         </div>
       </li>
     </ul>
 
     <div class="step-actions welcome-actions" style="--stagger: 4">
       <button type="button" class="ob-primary-btn" @click="emit('next')">
-        <span>Começar</span>
+        <span>{{ t("onboarding.welcome.start") }}</span>
         <OverlayIcons name="arrow-right" :size="15" />
       </button>
     </div>

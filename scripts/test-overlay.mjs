@@ -2107,3 +2107,72 @@ test("advisor cards respect the active campaign, collapsed panels and draft on E
   assert.equal(ui.get(composer).value, "Rascunho");
   assert.ok(!ui.calls.includes("platform_hide_overlay"));
 });
+
+test("switching locale in settings updates overlay UI, html lang, MCP prompt, and persists via IPC", async (t) => {
+  const savedLocales = [];
+  let activeLocale = "pt-BR";
+  const ui = await overlay(t, {
+    app_get_locale: () => activeLocale,
+    app_set_locale(args) {
+      savedLocales.push({ ...args });
+      activeLocale = args.locale;
+
+      return activeLocale;
+    },
+    mcp_settings: () => ({ endpoint: "socket-i18n", stdio: { command: "nc", args: [] }, catalog: "/tmp/cat", extension: null }),
+  }, undefined, { info: { platform: "macos" } });
+
+  await ui.click('[aria-label="Configurações do overlay"]');
+  assert.equal(ui.get("#settings-dialog-title").textContent, "Configurações do overlay");
+
+  const select = ui.get("#ov-locale-select");
+  select.value = "en";
+  select.dispatchEvent(new select.ownerDocument.defaultView.Event("change", { bubbles: true }));
+  await flush();
+
+  assert.deepEqual(savedLocales, [{ locale: "en", persist: true }]);
+  assert.equal(select.ownerDocument.documentElement.lang, "en");
+  assert.equal(ui.get("#settings-dialog-title").textContent, "Overlay settings");
+
+  await ui.click(".settings-tabs button:last-child");
+  await flush();
+  assert.match(ui.get("#mcp-prompt").value, /Configure Coplayer's local MCP/);
+
+  // Restore pt-BR so subsequent tests or shared state remain clean.
+  await ui.click(".settings-tabs button:first-child");
+  select.value = "pt-BR";
+  select.dispatchEvent(new select.ownerDocument.defaultView.Event("change", { bubbles: true }));
+  await flush();
+  assert.equal(ui.get("#settings-dialog-title").textContent, "Configurações do overlay");
+});
+
+test("switching locale in onboarding top bar updates onboarding steps and persists via IPC", async (t) => {
+  const savedLocales = [];
+  const ui = await overlay(t, {
+    campaign_workspace: () => ({
+      campaigns: [],
+      campaignId: null,
+      chatId: null,
+      chats: [],
+      configuration: null,
+      attachments: [],
+      messages: [],
+    }),
+    app_set_locale(args) {
+      savedLocales.push({ ...args });
+
+      return args.locale;
+    },
+  });
+
+  assert.equal(ui.get("#onboarding-welcome-title").textContent, "Bem-vindo ao Coplayer");
+
+  const select = ui.get(".locale-select");
+  select.value = "en";
+  select.dispatchEvent(new select.ownerDocument.defaultView.Event("change", { bubbles: true }));
+  await flush();
+
+  assert.deepEqual(savedLocales, [{ locale: "en", persist: true }]);
+  assert.equal(ui.get("#onboarding-welcome-title").textContent, "Welcome to Coplayer");
+  assert.equal(select.ownerDocument.documentElement.lang, "en");
+});

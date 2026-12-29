@@ -1,3 +1,5 @@
+import { t } from "../i18n";
+
 const MODIFIER_KEYS = new Set([
   "Alt",
   "AltGraph",
@@ -39,14 +41,14 @@ export function shortcutAccelerator(
   if (!event.ctrlKey && !event.altKey && !event.metaKey) {
     return {
       accelerator: null,
-      error: "Use Ctrl, ⌘/Win ou Alt junto com uma tecla para capturar.",
+      error: t("settings.capture.shortcutErrorModifier"),
     };
   }
 
   if (!event.code) {
     return {
       accelerator: null,
-      error: "Tecla não reconhecida. Tente outra combinação.",
+      error: t("settings.capture.shortcutErrorKey"),
     };
   }
 

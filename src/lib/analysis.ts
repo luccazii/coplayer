@@ -1,14 +1,19 @@
+import { t, type MessageKey } from "../i18n";
 import type { ChatAnalysis } from "./campaigns";
 
-export const analysisLabels: Record<ChatAnalysis["status"], string> = {
-  pending: "Preparando",
-  starting: "Preparando",
-  running: "Em andamento",
-  cancelling: "Cancelamento solicitado",
-  completed: "Concluída",
-  cancelled: "Interrompida",
-  failed: "Falhou",
+const analysisLabelKeys: Record<ChatAnalysis["status"], MessageKey> = {
+  pending: "analysis.status.pending",
+  starting: "analysis.status.starting",
+  running: "analysis.status.running",
+  cancelling: "analysis.status.cancelling",
+  completed: "analysis.status.completed",
+  cancelled: "analysis.status.cancelled",
+  failed: "analysis.status.failed",
 };
+
+export function analysisStatusLabel(status: ChatAnalysis["status"]): string {
+  return t(analysisLabelKeys[status]);
+}
 
 export function analysisActive(analysis: ChatAnalysis | null): boolean {
   return !!analysis && ["pending", "starting", "running", "cancelling"].includes(analysis.status);

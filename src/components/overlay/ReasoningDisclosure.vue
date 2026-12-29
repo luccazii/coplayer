@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import { useI18n } from "../../i18n";
 
 interface Props {
   reasoning: string;
@@ -9,10 +10,13 @@ interface Props {
 }
 
 const props = defineProps<Props>();
+const { t } = useI18n();
 
 const isOpen = ref(false);
 const thinking = computed(() => props.active && !props.hasReply);
-const summaryLabel = computed(() => (thinking.value ? "Pensando…" : "Raciocínio"));
+const summaryLabel = computed(() =>
+  thinking.value ? t("overlay.reasoning.thinking") : t("overlay.reasoning.label"),
+);
 const showElapsed = computed(() => props.active && (props.elapsedSeconds ?? 0) > 0);
 const previewText = computed(() => {
   const lines = props.reasoning

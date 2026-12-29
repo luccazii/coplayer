@@ -19,8 +19,12 @@ pub(super) struct Grant {
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
-const DISABLED: &str =
-    "Captura indisponível. Selecione a janela do jogo e autorize a captura em MCP local.";
+fn disabled_message() -> &'static str {
+    crate::i18n::pick(
+        "Capture unavailable. Select the game window and allow capture in Local MCP.",
+        "Captura indisponível. Selecione a janela do jogo e autorize a captura em MCP local.",
+    )
+}
 
 #[cfg(any(test, target_os = "macos", target_os = "windows"))]
 fn authorized<'a>(target: &'a TargetState, campaign: &str) -> Option<&'a Grant> {
@@ -53,12 +57,12 @@ pub fn platform_set_mcp_capture(
         let store = storage.0.lock().map_err(|e| e.to_string())?;
         let campaign = store.selected_draft()?.campaign_id;
         let mut target = state.target.lock().map_err(|e| e.to_string())?;
-        let window = target.selected.as_ref().ok_or(DISABLED)?;
+        let window = target.selected.as_ref().ok_or_else(disabled_message)?;
         if target.capture_mode != CaptureMode::Window
             || window_id != Some(window.id)
             || pid != Some(window.pid)
         {
-            return Err(DISABLED.into());
+            return Err(disabled_message().into());
         }
 
         target.grant = Some(Grant {
@@ -82,7 +86,7 @@ pub(crate) async fn capture(
     campaign: String,
 ) -> Result<(Value, CaptureRead), String> {
     let grant = authorized(&target_snapshot(&app)?, &campaign)
-        .ok_or(DISABLED)?
+        .ok_or_else(disabled_message)?
         .clone();
 
     worker(move || capture_window(&app, &campaign, &grant)).await
@@ -103,7 +107,7 @@ fn capture_window(
         .map_err(|e| e.to_string())?
         .selected_draft()?;
     if active.campaign_id != campaign {
-        return Err(DISABLED.into());
+        return Err(disabled_message().into());
     }
 
     let directory = app
@@ -114,7 +118,7 @@ fn capture_window(
     storage::private_directory(&directory)?;
     let path = directory.join(format!("{}.png", storage::identifier()));
     if authorized(&target_snapshot(app)?, campaign) != Some(grant) {
-        return Err(DISABLED.into());
+        return Err(disabled_message().into());
     }
 
     // Isolate the application surface at the source. Showing a hidden panel would take focus.
@@ -132,13 +136,13 @@ fn capture_window(
     let mut store = storage.0.lock().map_err(|e| e.to_string())?;
     let target = state.target.lock().map_err(|e| e.to_string())?;
     if authorized(&target, campaign) != Some(grant) {
-        return Err(DISABLED.into());
+        return Err(disabled_message().into());
     }
 
     let image = store.add_mcp_capture(
         campaign,
         PendingAttachment {
-            name: "Captura MCP".into(),
+            name: crate::i18n::pick("MCP capture", "Captura MCP").into(),
             data,
         },
     )?;

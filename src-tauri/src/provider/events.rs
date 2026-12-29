@@ -42,15 +42,21 @@ impl Inner {
                 self.status.login_pending = false;
                 self.status.login_url = None;
                 self.login_id = None;
-                self.status.message =
-                    "Runtime desconectado. Inicie novamente; pedidos não são reenviados.".into();
+                self.status.message = crate::i18n::pick(
+                    "Runtime disconnected. Start it again; requests are not resent.",
+                    "Runtime desconectado. Inicie novamente; pedidos não são reenviados.",
+                )
+                .into();
                 if let Some(analysis) = self
                     .status
                     .analysis
                     .as_mut()
                     .filter(|analysis| analysis.active())
                 {
-                    analysis.fail("Runtime desconectado; a análise não foi concluída.");
+                    analysis.fail(crate::i18n::pick(
+                        "Runtime disconnected; the analysis did not finish.",
+                        "Runtime desconectado; a análise não foi concluída.",
+                    ));
                 }
             }
             "account/updated" => {
@@ -62,9 +68,15 @@ impl Inner {
                 }
                 self.status.plan = params["planType"].as_str().map(str::to_string);
                 self.status.message = if self.status.authenticated {
-                    "Assinatura conectada; acesso ao modelo ainda precisa da análise real."
+                    crate::i18n::pick(
+                        "Subscription connected; model access still requires a completed analysis.",
+                        "Assinatura conectada; acesso ao modelo ainda precisa da análise real.",
+                    )
                 } else {
-                    "Assinatura desconectada. Conecte novamente."
+                    crate::i18n::pick(
+                        "Subscription disconnected. Connect again.",
+                        "Assinatura desconectada. Conecte novamente.",
+                    )
                 }
                 .into();
             }
@@ -74,15 +86,21 @@ impl Inner {
                     self.status.login_url = None;
                     self.login_id = None;
                     if params["success"].as_bool() != Some(true) {
-                        self.status.message =
-                            "Login não concluído. Você pode tentar novamente.".into();
+                        self.status.message = crate::i18n::pick(
+                            "Login was not completed. You can try again.",
+                            "Login não concluído. Você pode tentar novamente.",
+                        )
+                        .into();
                     }
                 }
             }
             "coplayer/toolRejected" => {
                 shutdown = true;
-                self.status.message =
-                    "O runtime solicitou uma ferramenta; a solicitação foi recusada.".into();
+                self.status.message = crate::i18n::pick(
+                    "The runtime requested a tool; the request was rejected.",
+                    "O runtime solicitou uma ferramenta; a solicitação foi recusada.",
+                )
+                .into();
             }
             _ => {
                 if let Some(analysis) = self.status.analysis.as_mut() {
@@ -98,14 +116,21 @@ impl Inner {
             self.status.login_pending = false;
             self.status.login_url = None;
             self.login_id = None;
-            self.status.message = "Runtime encerrado após exceder limites da prova ou solicitar ferramenta não permitida.".into();
+            self.status.message = crate::i18n::pick(
+                "Runtime stopped after exceeding proof limits or requesting a disallowed tool.",
+                "Runtime encerrado após exceder limites da prova ou solicitar ferramenta não permitida.",
+            )
+            .into();
             if let Some(analysis) = self
                 .status
                 .analysis
                 .as_mut()
                 .filter(|analysis| analysis.active())
             {
-                analysis.fail("A prova foi interrompida por um limite local; não houve conclusão.");
+                analysis.fail(crate::i18n::pick(
+                    "The proof was interrupted by a local limit and did not complete.",
+                    "A prova foi interrompida por um limite local; não houve conclusão.",
+                ));
             }
         }
 

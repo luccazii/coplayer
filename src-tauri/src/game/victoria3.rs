@@ -17,11 +17,19 @@ pub static PRESET: GamePreset = GamePreset {
         "National Awakening",
         "Iberian Twilight",
     ],
-    ui: GameUiTerms {
-        campaign_placeholder: "Ex.: Brasil 1836",
-        version_placeholder: "Digite a versão exibida no jogo",
-        entity_label: "País",
-        date_label: "Data na partida",
+    ui: LocalizedGameUiTerms {
+        en: GameUiTerms {
+            campaign_placeholder: "e.g., Brazil 1836",
+            version_placeholder: "Enter the version shown in-game",
+            entity_label: "Country",
+            date_label: "In-game date",
+        },
+        pt_br: GameUiTerms {
+            campaign_placeholder: "Ex.: Brasil 1836",
+            version_placeholder: "Digite a versão exibida no jogo",
+            entity_label: "País",
+            date_label: "Data na partida",
+        },
     },
     prompt: GamePromptProfile {
         role_subject: "Victoria 3",

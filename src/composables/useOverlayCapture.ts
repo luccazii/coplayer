@@ -2,6 +2,7 @@ import type { AdvisorContent } from "../components/overlay/AdvisorCard.vue";
 import { computed, onUnmounted, ref, type Ref } from "vue";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { t } from "../i18n";
 import type { AttachmentPolicy } from "../lib/attachments";
 import { chatCapture, type ChatCaptureEvent, type DraftTarget, type Workspace } from "../lib/campaigns";
 import type { AppInfo } from "../lib/desktop";
@@ -41,25 +42,25 @@ export function useOverlayCapture(
 
   const windowLabel = computed(() => {
     const name = platform.value?.selected?.appName ?? "";
-    if (platform.value?.autoDetected) return `${name} · automático`;
+    if (platform.value?.autoDetected) return t("overlay.capture.autoSuffix", { name });
 
     return name;
   });
 
   const captureStatusLabel = computed(() => {
-    if (capturing.value) return "Capturando via MCP…";
+    if (capturing.value) return t("overlay.capture.mcpCapturing");
 
-    if (props.info?.platform === "linux") return "Captura Linux pendente";
+    if (props.info?.platform === "linux") return t("overlay.capture.linuxPending");
 
-    if (!platform.value?.supported) return "Selecionar janela";
+    if (!platform.value?.supported) return t("overlay.capture.selectWindow");
 
-    if (!platform.value.permissionGranted) return "Permitir captura de tela";
+    if (!platform.value.permissionGranted) return t("overlay.capture.allowPermission");
 
-    if (platform.value.captureMode === "display") return "Monitor inteiro";
+    if (platform.value.captureMode === "display") return t("overlay.capture.fullDisplay");
 
     if (platform.value.selected) return windowLabel.value;
 
-    return "Selecionar janela";
+    return t("overlay.capture.selectWindow");
   });
 
   const captureShortcutLabel = computed(
@@ -68,26 +69,29 @@ export function useOverlayCapture(
 
   const cameraTooltip = computed(() => {
     if (!props.desktop || !platform.value?.supported) {
-      return "Configurar captura nas configurações (⚙)";
+      return t("overlay.capture.tooltipConfigure");
     }
 
     if (!platform.value.permissionGranted) {
-      return "Configurar permissão de captura (⚙)";
+      return t("overlay.capture.tooltipPermission");
     }
 
     if (atAttachmentLimit.value) {
-      return "Limite de capturas atingido neste rascunho";
+      return t("overlay.capture.tooltipLimit");
     }
 
     if (platform.value.captureMode === "display") {
-      return `Capturar monitor inteiro (Coplayer oculto) (${captureShortcutLabel.value})`;
+      return t("overlay.capture.tooltipDisplay", { shortcut: captureShortcutLabel.value });
     }
 
     if (platform.value.selected) {
-      return `Capturar ${windowLabel.value} (${captureShortcutLabel.value})`;
+      return t("overlay.capture.tooltipWindow", {
+        window: windowLabel.value,
+        shortcut: captureShortcutLabel.value,
+      });
     }
 
-    return "Configurar janela de captura (⚙)";
+    return t("overlay.capture.tooltipSelectWindow");
   });
 
   function rememberCapture({ target: origin, attachment }: ChatCaptureEvent) {
@@ -98,14 +102,14 @@ export function useOverlayCapture(
       !workspace.value || !current || current.chatId !== origin.chatId ||
       current.campaignId !== origin.campaignId || current.generation !== origin.generation
     ) {
-      notice.value = "Captura salva no chat de origem. A conversa atual não foi alterada.";
+      notice.value = t("overlay.capture.noticeOrigin");
       return;
     }
 
     const attachments = workspace.value.attachments;
     if (!attachments.some((item) => item.id === attachment.id)) attachments.push(attachment);
 
-    notice.value = "Captura adicionada ao rascunho. Nenhuma análise foi iniciada.";
+    notice.value = t("overlay.capture.noticeDraft");
   }
 
   async function captureDraft() {

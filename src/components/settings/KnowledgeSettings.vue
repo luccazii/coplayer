@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import { useI18n } from "../../i18n";
 import type { AppInfo } from "../../lib/desktop";
 import {
   knowledgeClearToken,
@@ -22,6 +23,7 @@ const props = defineProps<Props>();
 const emit = defineEmits<{
   refreshKnowledge: [];
 }>();
+const { t } = useI18n();
 
 const enabled = ref(false);
 const apiUrl = ref("");
@@ -41,16 +43,18 @@ watch(
 );
 
 const credentialStoreLabel = computed(() =>
-  props.info?.platform === "windows" ? "Credenciais do Windows" : "Keychain",
+  props.info?.platform === "windows"
+    ? t("settings.knowledge.storeWindows")
+    : t("settings.knowledge.storeKeychain"),
 );
 
 const tokenStatusLabel = computed(() => {
   const source = props.knowledge?.tokenSource ?? "none";
-  if (source === "env") return "Token via COPLAYER_SEARCH_TOKEN";
+  if (source === "env") return t("settings.knowledge.tokenEnv");
 
-  if (source === "keychain") return `Token salvo em ${credentialStoreLabel.value}`;
+  if (source === "keychain") return t("settings.knowledge.tokenSaved", { store: credentialStoreLabel.value });
 
-  return "Token não configurado";
+  return t("settings.knowledge.tokenNone");
 });
 
 function saveSettings() {
@@ -60,7 +64,7 @@ function saveSettings() {
   return props.run(async () => {
     await knowledgeSaveSettings(enabled.value, apiUrl.value);
     emit("refreshKnowledge");
-    localNotice.value = "Configuração da base de conhecimento salva.";
+    localNotice.value = t("settings.knowledge.noticeSaved");
   });
 }
 
@@ -74,7 +78,7 @@ function saveToken() {
     await knowledgeSaveToken(trimmed);
     tokenInput.value = "";
     emit("refreshKnowledge");
-    localNotice.value = `Token salvo com segurança em ${credentialStoreLabel.value}.`;
+    localNotice.value = t("settings.knowledge.noticeTokenSaved", { store: credentialStoreLabel.value });
   });
 }
 
@@ -84,7 +88,7 @@ function clearToken() {
   return props.run(async () => {
     await knowledgeClearToken();
     emit("refreshKnowledge");
-    localNotice.value = `Token removido de ${credentialStoreLabel.value}.`;
+    localNotice.value = t("settings.knowledge.noticeTokenCleared", { store: credentialStoreLabel.value });
   });
 }
 
@@ -100,14 +104,14 @@ function runConnectionTest() {
 <template>
   <section class="settings-card knowledge-card" aria-labelledby="settings-knowledge-title">
     <div class="card-head">
-      <h2 id="settings-knowledge-title">Base de conhecimento (opcional)</h2>
+      <h2 id="settings-knowledge-title">{{ t("settings.knowledge.title") }}</h2>
       <span class="pill" :class="{ online: !!knowledge?.enabled }">
-        {{ knowledge?.enabled ? "Ativa" : "Desativada" }}
+        {{ knowledge?.enabled ? t("settings.knowledge.active") : t("settings.knowledge.disabled") }}
       </span>
     </div>
 
     <p class="muted">
-      Recurso opcional (desativado por padrão) — o Coplayer funciona normalmente sem base de conhecimento (RAG), usando apenas sua pergunta, capturas e memória da campanha. Quando ativa, apenas <code>game_id</code>, versão, DLCs confirmadas e termos do jogo são enviados à API local (nunca capturas, histórico ou prompt bruto), e as evidências aprovadas selecionadas são anexadas como dados não confiáveis e enviadas separadamente ao ChatGPT.
+      {{ t("settings.knowledge.description", { gameId: "game_id" }) }}
     </p>
 
     <label class="toggle-row">
@@ -117,10 +121,10 @@ function runConnectionTest() {
         type="checkbox"
         :disabled="busy || !desktop"
       />
-      <span>Ativar consulta opcional à base de conhecimento (RAG) ao enviar perguntas</span>
+      <span>{{ t("settings.knowledge.enableToggle") }}</span>
     </label>
 
-    <label for="ov-knowledge-url">Endereço da API local</label>
+    <label for="ov-knowledge-url">{{ t("settings.knowledge.apiUrlLabel") }}</label>
     <input
       id="ov-knowledge-url"
       v-model="apiUrl"
@@ -138,7 +142,7 @@ function runConnectionTest() {
         :disabled="busy || !desktop"
         @click="saveSettings"
       >
-        Salvar configuração
+        {{ t("settings.knowledge.saveBtn") }}
       </button>
       <button
         type="button"
@@ -146,13 +150,13 @@ function runConnectionTest() {
         :disabled="busy || !desktop"
         @click="runConnectionTest"
       >
-        Testar conexão
+        {{ t("settings.knowledge.testBtn") }}
       </button>
     </div>
 
     <div class="token-block">
       <div class="token-head">
-        <label for="ov-knowledge-token">Token de busca (somente leitura)</label>
+        <label for="ov-knowledge-token">{{ t("settings.knowledge.tokenLabel") }}</label>
         <span class="token-status">{{ tokenStatusLabel }}</span>
       </div>
       <div class="token-row">
@@ -161,7 +165,7 @@ function runConnectionTest() {
           v-model="tokenInput"
           type="password"
           autocomplete="off"
-          placeholder="Cole o token emitido por token:issue --scope=search"
+          :placeholder="t('settings.knowledge.tokenPlaceholder')"
           :disabled="busy || !desktop"
         />
         <button
@@ -170,7 +174,7 @@ function runConnectionTest() {
           :disabled="busy || !desktop || !tokenInput.trim()"
           @click="saveToken"
         >
-          Salvar em {{ credentialStoreLabel }}
+          {{ t("settings.knowledge.saveTokenBtn", { store: credentialStoreLabel }) }}
         </button>
         <button
           v-if="knowledge?.tokenSource === 'keychain'"
@@ -179,7 +183,7 @@ function runConnectionTest() {
           :disabled="busy || !desktop"
           @click="clearToken"
         >
-          Remover
+          {{ t("common.remove") }}
         </button>
       </div>
     </div>
@@ -194,7 +198,7 @@ function runConnectionTest() {
           <span v-if="game.releases.length">
             {{ game.releases.map((rel) => `v${rel.version} (#${rel.activeSnapshotId})`).join(", ") }}
           </span>
-          <span v-else>sem releases ativas</span>
+          <span v-else>{{ t("settings.knowledge.noActiveReleases") }}</span>
         </li>
       </ul>
     </div>

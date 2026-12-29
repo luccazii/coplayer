@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch } from "vue";
+import { useI18n } from "../../i18n";
 import type { Attachment } from "../../lib/attachments";
 import { chatCommands, type ChatCommand } from "../../lib/chatCommands";
 import type {
@@ -50,6 +51,7 @@ const emit = defineEmits<{
   refreshModels: [];
   configureProvider: [provider: ActiveProviderKind];
 }>();
+const { t } = useI18n();
 
 const input = ref<HTMLTextAreaElement | null>(null);
 const contextMenu = ref<{ x: number; y: number } | null>(null);
@@ -101,22 +103,22 @@ function submitComposer() {
 }
 
 const sendLabel = computed(() =>
-  props.activeProvider === "opencode_go" ? "Enviar ao OpenCode Go" : "Enviar ao ChatGPT",
+  props.activeProvider === "opencode_go" ? t("composer.sendOpencode") : t("composer.sendChatgpt"),
 );
 const sendTooltip = computed(() => {
   if (props.activeProvider === "opencode_go") {
-    if (props.canSend) return "Enviar ao OpenCode Go";
+    if (props.canSend) return t("composer.sendOpencode");
 
-    if (props.providerStarting) return "Carregando modelos do OpenCode Go…";
+    if (props.providerStarting) return t("composer.sendOpencodeLoading");
 
-    return "Configurar OpenCode Go nas configurações (⚙)";
+    return t("composer.sendOpencodeConfigure");
   }
 
-  if (props.canSend) return "Enviar ao ChatGPT pela assinatura";
+  if (props.canSend) return t("composer.sendChatgptSubscription");
 
-  if (props.providerStarting) return "Conectando assinatura ChatGPT em segundo plano…";
+  if (props.providerStarting) return t("composer.sendChatgptConnecting");
 
-  return "Conecte sua assinatura ChatGPT nas configurações (⚙)";
+  return t("composer.sendChatgptConfigure");
 });
 
 function isPasteShortcut(event: KeyboardEvent): boolean {
@@ -303,7 +305,7 @@ onUnmounted(() => {
       :id="commandMenuId"
       class="chat-command-menu"
       role="listbox"
-      aria-label="Comandos do chat"
+      :aria-label="t('composer.commandsAria')"
     >
       <div
         v-for="(command, index) in suggestions"
@@ -316,7 +318,7 @@ onUnmounted(() => {
         @click="executeCommand(command.token)"
       >
         <code>{{ command.token }}</code>
-        <span>{{ command.label }}</span>
+        <span>{{ t(command.labelKey) }}</span>
       </div>
     </div>
 
@@ -334,7 +336,7 @@ onUnmounted(() => {
     <div
       v-if="attachments.length"
       class="inline-chips"
-      aria-label="Capturas anexadas ao rascunho"
+      :aria-label="t('composer.attachmentsAria')"
     >
       <div
         v-for="(image, index) in attachments"
@@ -347,20 +349,20 @@ onUnmounted(() => {
           v-if="image.available"
           type="button"
           class="chip-thumb"
-          :aria-label="`Ampliar Captura ${index + 1}`"
+          :aria-label="t('composer.expandCaptureAria', { index: index + 1 })"
           @click="emit('preview', image)"
         >
           <img :src="image.previewDataUrl" :alt="image.name" />
         </button>
         <span v-else class="chip-broken" role="alert">!</span>
         <span class="chip-label">
-          {{ image.available ? `Captura ${index + 1}` : "Ausente" }}
+          {{ image.available ? t("composer.captureChip", { index: index + 1 }) : t("composer.missingChip") }}
         </span>
         <button
           type="button"
           class="chip-remove"
           :disabled="busy"
-          :aria-label="`Remover Captura ${index + 1}`"
+          :aria-label="t('composer.removeCaptureAria', { index: index + 1 })"
           @click="emit('remove', image.id)"
         >
           <OverlayIcons name="close" :size="11" />
@@ -377,8 +379,8 @@ onUnmounted(() => {
       rows="1"
       :maxlength="MAX_COMPOSER_LENGTH"
       :disabled="busy || !desktop || !activeChat"
-      placeholder="Pergunte ao Coplayer ou compare caminhos..."
-      aria-label="Pergunte ao Coplayer ou compare caminhos"
+      :placeholder="t('composer.placeholder')"
+      :aria-label="t('composer.inputAria')"
       aria-autocomplete="list"
       :aria-controls="suggestions.length ? commandMenuId : undefined"
       :aria-activedescendant="selectedCommand ? commandOptionId(selectedCommand.token) : undefined"
@@ -394,10 +396,10 @@ onUnmounted(() => {
       type="button"
       class="bar-subtle-btn"
       :disabled="busy"
-      title="Salvar rascunho neste dispositivo"
+      :title="t('composer.saveDraftTitle')"
       @click="emit('save')"
     >
-      Salvar
+      {{ t("common.save") }}
     </button>
 
     <button
@@ -405,10 +407,10 @@ onUnmounted(() => {
       type="button"
       class="bar-subtle-btn"
       :disabled="busy"
-      title="Registrar mensagem localmente sem enviar à IA"
+      :title="t('composer.localBtnTitle')"
       @click="emit('submitLocal')"
     >
-      Local
+      {{ t("composer.localBtn") }}
     </button>
 
     <ModelProviderSelector
@@ -429,8 +431,8 @@ onUnmounted(() => {
       class="bar-send-btn"
       :class="{ ready: commandToRun || canSendMessage }"
       :disabled="!enabled || (!commandToRun && !canSendMessage)"
-      :title="commandToRun?.label ?? sendTooltip"
-      :aria-label="commandToRun?.label ?? sendLabel"
+      :title="commandToRun ? t(commandToRun.labelKey) : sendTooltip"
+      :aria-label="commandToRun ? t(commandToRun.labelKey) : sendLabel"
       @mousedown.prevent
       @click="submitComposer"
     >
@@ -444,12 +446,12 @@ onUnmounted(() => {
       ref="contextMenuEl"
       class="composer-context-menu"
       role="menu"
-      aria-label="Menu do chat"
+      :aria-label="t('composer.contextMenuAria')"
       :style="{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }"
       @contextmenu.prevent
     >
       <button type="button" role="menuitem" class="context-menu-item" @click="pasteFromMenu">
-        Colar
+        {{ t("composer.paste") }}
       </button>
     </div>
   </Teleport>

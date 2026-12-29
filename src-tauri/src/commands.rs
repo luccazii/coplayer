@@ -46,6 +46,39 @@ pub fn app_quit(app: AppHandle) {
     app.exit(0);
 }
 
+#[tauri::command]
+pub fn app_get_locale(
+    state: State<'_, StorageState>,
+) -> Result<Option<crate::i18n::Locale>, String> {
+    state.0.lock().map_err(|e| e.to_string())?.locale()
+}
+
+#[tauri::command]
+pub fn app_set_locale(
+    app: AppHandle,
+    locale: crate::i18n::Locale,
+    persist: bool,
+    state: State<'_, StorageState>,
+) -> Result<crate::i18n::Locale, String> {
+    crate::i18n::set_current(locale);
+
+    if persist {
+        state
+            .0
+            .lock()
+            .map_err(|e| e.to_string())?
+            .set_locale(locale)?;
+    }
+
+    if let Some(icon) = app.get_webview_window("coplayer-icon") {
+        let _ = icon.set_title(locale.icon_window_title());
+    }
+
+    let _ = app.emit("locale-updated", locale);
+
+    Ok(locale)
+}
+
 use crate::campaign::{ChatAnalysis, ChatSubmission, NewCampaign, SubmitMessage, Workspace};
 use crate::knowledge::{self, ConnectionTestResult, KnowledgeStatus};
 use crate::memory::{
@@ -218,13 +251,20 @@ pub async fn chat_send(
             let message_id = request.message_id.clone();
             let image_count = request.current.attachments.len()
                 + request.history_stats.included_historical_images;
-            let instructions = crate::game::compose_instructions(&request.game);
+            let instructions =
+                crate::game::compose_instructions(&request.game, crate::i18n::current());
             let memory_profile = &request.game.preset.memory;
             let retrieval_app = storage_app.clone();
             let retrieval_message_id = message_id.clone();
             let completion_prefix = match active_provider {
-                ActiveProviderKind::Chatgpt => "Resposta concluída pela assinatura",
-                ActiveProviderKind::OpencodeGo => "Resposta concluída pela assinatura OpenCode Go",
+                ActiveProviderKind::Chatgpt => crate::i18n::pick(
+                    "Reply completed via subscription",
+                    "Resposta concluída pela assinatura",
+                ),
+                ActiveProviderKind::OpencodeGo => crate::i18n::pick(
+                    "Reply completed via OpenCode Go subscription",
+                    "Resposta concluída pela assinatura OpenCode Go",
+                ),
             };
 
             Ok(Some(AnalysisJob {
@@ -271,9 +311,14 @@ pub async fn chat_send(
                                             prepared_memory_revision,
                                             &change_set,
                                         ) {
-                                            let detail = format!(
-                                                "{completion_prefix}, mas não foi possível atualizar a memória da campanha ({err})."
-                                            );
+                                            let detail = match crate::i18n::current() {
+                                                crate::i18n::Locale::En => format!(
+                                                    "{completion_prefix}, but campaign memory could not be updated ({err})."
+                                                ),
+                                                crate::i18n::Locale::PtBr => format!(
+                                                    "{completion_prefix}, mas não foi possível atualizar a memória da campanha ({err})."
+                                                ),
+                                            };
                                             let _ = store.record_memory_commit_status(
                                                 &result.request_id,
                                                 &campaign_id,
@@ -287,9 +332,14 @@ pub async fn chat_send(
                                         }
                                     }
                                     Err(err) => {
-                                        let detail = format!(
-                                            "{completion_prefix}. Memória da campanha mantida sem alterações (propostas inválidas descartadas)."
-                                        );
+                                        let detail = match crate::i18n::current() {
+                                            crate::i18n::Locale::En => format!(
+                                                "{completion_prefix}. Campaign memory kept unchanged (invalid proposals discarded)."
+                                            ),
+                                            crate::i18n::Locale::PtBr => format!(
+                                                "{completion_prefix}. Memória da campanha mantida sem alterações (propostas inválidas descartadas)."
+                                            ),
+                                        };
                                         let _ = store.record_memory_commit_status(
                                             &result.request_id,
                                             &campaign_id,
@@ -427,7 +477,11 @@ pub async fn knowledge_test_connection(
     if settings.api_url.trim().is_empty() {
         return Ok(ConnectionTestResult {
             ok: false,
-            message: "Informe e salve o endereço da API local antes de testar.".into(),
+            message: crate::i18n::pick(
+                "Enter and save the local API URL before testing.",
+                "Informe e salve o endereço da API local antes de testar.",
+            )
+            .into(),
             games: Vec::new(),
         });
     }
@@ -435,8 +489,11 @@ pub async fn knowledge_test_connection(
     let Some((token, _)) = knowledge::resolve_search_token() else {
         return Ok(ConnectionTestResult {
             ok: false,
-            message: "Configure o token de busca no cofre do sistema ou em COPLAYER_SEARCH_TOKEN."
-                .into(),
+            message: crate::i18n::pick(
+                "Configure the search token in the system keychain or in COPLAYER_SEARCH_TOKEN.",
+                "Configure o token de busca no cofre do sistema ou em COPLAYER_SEARCH_TOKEN.",
+            )
+            .into(),
             games: Vec::new(),
         });
     };
@@ -445,9 +502,20 @@ pub async fn knowledge_test_connection(
         Ok(games) => {
             let count = games.len();
             let message = if count == 0 {
-                "Conexão validada, mas nenhum jogo com snapshot ativo foi encontrado.".into()
+                crate::i18n::pick(
+                    "Connection verified, but no game with an active snapshot was found.",
+                    "Conexão validada, mas nenhum jogo com snapshot ativo foi encontrado.",
+                )
+                .into()
             } else {
-                format!("Conexão validada: {count} jogo(s) com snapshot ativo.")
+                match crate::i18n::current() {
+                    crate::i18n::Locale::En => {
+                        format!("Connection verified: {count} game(s) with an active snapshot.")
+                    }
+                    crate::i18n::Locale::PtBr => {
+                        format!("Conexão validada: {count} jogo(s) com snapshot ativo.")
+                    }
+                }
             };
 
             Ok(ConnectionTestResult {

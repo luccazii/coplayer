@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { t } from "../i18n";
 
 export interface DlcOption {
   key: string;
@@ -81,7 +82,7 @@ export function gameDisplayName(
   gameId: string | null | undefined,
   knownGames: KnownGame[] = DEFAULT_KNOWN_GAMES,
 ): string {
-  if (!gameId) return "Jogo não confirmado";
+  if (!gameId) return t("settings.knowledge.unconfirmedGame");
 
   const matched = knownGames.find((item) => item.gameId === gameId);
   if (matched) return matched.displayName;

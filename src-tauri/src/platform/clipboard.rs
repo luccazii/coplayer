@@ -4,12 +4,21 @@ use image::{ImageFormat, RgbaImage, imageops::FilterType};
 use std::io::Cursor;
 use tauri::{AppHandle, Manager};
 
-const CLIPBOARD_IMAGE_NAME: &str = "Imagem colada";
+fn clipboard_image_name() -> &'static str {
+    crate::i18n::pick("Pasted image", "Imagem colada")
+}
 const MAX_DOWNSCALE_ATTEMPTS: u8 = 8;
 
 fn open_clipboard() -> Result<arboard::Clipboard, String> {
-    arboard::Clipboard::new()
-        .map_err(|error| format!("Não foi possível acessar a área de transferência: {error}"))
+    arboard::Clipboard::new().map_err(|error| {
+        format!(
+            "{}: {error}",
+            crate::i18n::pick(
+                "Could not access the clipboard",
+                "Não foi possível acessar a área de transferência",
+            )
+        )
+    })
 }
 
 fn read_text(clipboard: &mut arboard::Clipboard) -> Result<String, String> {
@@ -17,7 +26,11 @@ fn read_text(clipboard: &mut arboard::Clipboard) -> Result<String, String> {
         Ok(text) => Ok(text),
         Err(arboard::Error::ContentNotAvailable) => Ok(String::new()),
         Err(error) => Err(format!(
-            "Não foi possível ler o texto da área de transferência: {error}"
+            "{}: {error}",
+            crate::i18n::pick(
+                "Could not read text from the clipboard",
+                "Não foi possível ler o texto da área de transferência",
+            )
         )),
     }
 }
@@ -28,18 +41,32 @@ fn read_image(clipboard: &mut arboard::Clipboard) -> Result<Option<PendingAttach
         Err(arboard::Error::ContentNotAvailable) => return Ok(None),
         Err(error) => {
             return Err(format!(
-                "Não foi possível ler a imagem da área de transferência: {error}"
+                "{}: {error}",
+                crate::i18n::pick(
+                    "Could not read image from the clipboard",
+                    "Não foi possível ler a imagem da área de transferência",
+                )
             ));
         }
     };
-    let width =
-        u32::try_from(image.width).map_err(|_| "A imagem colada é grande demais.".to_string())?;
-    let height =
-        u32::try_from(image.height).map_err(|_| "A imagem colada é grande demais.".to_string())?;
+    let width = u32::try_from(image.width).map_err(|_| {
+        crate::i18n::pick(
+            "The pasted image is too large.",
+            "A imagem colada é grande demais.",
+        )
+        .to_string()
+    })?;
+    let height = u32::try_from(image.height).map_err(|_| {
+        crate::i18n::pick(
+            "The pasted image is too large.",
+            "A imagem colada é grande demais.",
+        )
+        .to_string()
+    })?;
     let data = encode_image(width, height, image.bytes.as_ref())?;
 
     Ok(Some(PendingAttachment {
-        name: CLIPBOARD_IMAGE_NAME.into(),
+        name: clipboard_image_name().into(),
         data,
     }))
 }
@@ -55,19 +82,36 @@ fn encode_image_with_limit(
     max_bytes: u64,
 ) -> Result<Vec<u8>, String> {
     if width == 0 || height == 0 {
-        return Err("A imagem colada está vazia.".into());
+        return Err(
+            crate::i18n::pick("The pasted image is empty.", "A imagem colada está vazia.").into(),
+        );
     }
 
     let expected = (width as usize)
         .checked_mul(height as usize)
         .and_then(|pixels| pixels.checked_mul(4))
-        .ok_or_else(|| "A imagem colada é grande demais.".to_string())?;
+        .ok_or_else(|| {
+            crate::i18n::pick(
+                "The pasted image is too large.",
+                "A imagem colada é grande demais.",
+            )
+            .to_string()
+        })?;
     if bytes.len() != expected {
-        return Err("A imagem colada está corrompida.".into());
+        return Err(crate::i18n::pick(
+            "The pasted image is corrupted.",
+            "A imagem colada está corrompida.",
+        )
+        .into());
     }
 
-    let image = RgbaImage::from_raw(width, height, bytes.to_vec())
-        .ok_or_else(|| "A imagem colada está corrompida.".to_string())?;
+    let image = RgbaImage::from_raw(width, height, bytes.to_vec()).ok_or_else(|| {
+        crate::i18n::pick(
+            "The pasted image is corrupted.",
+            "A imagem colada está corrompida.",
+        )
+        .to_string()
+    })?;
     let mut current = fit_dimensions(image);
     let mut attempts = 0;
 
@@ -77,12 +121,20 @@ fn encode_image_with_limit(
             return Ok(data);
         }
         if attempts >= MAX_DOWNSCALE_ATTEMPTS {
-            return Err("A imagem colada excede o limite de 8 MiB.".into());
+            return Err(crate::i18n::pick(
+                "The pasted image exceeds the 8 MiB limit.",
+                "A imagem colada excede o limite de 8 MiB.",
+            )
+            .into());
         }
 
         let next = downscale(&current);
         if next.width() == current.width() && next.height() == current.height() {
-            return Err("A imagem colada excede o limite de 8 MiB.".into());
+            return Err(crate::i18n::pick(
+                "The pasted image exceeds the 8 MiB limit.",
+                "A imagem colada excede o limite de 8 MiB.",
+            )
+            .into());
         }
 
         current = next;
@@ -94,7 +146,15 @@ fn encode_png(image: &RgbaImage) -> Result<Vec<u8>, String> {
     let mut cursor = Cursor::new(Vec::new());
     image
         .write_to(&mut cursor, ImageFormat::Png)
-        .map_err(|error| format!("Não foi possível converter a imagem colada: {error}"))?;
+        .map_err(|error| {
+            format!(
+                "{}: {error}",
+                crate::i18n::pick(
+                    "Could not convert the pasted image",
+                    "Não foi possível converter a imagem colada",
+                )
+            )
+        })?;
 
     Ok(cursor.into_inner())
 }

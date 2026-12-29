@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { watch } from "vue";
+import { useI18n, type MessageKey } from "../../i18n";
 import type { Attachment } from "../../lib/attachments";
 import {
   formatConfirmationReason,
@@ -11,10 +12,22 @@ import { useStreamingScroll } from "../../composables/useStreamingScroll";
 import MarkdownContent from "../markdown/MarkdownContent.vue";
 import OverlayIcons from "./OverlayIcons.vue";
 import ReasoningDisclosure from "./ReasoningDisclosure.vue";
-import { analysisActive, analysisLabels } from "../../lib/analysis";
+import { analysisActive, analysisStatusLabel } from "../../lib/analysis";
 
-const authors = { codex: "Codex", chatgpt: "ChatGPT", claude: "Claude", player: "Jogador", other: "Outro assistente" };
-const kinds = { note: "Nota", summary: "Resumo", answer: "Resposta", question: "Pergunta" };
+const authorKeys: Record<NonNullable<LocalMessage["externalAuthor"]>, MessageKey> = {
+  codex: "overlay.history.author.codex",
+  chatgpt: "overlay.history.author.chatgpt",
+  claude: "overlay.history.author.claude",
+  player: "overlay.history.author.player",
+  other: "overlay.history.author.other",
+};
+const kindKeys: Record<NonNullable<LocalMessage["externalKind"]>, MessageKey> = {
+  note: "overlay.history.kind.note",
+  summary: "overlay.history.kind.summary",
+  answer: "overlay.history.kind.answer",
+  question: "overlay.history.kind.question",
+};
+const { t } = useI18n();
 
 interface Props {
   campaignName?: string;
@@ -89,8 +102,8 @@ watch(
       <button
         type="button"
         class="icon-action"
-        aria-label="Recolher histórico"
-        title="Recolher histórico (Esc)"
+        :aria-label="t('overlay.history.collapseAria')"
+        :title="t('overlay.history.collapseTitle')"
         @click="emit('collapse')"
       >
         <OverlayIcons name="collapse" :size="15" />
@@ -103,7 +116,7 @@ watch(
       <button
         type="button"
         class="icon-action small"
-        :aria-label="error ? 'Dispensar erro' : 'Dispensar aviso'"
+        :aria-label="error ? t('overlay.history.dismissError') : t('overlay.history.dismissNotice')"
         @click="emit('dismiss')"
       >
         <OverlayIcons name="close" :size="14" />
@@ -114,12 +127,17 @@ watch(
       <li v-for="message in messages" :key="message.id" class="thread-item">
         <div class="user-turn">
           <span v-if="message.externalAuthor && message.externalKind" class="muted-tag">
-            {{ kinds[message.externalKind] }} · {{ authors[message.externalAuthor] }} via MCP
+            {{
+              t("overlay.history.externalTag", {
+                kind: t(kindKeys[message.externalKind]),
+                author: t(authorKeys[message.externalAuthor]),
+              })
+            }}
           </span>
-          <p class="turn-text">{{ message.text || "Mensagem com capturas" }}</p>
+          <p class="turn-text">{{ message.text || t("overlay.history.messageWithCaptures") }}</p>
           <div class="turn-meta">
             <span v-if="!message.analysis && !message.externalAuthor" class="muted-tag">
-              Registrada apenas neste dispositivo
+              {{ t("overlay.history.localOnly") }}
             </span>
             <button
               v-if="message.attachmentCount"
@@ -132,8 +150,8 @@ watch(
               <span>
                 {{
                   historyMessageId === message.id
-                    ? "Ocultar anexos"
-                    : `Ver ${message.attachmentCount} anexo(s)`
+                    ? t("overlay.history.hideAttachments")
+                    : t("overlay.history.viewAttachments", { count: message.attachmentCount })
                 }}
               </span>
             </button>
@@ -144,7 +162,7 @@ watch(
               :disabled="busy"
               @click="emit('sendSaved', message)"
             >
-              Enviar ao ChatGPT
+              {{ t("overlay.history.sendToProvider") }}
             </button>
           </div>
 
@@ -161,7 +179,7 @@ watch(
               >
                 <img :src="image.previewDataUrl" :alt="image.name" />
               </button>
-              <p v-else role="alert" class="missing-file">Arquivo ausente ou alterado.</p>
+              <p v-else role="alert" class="missing-file">{{ t("overlay.history.missingFile") }}</p>
               <figcaption>{{ image.name }}</figcaption>
             </figure>
           </div>
@@ -170,7 +188,7 @@ watch(
         <div v-if="message.analysis" class="assistant-turn">
           <div class="analysis-meta">
             <span class="analysis-status" :data-status="message.analysis.status">
-              {{ analysisLabels[message.analysis.status] }}
+              {{ analysisStatusLabel(message.analysis.status) }}
             </span>
             <span>{{ message.analysis.model }}</span>
             <span v-if="message.analysis.detail">· {{ message.analysis.detail }}</span>
@@ -181,7 +199,7 @@ watch(
               :disabled="busy || message.analysis.status === 'cancelling'"
               @click="emit('cancel', message)"
             >
-              Cancelar
+              {{ t("common.cancel") }}
             </button>
           </div>
           <p
@@ -195,7 +213,7 @@ watch(
             v-if="message.analysis.text && message.analysis.status !== 'completed'"
             class="partial-tag"
           >
-            Resposta parcial
+            {{ t("overlay.history.partialReply") }}
           </p>
           <ReasoningDisclosure
             v-if="message.analysis.reasoning?.trim()"
@@ -212,7 +230,7 @@ watch(
           <ul
             v-if="confirmationsForMessage(message.id).length"
             class="inline-confirmations"
-            aria-label="Confirmações de memória pendentes"
+            :aria-label="t('overlay.history.pendingConfirmationsAria')"
           >
             <li
               v-for="item in confirmationsForMessage(message.id)"
@@ -230,7 +248,7 @@ watch(
                   :disabled="busy"
                   @click="emit('resolveConfirmation', item.id, true)"
                 >
-                  Confirmar
+                  {{ t("common.confirm") }}
                 </button>
                 <button
                   type="button"
@@ -238,7 +256,7 @@ watch(
                   :disabled="busy"
                   @click="emit('resolveConfirmation', item.id, false)"
                 >
-                  Dispensar
+                  {{ t("common.dismiss") }}
                 </button>
               </div>
             </li>
@@ -246,7 +264,7 @@ watch(
         </div>
       </li>
     </ol>
-    <p v-else class="panel-empty">Nenhuma mensagem nesta conversa ainda.</p>
+    <p v-else class="panel-empty">{{ t("overlay.history.empty") }}</p>
   </div>
 </template>
 

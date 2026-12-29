@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import { useI18n } from "../../i18n";
 import type { NewCampaign } from "../../lib/campaigns";
 import type { GameCatalogEntry, GameSelection } from "../../lib/games";
 import CampaignDlcs from "../campaigns/CampaignDlcs.vue";
@@ -12,6 +13,7 @@ interface Props {
 
 const props = defineProps<Props>();
 const emit = defineEmits<{ back: [] }>();
+const { t } = useI18n();
 
 const selectedIndex = ref(0);
 const name = ref("");
@@ -28,10 +30,10 @@ const selectedGame = computed(() => props.catalog[selectedIndex.value] ?? null);
 
 function gameCardSubtitle(entry: GameCatalogEntry): string {
   if (entry.kind === "custom") {
-    return "Qualquer jogo de estratégia · versão e expansões opcionais";
+    return t("onboarding.game.subtitle.custom");
   }
 
-  return "Preset completo · checklist de DLCs e memória dedicada";
+  return t("onboarding.game.subtitle.builtin");
 }
 
 function selectGame(index: number) {
@@ -80,15 +82,14 @@ async function submit() {
 <template>
   <section class="game-step" aria-labelledby="onboarding-game-title">
     <header class="step-header">
-      <p class="step-kicker">PASSO 4 DE 4</p>
-      <h1 id="onboarding-game-title">Escolha o jogo e crie sua 1ª campanha</h1>
+      <p class="step-kicker">{{ t("onboarding.game.kicker") }}</p>
+      <h1 id="onboarding-game-title">{{ t("onboarding.game.title") }}</h1>
       <p class="step-lead">
-        Cada campanha guarda seu próprio histórico, versão do jogo e DLCs ativas. Você poderá criar outras
-        campanhas depois.
+        {{ t("onboarding.game.lead") }}
       </p>
     </header>
 
-    <div class="game-cards" role="group" aria-label="Jogos disponíveis">
+    <div class="game-cards" role="group" :aria-label="t('onboarding.game.groupAria')">
       <button
         v-for="(entry, index) in catalog"
         :key="entry.gameId ?? entry.kind"
@@ -118,17 +119,17 @@ async function submit() {
         <template v-if="selectedGame.kind === 'custom'">
           <div class="field-row">
             <div class="field-group">
-              <label for="ob-game-name">Nome do jogo</label>
+              <label for="ob-game-name">{{ t("campaigns.field.gameName") }}</label>
               <input id="ob-game-name" v-model="customName" required maxlength="120" autocomplete="off" />
             </div>
             <div class="field-group">
-              <label for="ob-game-app">Aplicativo do jogo (opcional)</label>
+              <label for="ob-game-app">{{ t("campaigns.field.gameApp") }}</label>
               <input
                 id="ob-game-app"
                 v-model="processHint"
                 maxlength="120"
                 autocomplete="off"
-                placeholder="Nome do aplicativo, sem o caminho"
+                :placeholder="t('campaigns.field.gameAppPlaceholder')"
               />
             </div>
           </div>
@@ -136,7 +137,7 @@ async function submit() {
 
         <div class="field-row">
           <div class="field-group">
-            <label for="ob-campaign-name">Nome da campanha</label>
+            <label for="ob-campaign-name">{{ t("campaigns.field.campaignName") }}</label>
             <input
               id="ob-campaign-name"
               v-model="name"
@@ -148,7 +149,7 @@ async function submit() {
           </div>
           <div class="field-group">
             <label for="ob-game-version">
-              Versão do jogo<span v-if="!selectedGame.versionRequired"> (opcional)</span>
+              {{ t("campaigns.field.gameVersion") }}<span v-if="!selectedGame.versionRequired"> ({{ t("common.optional") }})</span>
             </label>
             <input
               id="ob-game-version"
@@ -172,10 +173,10 @@ async function submit() {
         <div class="step-actions form-actions">
           <button type="button" class="ob-secondary-btn" :disabled="busy" @click="emit('back')">
             <OverlayIcons name="arrow-left" :size="14" />
-            <span>Voltar</span>
+            <span>{{ t("common.back") }}</span>
           </button>
           <button type="submit" class="ob-primary-btn" :disabled="busy">
-            <span>Entrar no Coplayer</span>
+            <span>{{ t("onboarding.game.submit") }}</span>
             <OverlayIcons name="arrow-right" :size="15" />
           </button>
         </div>

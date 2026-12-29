@@ -1,6 +1,7 @@
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { computed, onUnmounted, ref, type Ref } from "vue";
+import { t } from "../i18n";
 import {
   campaignWorkspace,
   chatAnalysisStatus,
@@ -21,15 +22,17 @@ import {
 } from "../lib/provider";
 import { analysisActive } from "../lib/analysis";
 
-const DEFAULT_OPENCODE_GO: OpenCodeGoStatus = {
-  state: "unconfigured",
-  authenticated: false,
-  keyConfigured: false,
-  keySource: "none",
-  message: "Informe sua chave oc_sk_ do OpenCode Go para carregar os modelos com visão.",
-  models: [],
-  selectedModel: "",
-};
+function defaultOpenCodeGo(): OpenCodeGoStatus {
+  return {
+    state: "unconfigured",
+    authenticated: false,
+    keyConfigured: false,
+    keySource: "none",
+    message: t("onboarding.auth.opencode.defaultMessage"),
+    models: [],
+    selectedModel: "",
+  };
+}
 
 export function useOverlayProvider(
   props: { desktop: boolean },
@@ -64,7 +67,7 @@ export function useOverlayProvider(
     return provider.value?.runtime === "ready" && !!provider.value.authenticated;
   });
   const activeModelName = computed(
-    () => activeModels.value.find((item) => item.id === model.value)?.name ?? "Modelo pronto",
+    () => activeModels.value.find((item) => item.id === model.value)?.name ?? t("provider.modelReady"),
   );
 
   const activeAnalysisMessage = computed(
@@ -209,7 +212,7 @@ export function useOverlayProvider(
         activeProvider: "chatgpt",
         busy: legacy.busy,
         chatgpt: legacy,
-        opencodeGo: { ...DEFAULT_OPENCODE_GO },
+        opencodeGo: defaultOpenCodeGo(),
       };
     }
   }

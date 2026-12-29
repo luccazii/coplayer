@@ -1,5 +1,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 
+export type LocaleCode = "en" | "pt-BR";
+
 export interface AppInfo {
   name: string;
   version: string;
@@ -18,4 +20,12 @@ export function getAppInfo(): Promise<AppInfo> {
 
 export function quitApp(): Promise<void> {
   return invoke<void>("app_quit");
+}
+
+export function appGetLocale(): Promise<LocaleCode | null> {
+  return invoke<LocaleCode | null>("app_get_locale");
+}
+
+export function appSetLocale(locale: LocaleCode, persist: boolean): Promise<LocaleCode> {
+  return invoke<LocaleCode>("app_set_locale", { locale, persist });
 }

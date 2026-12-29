@@ -493,7 +493,7 @@ fn v1_migration_preserves_attachment_files_and_is_atomic() {
             .connection
             .pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))
             .unwrap(),
-        16
+        17
     );
 }
 
@@ -2182,7 +2182,7 @@ fn v8_capture_shortcut_setting_persists_and_migration_preserves_v7_data() {
             .connection
             .pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))
             .unwrap(),
-        16
+        17
     );
     drop(store);
 
@@ -2249,7 +2249,7 @@ fn sqlite_v8_to_v9_migration_defaults_existing_analyses_and_persists_provider_se
             .connection
             .pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))
             .unwrap(),
-        16
+        17
     );
     let migrated = store.chat_analysis("camp-1", "chat-1", "msg-1").unwrap();
     assert_eq!(migrated.provider, "chatgpt");
@@ -2362,4 +2362,43 @@ fn legacy_mcp_permissions_keep_scope_without_broadening_writes() {
     let policy = db.mcp_policy().unwrap();
     assert!(policy.active_only);
     assert!(!policy.automatic);
+}
+
+#[test]
+fn locale_migration_v16_to_v17_preserves_settings_and_validates_values() {
+    let _guard = crate::i18n::set_test_locale(crate::i18n::Locale::En);
+    let directory = TestDirectory::new();
+    let mut store = directory.open();
+    store
+        .save_capture_shortcut(Some("CommandOrControl+Shift+8"))
+        .unwrap();
+    assert_eq!(store.locale().unwrap(), None);
+
+    store.set_locale(crate::i18n::Locale::En).unwrap();
+    assert_eq!(store.locale().unwrap(), Some(crate::i18n::Locale::En));
+    assert_eq!(
+        store.capture_shortcut().unwrap().as_deref(),
+        Some("CommandOrControl+Shift+8")
+    );
+
+    let invalid = store.connection.execute(
+        "UPDATE app_settings SET locale = 'fr' WHERE singleton = 1",
+        [],
+    );
+    assert!(invalid.is_err());
+
+    drop(store);
+
+    let reopened = directory.open();
+    assert_eq!(reopened.locale().unwrap(), Some(crate::i18n::Locale::En));
+    assert_eq!(
+        reopened.capture_shortcut().unwrap().as_deref(),
+        Some("CommandOrControl+Shift+8")
+    );
+
+    let version: u32 = reopened
+        .connection
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 17);
 }
