@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { useI18n } from "../../i18n";
+import { isLatestGameVersion } from "../../lib/games";
 import type { Campaign, CampaignMemoryView, Configuration } from "../../lib/campaigns";
 import type {
   ActiveProviderKind,
@@ -42,7 +43,9 @@ const gameSubtitle = computed(() => {
   const version = props.configuration?.gameVersion;
   if (!version) return title;
 
-  return [title, version].join(" · ");
+  const formatted = isLatestGameVersion(version) ? t("campaigns.version.latestLabel") : version;
+
+  return [title, formatted].join(" · ");
 });
 const multipleGames = computed(() => new Set(
   props.campaigns.map(({ game }) => game.gameId ?? game.displayName),

@@ -15,7 +15,7 @@ pub static PRESET: GamePreset = GamePreset {
     display_name: "Path of Exile 2",
     process_matchers: &["path of exile 2", "pathofexile2", "pathofexile2steam"],
     policy: ConfigurationPolicy {
-        version: VersionRequirement::Required,
+        version: VersionRequirement::AlwaysLatest,
         dlcs: DlcPolicy::Unsupported,
     },
     known_dlcs: &[],

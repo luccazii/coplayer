@@ -824,6 +824,115 @@ async fn retrieval_handles_auth_outage_timeout_and_omits_local_paths() {
 }
 
 #[tokio::test]
+async fn retrieval_supports_latest_version_for_victoria3_and_poe2() {
+    let (v3_url, v3_recorded) = spawn_mock_server(
+        "200 OK",
+        json!({
+            "game_id": "victoria_3",
+            "requested_version": "latest",
+            "version": "1.16.0",
+            "version_match": "latest_fallback",
+            "build": "",
+            "snapshot_id": 21,
+            "dlc_status": "confirmed",
+            "facts": [{
+                "id": 1,
+                "subject_entity_key": "building_railway",
+                "relation": "requires_input",
+                "object_entity_key": "engines",
+                "decimal_value": "5",
+                "text_value": null,
+                "unit": "units",
+                "scaling": "per_building_level",
+                "conditions": [],
+                "required_dlcs": [],
+                "excluded_dlcs": [],
+                "provenance_id": "prov:safe:21"
+            }],
+            "notes": []
+        }),
+        Duration::ZERO,
+    )
+    .await;
+
+    let v3_plan = sample_plan(
+        Some("victoria_3"),
+        "latest",
+        "Quanto custa a ferrovia?",
+        &v3_url,
+    );
+    let RetrievalOutcome::Attached {
+        evidence, detail, ..
+    } = retrieve_with_timeout(&v3_plan, Some("token"), Duration::from_secs(2)).await
+    else {
+        panic!("expected latest_fallback for victoria_3 latest");
+    };
+    let evidence = evidence.versioned.as_ref().unwrap();
+    assert_eq!(evidence.version, "1.16.0");
+    assert_eq!(evidence.requested_version.as_deref(), Some("latest"));
+    assert_eq!(evidence.version_match, VersionMatch::LatestFallback);
+    assert!(detail.contains("v1.16.0 — mais recente disponível"));
+
+    let v3_reqs = v3_recorded.lock().await;
+    let patch_req = v3_reqs
+        .iter()
+        .find(|request| request.get("version").and_then(|v| v.as_str()) == Some("latest"))
+        .unwrap();
+    assert_eq!(patch_req["version_policy"], "fallback_latest");
+
+    let (poe_url, poe_recorded) = spawn_mock_server(
+        "200 OK",
+        json!({
+            "game_id": "poe2",
+            "requested_version": "latest",
+            "version": "1.0.0",
+            "version_match": "latest_fallback",
+            "build": "",
+            "snapshot_id": 22,
+            "dlc_status": "unsupported",
+            "facts": [{
+                "id": 2,
+                "subject_entity_key": "multishot_i",
+                "relation": "supports",
+                "object_entity_key": "lightning_arrow",
+                "decimal_value": null,
+                "text_value": "Supported",
+                "unit": null,
+                "scaling": null,
+                "conditions": [],
+                "required_dlcs": [],
+                "excluded_dlcs": [],
+                "provenance_id": "prov:poe2:latest"
+            }],
+            "notes": []
+        }),
+        Duration::ZERO,
+    )
+    .await;
+
+    let poe_plan = sample_plan(
+        Some("poe2"),
+        "latest",
+        "Multishot I combina com Lightning Arrow?",
+        &poe_url,
+    );
+    let RetrievalOutcome::Attached { evidence, .. } =
+        retrieve_with_timeout(&poe_plan, Some("token"), Duration::from_secs(2)).await
+    else {
+        panic!("expected latest_fallback for poe2 latest");
+    };
+    let evidence = evidence.versioned.as_ref().unwrap();
+    assert_eq!(evidence.version, "1.0.0");
+    assert_eq!(evidence.requested_version.as_deref(), Some("latest"));
+    assert_eq!(evidence.version_match, VersionMatch::LatestFallback);
+
+    let poe_reqs = poe_recorded.lock().await;
+    assert_eq!(poe_reqs.len(), 1);
+    assert_eq!(poe_reqs[0]["version"], "latest");
+    assert_eq!(poe_reqs[0]["version_policy"], "fallback_latest");
+}
+
+#[tokio::test]
 async fn retrieval_handles_labeled_version_fallback_and_rejects_unlabeled_mismatches() {
     let (minor_url, _) = spawn_mock_server(
         "200 OK",

@@ -204,6 +204,51 @@ fn vocabulary_root() -> Option<PathBuf> {
     Some(data.join("Coplayer/poe2"))
 }
 
+pub(crate) fn list_local_versions() -> Vec<String> {
+    let Some(root) = vocabulary_root() else {
+        return Vec::new();
+    };
+
+    list_local_versions_from(&root)
+}
+
+fn list_local_versions_from(root: &Path) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(root) else {
+        return Vec::new();
+    };
+
+    let mut versions = Vec::new();
+
+    for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+
+        if !file_type.is_dir() {
+            continue;
+        }
+
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+
+        if !patch_supported(&name) {
+            continue;
+        }
+
+        let dir = entry.path();
+        let has_catalog = ["vocabulary.json", "economy.json", "crafting.json"]
+            .iter()
+            .any(|file| dir.join(file).is_file());
+
+        if has_catalog {
+            versions.push(name);
+        }
+    }
+
+    versions
+}
+
 pub(crate) fn patch_supported(version: &str) -> bool {
     let numeric = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
     let parts: Vec<_> = version.split('.').collect();
@@ -292,7 +337,18 @@ pub(super) fn resolve(version: &str, text: &str) -> Vec<String> {
         return Vec::new();
     };
 
-    load(&root, version.trim(), &CACHE)
+    let target_version = if crate::game::versions::is_latest_version(version) {
+        let local = list_local_versions_from(&root);
+        crate::game::versions::merge_and_sort_versions(Vec::new(), local, Vec::new())
+            .into_iter()
+            .next()
+            .map(|option| option.version)
+            .unwrap_or_else(|| PILOT_PATCH.to_owned())
+    } else {
+        version.trim().to_owned()
+    };
+
+    load(&root, &target_version, &CACHE)
         .map(|vocabulary| vocabulary.matches(&question))
         .unwrap_or_default()
 }
@@ -404,5 +460,31 @@ mod tests {
         assert!(load(root, "1.0.0a", &cache).is_none());
         fs::write(pilot_path, b"{").unwrap();
         assert!(load(root, "1.0.0", &cache).is_none());
+    }
+
+    #[test]
+    fn list_local_versions_discovers_only_valid_catalog_directories() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+
+        assert!(list_local_versions_from(&root.join("missing")).is_empty());
+
+        fs::write(root.join("0.1.0"), b"not a directory").unwrap();
+        fs::create_dir_all(root.join("0.2.0")).unwrap();
+        fs::create_dir_all(root.join("invalid-dir")).unwrap();
+        fs::write(root.join("invalid-dir").join("vocabulary.json"), b"{}").unwrap();
+
+        fs::create_dir_all(root.join("0.2.0b")).unwrap();
+        fs::write(root.join("0.2.0b").join("vocabulary.json"), b"{}").unwrap();
+
+        fs::create_dir_all(root.join("1.0.1.2.2")).unwrap();
+        fs::write(root.join("1.0.1.2.2").join("economy.json"), b"{}").unwrap();
+
+        fs::create_dir_all(root.join("0.3.0")).unwrap();
+        fs::write(root.join("0.3.0").join("crafting.json"), b"{}").unwrap();
+
+        let mut found = list_local_versions_from(root);
+        found.sort();
+        assert_eq!(found, vec!["0.2.0b", "0.3.0", "1.0.1.2.2"]);
     }
 }

@@ -2,7 +2,13 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useI18n } from "../../i18n";
 import CampaignDlcs from "./CampaignDlcs.vue";
-import type { GameCatalogEntry, GameSelection } from "../../lib/games";
+import GameVersionCombobox from "./GameVersionCombobox.vue";
+import {
+  isAlwaysLatestGame,
+  LATEST_GAME_VERSION,
+  type GameCatalogEntry,
+  type GameSelection,
+} from "../../lib/games";
 import type { NewCampaign } from "../../lib/campaigns";
 import { bindDialogLightDismiss } from "../../lib/dialog";
 import OverlayIcons from "../overlay/OverlayIcons.vue";
@@ -10,14 +16,19 @@ import OverlayIcons from "../overlay/OverlayIcons.vue";
 const props = defineProps<{ catalog: GameCatalogEntry[]; create: (input: NewCampaign) => Promise<void> }>();
 const emit = defineEmits<{ close: [] }>();
 const { t } = useI18n();
+function defaultVersionFor(entry: GameCatalogEntry | undefined): string {
+  return isAlwaysLatestGame(entry) || entry?.versionRequired ? LATEST_GAME_VERSION : "";
+}
+
 const dialog = ref<HTMLDialogElement | null>(null);
+const versionCombobox = ref<InstanceType<typeof GameVersionCombobox> | null>(null);
 const name = ref("");
-const version = ref("");
 const gameIndex = ref(0);
+const game = computed(() => props.catalog[gameIndex.value]);
+const version = ref(defaultVersionFor(props.catalog[0]));
 const customName = ref("");
 const processHint = ref("");
 const activeDlcs = ref<string[]>([]);
-const game = computed(() => props.catalog[gameIndex.value]);
 const confirmed = ref(false);
 const noDlcs = ref(false);
 const busy = ref(false);
@@ -32,7 +43,7 @@ function selection(): GameSelection {
 }
 
 function resetConfiguration() {
-  version.value = "";
+  version.value = defaultVersionFor(game.value);
   activeDlcs.value = [];
   confirmed.value = false;
   noDlcs.value = false;
@@ -49,7 +60,7 @@ async function submit() {
     await props.create({
       game: selection(),
       name: name.value,
-      gameVersion: version.value,
+      gameVersion: isAlwaysLatestGame(game.value) ? LATEST_GAME_VERSION : version.value,
       activeDlcs: [...activeDlcs.value],
       dlcsConfirmed: confirmed.value,
       noDlcsConfirmed: noDlcs.value,
@@ -70,7 +81,11 @@ async function submit() {
 
 function open() {
   error.value = "";
+  if (!version.value && (isAlwaysLatestGame(game.value) || game.value?.versionRequired)) {
+    version.value = LATEST_GAME_VERSION;
+  }
   dialog.value?.showModal();
+  versionCombobox.value?.refresh();
 }
 
 function close() {
@@ -144,17 +159,21 @@ defineExpose({ open, close });
           :placeholder="game.campaignPlaceholder"
         />
 
-        <label for="ov-game-version">
-          {{ t("campaigns.field.gameVersion") }}<span v-if="!game.versionRequired"> ({{ t("common.optional") }})</span>
-        </label>
-        <input
-          id="ov-game-version"
-          v-model="version"
-          maxlength="80"
-          :required="game.versionRequired"
-          autocomplete="off"
-          :placeholder="game.versionPlaceholder"
-        />
+        <template v-if="!isAlwaysLatestGame(game)">
+          <label for="ov-game-version">
+            {{ t("campaigns.field.gameVersion") }}<span v-if="!game.versionRequired"> ({{ t("common.optional") }})</span>
+          </label>
+          <GameVersionCombobox
+            ref="versionCombobox"
+            v-model="version"
+            input-id="ov-game-version"
+            :game-id="game.gameId"
+            :custom-name="game.kind === 'custom' ? customName : null"
+            :required="game.versionRequired"
+            :placeholder="game.versionPlaceholder"
+            :disabled="busy"
+          />
+        </template>
 
         <CampaignDlcs
           :key="gameIndex"

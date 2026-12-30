@@ -533,7 +533,10 @@ fn numeric_version_key(version: &str) -> Option<Vec<u64>> {
 }
 
 pub(super) fn build_search_request(plan: &RetrievalPlan, game_id: &str) -> Option<SearchRequest> {
-    if game_id == "poe2" && !games::poe2_patch_supported(plan.game_version.trim()) {
+    let version = plan.game_version.trim();
+    let is_latest = crate::game::versions::is_latest_version(version);
+
+    if game_id == "poe2" && !is_latest && !games::poe2_patch_supported(version) {
         return None;
     }
 
@@ -543,17 +546,25 @@ pub(super) fn build_search_request(plan: &RetrievalPlan, game_id: &str) -> Optio
     }
 
     let applicable_dlcs = games::normalize_dlcs(game_id, &plan.active_dlcs, plan.no_dlcs_confirmed);
-    let version = plan.game_version.trim();
-    let version_policy = match game_id {
-        "poe2" => "exact",
-        "victoria_3" if numeric_version_key(version).is_some() => "fallback_previous",
-        "victoria_3" if !version.is_empty() => "exact",
-        _ => "fallback_latest",
+    let version_policy = if is_latest {
+        "fallback_latest"
+    } else {
+        match game_id {
+            "poe2" => "exact",
+            "victoria_3" if numeric_version_key(version).is_some() => "fallback_previous",
+            "victoria_3" if !version.is_empty() => "exact",
+            _ => "fallback_latest",
+        }
+    };
+    let request_version = if is_latest {
+        Some(crate::game::versions::LATEST_VERSION.to_string())
+    } else {
+        (!version.is_empty()).then(|| version.to_string())
     };
 
     Some(SearchRequest {
         game_id: game_id.to_string(),
-        version: (!version.is_empty()).then(|| version.to_string()),
+        version: request_version,
         version_policy,
         applicable_dlcs,
         terms,
@@ -623,7 +634,10 @@ pub(super) async fn retrieve_with_timeout(
     };
 
     let Some(request_body) = request_body else {
-        let reason = if game_id == "poe2" && !games::poe2_patch_supported(plan.game_version.trim())
+        let trimmed_version = plan.game_version.trim();
+        let reason = if game_id == "poe2"
+            && !crate::game::versions::is_latest_version(trimmed_version)
+            && !games::poe2_patch_supported(trimmed_version)
         {
             crate::i18n::pick(
                 "The PoE2 knowledge base requires the full patch or a confirmed RePoE revision.",
@@ -948,7 +962,12 @@ fn validate_and_filter_response(
     }
 
     let requested = requested_version.trim();
-    let requested_opt = (!requested.is_empty()).then(|| requested.to_string());
+    let is_latest = crate::game::versions::is_latest_version(requested);
+    let requested_opt = if is_latest {
+        Some(crate::game::versions::LATEST_VERSION.to_string())
+    } else {
+        (!requested.is_empty()).then(|| requested.to_string())
+    };
     let wire_version = wire.version.trim();
 
     if wire_version.is_empty() || wire_version == WIKI_REFERENCE_VERSION {
@@ -986,21 +1005,26 @@ fn validate_and_filter_response(
         VersionMatch::MinorFallback | VersionMatch::PreviousFallback => {
             !requested.is_empty() && wire_requested == Some(requested)
         }
+        VersionMatch::LatestFallback if is_latest => {
+            wire_requested.is_none()
+                || wire_requested.is_some_and(crate::game::versions::is_latest_version)
+        }
         VersionMatch::LatestFallback => wire_requested == requested_opt.as_deref(),
     };
-    let requires_older_patch = version_match == VersionMatch::PreviousFallback
-        || (expected_game_id == "victoria_3"
-            && version_match != VersionMatch::Exact
-            && !requested.is_empty());
+    let requires_older_patch = !is_latest
+        && (version_match == VersionMatch::PreviousFallback
+            || (expected_game_id == "victoria_3"
+                && version_match != VersionMatch::Exact
+                && !requested.is_empty()));
     let older_patch_valid = !requires_older_patch
         || numeric_version_key(wire_version)
             .zip(numeric_version_key(requested))
             .is_some_and(|(origin, campaign)| origin < campaign);
+    let poe2_match_valid = expected_game_id != "poe2"
+        || version_match == VersionMatch::Exact
+        || (is_latest && version_match == VersionMatch::LatestFallback);
 
-    if !version_valid
-        || !older_patch_valid
-        || (expected_game_id == "poe2" && version_match != VersionMatch::Exact)
-    {
+    if !version_valid || !older_patch_valid || !poe2_match_valid {
         return RetrievalOutcome::Fallback {
             reason: crate::i18n::pick(
                 "Knowledge base response discarded: incompatible version.",
@@ -1051,6 +1075,7 @@ fn validate_and_filter_response(
         })
         .collect();
 
+    let expected_note_version = if is_latest { wire_version } else { requested };
     let safe_notes: Vec<ApprovedNote> = wire
         .notes
         .into_iter()
@@ -1061,7 +1086,7 @@ fn validate_and_filter_response(
                     && note
                         .verified_version
                         .as_deref()
-                        .is_none_or(|v| v == requested))
+                        .is_none_or(|v| v == expected_note_version))
         })
         .map(|note| ApprovedNote {
             id: note.id,
@@ -1119,6 +1144,9 @@ fn validate_and_filter_response(
         VersionMatch::PreviousFallback => Some(format!(
             "The campaign is on {requested}. These rules were retrieved from the older patch {wire_version}. State the source patch whenever relying on these rules and treat their applicability to the campaign as unverified. Prefer visible screenshot observations when they conflict."
         )),
+        VersionMatch::LatestFallback if is_latest => Some(format!(
+            "These rules come from the latest indexed version {wire_version} (requested: latest). Prefer visible screenshot observations when they contradict these rules."
+        )),
         VersionMatch::LatestFallback => {
             let campaign_part = match requested_opt.as_deref() {
                 Some(req) => format!("while the campaign is on {req}"),
@@ -1149,6 +1177,12 @@ fn validate_and_filter_response(
         ),
         (crate::i18n::Locale::PtBr, VersionMatch::PreviousFallback) => format!(
             "{evidence_count} evidência(s) do patch anterior v{wire_version} (campanha em v{requested})."
+        ),
+        (crate::i18n::Locale::En, VersionMatch::LatestFallback) if is_latest => format!(
+            "{evidence_count} knowledge base item(s) (v{wire_version} — latest available) sent to the AI provider."
+        ),
+        (crate::i18n::Locale::PtBr, VersionMatch::LatestFallback) if is_latest => format!(
+            "{evidence_count} evidência(s) da base (v{wire_version} — mais recente disponível) enviadas ao provedor de IA."
         ),
         (crate::i18n::Locale::En, VersionMatch::LatestFallback) => match requested_opt.as_deref() {
             Some(req) => format!(

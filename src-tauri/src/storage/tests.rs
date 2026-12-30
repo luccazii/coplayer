@@ -2387,7 +2387,7 @@ fn poe2_campaign_reopens_and_retrieves_only_with_the_selected_game_identity() {
         .unwrap()
         .unwrap();
     assert_eq!(prepared.retrieval.game_id.as_deref(), Some("poe2"));
-    assert_eq!(prepared.retrieval.game_version, "1.0.0");
+    assert_eq!(prepared.retrieval.game_version, "latest");
     assert!(prepared.retrieval.settings.enabled);
     assert!(prepared.retrieval.settings.api_url.is_empty());
 
@@ -2444,4 +2444,93 @@ fn locale_migration_v16_to_v17_preserves_settings_and_validates_values() {
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
     assert_eq!(version, 17);
+}
+
+#[test]
+fn distinct_game_versions_returns_recency_ordered_versions_for_builtin_and_custom_games() {
+    let directory = TestDirectory::new();
+    let mut store = directory.open();
+
+    assert!(
+        store
+            .distinct_game_versions(Some("victoria3"), None)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        store
+            .distinct_game_versions(None, Some("   "))
+            .unwrap()
+            .is_empty()
+    );
+
+    let mut v1 = campaign_input("Vic Old");
+    v1.game_version = "1.8.0".into();
+    store.create_campaign(v1).unwrap();
+
+    let mut v2 = campaign_input("Vic New");
+    v2.game_version = "1.9.8".into();
+    store.create_campaign(v2).unwrap();
+
+    let mut v3 = campaign_input("Vic Repeat");
+    v3.game_version = "1.8.0".into();
+    store.create_campaign(v3).unwrap();
+
+    let mut poe = campaign_input("PoE2 Run");
+    poe.game = crate::game::GameSelection::Builtin {
+        game_id: "poe2".into(),
+    };
+    poe.game_version = "0.2.0b".into();
+    poe.dlcs_confirmed = false;
+    poe.no_dlcs_confirmed = false;
+    store.create_campaign(poe).unwrap();
+
+    let mut custom_empty = campaign_input("Custom Empty");
+    custom_empty.game = crate::game::GameSelection::Custom {
+        custom_name: "Frontier Ledger".into(),
+        process_hint: None,
+    };
+    custom_empty.game_version = "".into();
+    custom_empty.dlcs_confirmed = false;
+    custom_empty.no_dlcs_confirmed = false;
+    store.create_campaign(custom_empty).unwrap();
+
+    let mut custom_v1 = campaign_input("Custom Run 1");
+    custom_v1.game = crate::game::GameSelection::Custom {
+        custom_name: "Frontier Ledger".into(),
+        process_hint: None,
+    };
+    custom_v1.game_version = "1.2".into();
+    custom_v1.dlcs_confirmed = false;
+    custom_v1.no_dlcs_confirmed = false;
+    store.create_campaign(custom_v1).unwrap();
+
+    let mut custom_v2 = campaign_input("Custom Run 2");
+    custom_v2.game = crate::game::GameSelection::Custom {
+        custom_name: "  frontier ledger ".into(),
+        process_hint: None,
+    };
+    custom_v2.game_version = "1.4".into();
+    custom_v2.dlcs_confirmed = false;
+    custom_v2.no_dlcs_confirmed = false;
+    store.create_campaign(custom_v2).unwrap();
+
+    assert_eq!(
+        store
+            .distinct_game_versions(Some("victoria3"), None)
+            .unwrap(),
+        vec!["1.8.0", "1.9.8"]
+    );
+    assert!(
+        store
+            .distinct_game_versions(Some("poe2"), None)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        store
+            .distinct_game_versions(None, Some("FRONTIER LEDGER"))
+            .unwrap(),
+        vec!["1.4", "1.2"]
+    );
 }

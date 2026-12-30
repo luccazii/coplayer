@@ -354,6 +354,70 @@ impl Store {
         self.workspace()
     }
 
+    pub fn distinct_game_versions(
+        &self,
+        game_id: Option<&str>,
+        custom_name: Option<&str>,
+    ) -> Result<Vec<String>, String> {
+        let mut versions = Vec::new();
+
+        if let Some(id) = game_id.map(str::trim).filter(|id| !id.is_empty()) {
+            let mut statement = self
+                .connection
+                .prepare(
+                    "SELECT trim(cc.game_version) AS version
+                     FROM campaign_configurations cc
+                     JOIN campaigns c ON c.id = cc.campaign_id
+                     WHERE c.game_kind = 'builtin'
+                       AND c.game_id = ?1
+                       AND trim(cc.game_version) != ''
+                       AND lower(trim(cc.game_version)) != 'latest'
+                     GROUP BY trim(cc.game_version)
+                     ORDER BY MAX(cc.created_at_ms) DESC, MAX(cc.rowid) DESC",
+                )
+                .map_err(failure)?;
+
+            let rows = statement
+                .query_map([id], |row| row.get::<_, String>(0))
+                .map_err(failure)?;
+
+            for row in rows {
+                versions.push(row.map_err(failure)?);
+            }
+
+            return Ok(versions);
+        }
+
+        let Some(name) = custom_name.map(str::trim).filter(|name| !name.is_empty()) else {
+            return Ok(versions);
+        };
+
+        let mut statement = self
+            .connection
+            .prepare(
+                "SELECT trim(cc.game_version) AS version
+                 FROM campaign_configurations cc
+                 JOIN campaigns c ON c.id = cc.campaign_id
+                 WHERE c.game_kind = 'custom'
+                   AND lower(trim(c.custom_game_name)) = lower(trim(?1))
+                   AND trim(cc.game_version) != ''
+                   AND lower(trim(cc.game_version)) != 'latest'
+                 GROUP BY trim(cc.game_version)
+                 ORDER BY MAX(cc.created_at_ms) DESC, MAX(cc.rowid) DESC",
+            )
+            .map_err(failure)?;
+
+        let rows = statement
+            .query_map([name], |row| row.get::<_, String>(0))
+            .map_err(failure)?;
+
+        for row in rows {
+            versions.push(row.map_err(failure)?);
+        }
+
+        Ok(versions)
+    }
+
     pub fn knowledge_settings(&self) -> Result<crate::knowledge::KnowledgeSettings, String> {
         let settings = self
             .connection

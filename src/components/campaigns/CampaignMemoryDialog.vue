@@ -13,8 +13,14 @@ import {
   type UpdateCampaignConfiguration,
 } from "../../lib/campaigns";
 import { bindDialogLightDismiss } from "../../lib/dialog";
-import type { GameCatalogEntry } from "../../lib/games";
+import {
+  isAlwaysLatestGame,
+  isLatestGameVersion,
+  LATEST_GAME_VERSION,
+  type GameCatalogEntry,
+} from "../../lib/games";
 import CampaignDlcs from "./CampaignDlcs.vue";
+import GameVersionCombobox from "./GameVersionCombobox.vue";
 import OverlayIcons from "../overlay/OverlayIcons.vue";
 
 interface Props {
@@ -37,6 +43,7 @@ const { t, formatTime } = useI18n();
 type MemoryTab = "summary" | "config";
 
 const dialog = ref<HTMLDialogElement | null>(null);
+const versionCombobox = ref<InstanceType<typeof GameVersionCombobox> | null>(null);
 const activeTab = ref<MemoryTab>("summary");
 const editingRecordId = ref("");
 const editingTargetKind = ref<"item" | "observation">("observation");
@@ -60,10 +67,14 @@ const pendingList = computed(() => props.memory?.pendingConfirmations ?? []);
 const historicalList = computed(() => props.memory?.historicalRecords ?? []);
 const game = computed(() => props.campaign?.game);
 const entry = computed(() => props.catalog.find((item) => item.gameId === game.value?.gameId));
+const alwaysLatest = computed(() => isAlwaysLatestGame(game.value));
+const showConfigUpdateSection = computed(
+  () => !alwaysLatest.value || game.value?.dlcPolicy !== "unsupported",
+);
 const canSaveConfig = computed(() => {
   if (!game.value || !entry.value) return false;
 
-  if (game.value.versionRequired && !configVersion.value.trim()) return false;
+  if (!alwaysLatest.value && game.value.versionRequired && !configVersion.value.trim()) return false;
 
   if (game.value.dlcPolicy !== "confirmable_checklist") return true;
 
@@ -86,12 +97,22 @@ function syncConfigForm() {
 }
 
 function open(tab: MemoryTab = "summary") {
+  const alreadyMounted = activeTab.value === "config";
   activeTab.value = tab;
   editingRecordId.value = "";
   syncConfigForm();
+
+  if (alreadyMounted && tab === "config") {
+    versionCombobox.value?.refresh();
+  }
+
   if (!dialog.value || dialog.value.open) return;
 
   dialog.value.showModal();
+}
+
+function selectTab(tab: MemoryTab) {
+  activeTab.value = tab;
 }
 
 function close() {
@@ -135,6 +156,8 @@ function submitCorrection() {
 function formatVersion(version: string) {
   if (!version) return t("campaigns.versionMissing");
 
+  if (isLatestGameVersion(version)) return t("campaigns.version.latestLabel");
+
   return "v" + version;
 }
 
@@ -144,7 +167,7 @@ function submitConfigurationUpdate() {
   formError.value = "";
   emit("updateConfiguration", {
     campaignId: props.campaign.id,
-    gameVersion: configVersion.value.trim(),
+    gameVersion: alwaysLatest.value ? LATEST_GAME_VERSION : configVersion.value.trim(),
     activeDlcs: [...configDlcs.value],
     dlcsConfirmed: configConfirmed.value,
     noDlcsConfirmed: configDlcs.value.length === 0 && configNoDlcsConfirmed.value,
@@ -214,7 +237,7 @@ defineExpose({ open, close });
           type="button"
           class="tab-btn"
           :class="{ active: activeTab === 'summary' }"
-          @click="activeTab = 'summary'"
+          @click="selectTab('summary')"
         >
           {{ t("memory.tab.summary") }}
         </button>
@@ -222,7 +245,7 @@ defineExpose({ open, close });
           type="button"
           class="tab-btn"
           :class="{ active: activeTab === 'config' }"
-          @click="activeTab = 'config'"
+          @click="selectTab('config')"
         >
           {{ t("memory.tab.config") }}
         </button>
@@ -441,25 +464,28 @@ defineExpose({ open, close });
       </div>
 
       <div v-else class="dialog-body">
-        <section class="mem-section">
+        <section v-if="showConfigUpdateSection" class="mem-section">
           <h3>{{ t("memory.config.updateTitle") }}</h3>
           <p class="empty-note">
             {{ t("memory.config.updateNote") }}
           </p>
           <form class="config-form" @submit.prevent="submitConfigurationUpdate">
-            <label class="field">
-              <span>
+            <div v-if="!alwaysLatest" class="field">
+              <label for="mem-game-version">
                 {{ t("memory.config.newVersion", { game: game?.displayName ?? "" }) }}
                 <template v-if="!game?.versionRequired"> ({{ t("common.optional") }})</template>
-              </span>
-              <input
+              </label>
+              <GameVersionCombobox
+                ref="versionCombobox"
                 v-model="configVersion"
-                type="text"
-                maxlength="80"
+                input-id="mem-game-version"
+                :game-id="game?.gameId ?? null"
+                :custom-name="game?.kind === 'custom' ? game.displayName : null"
                 :required="game?.versionRequired"
                 :placeholder="game?.versionPlaceholder"
+                :disabled="busy"
               />
-            </label>
+            </div>
             <CampaignDlcs
               v-if="entry"
               :key="editorRevision"

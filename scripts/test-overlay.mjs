@@ -85,6 +85,11 @@ async function overlay(t, handlers = {}, listen = async () => () => {}, options 
   const calls = [];
   const commands = {
     game_catalog: () => [{ ...builtin, knownDlcs: ["Sphere of Influence"] }, { ...custom, knownDlcs: [] }],
+    game_available_versions: () => ({
+      versions: [],
+      knowledgeBaseChecked: false,
+      knowledgeBaseError: null,
+    }),
     get_attachment_policy: () => ({ maxAttachments: 4 }),
     campaign_workspace: () => workspace(),
     knowledge_status: () => ({
@@ -2350,4 +2355,203 @@ test("switching locale in onboarding top bar updates onboarding steps and persis
   assert.deepEqual(savedLocales, [{ locale: "en", persist: true }]);
   assert.equal(ui.get("#onboarding-welcome-title").textContent, "Welcome to Coplayer");
   assert.equal(select.ownerDocument.documentElement.lang, "en");
+});
+
+test("version combobox supports dropdown selection, filtering, keyboard navigation, escape, and custom entry in CreateCampaignDialog", async (t) => {
+  let created;
+  const ui = await overlay(t, {
+    game_available_versions: () => ({
+      versions: [
+        { version: "1.16.0", sources: ["knowledge_base", "campaign_history"], build: "1.16.0-rc1" },
+        { version: "1.9.8", sources: ["local_catalog"], build: null },
+      ],
+      knowledgeBaseChecked: true,
+      knowledgeBaseError: null,
+    }),
+    campaign_create({ input }) {
+      created = input;
+
+      return workspace("b");
+    },
+  });
+
+  await ui.click(".campaign-trigger");
+  await ui.click(".new-campaign-option");
+  await flush();
+
+  const dialog = ui.get("dialog[open]");
+  const versionInput = ui.get("#ov-game-version");
+  assert.equal(versionInput.getAttribute("role"), "combobox");
+  assert.equal(versionInput.getAttribute("aria-expanded"), "false");
+  assert.equal(versionInput.value, "A mais recente");
+
+  // Open via click and inspect default latest option + source badges.
+  await ui.click("#ov-game-version");
+  assert.equal(versionInput.getAttribute("aria-expanded"), "true");
+  const options = [...dialog.querySelectorAll('[role="option"]')];
+  assert.equal(options.length, 3);
+  assert.match(options[0].textContent, /A mais recente/);
+  assert.match(options[0].textContent, /Padrão/);
+  assert.equal(options[0].getAttribute("aria-selected"), "true");
+  assert.match(options[1].textContent, /1\.16\.0/);
+  assert.match(options[1].textContent, /Base/);
+  assert.match(options[1].textContent, /Recente/);
+  assert.match(options[2].textContent, /1\.9\.8/);
+  assert.match(options[2].textContent, /Local/);
+
+  // Escape closes dropdown without closing the dialog.
+  const esc = keydown(versionInput, { key: "Escape" });
+  await flush();
+  assert.equal(esc.defaultPrevented, true);
+  assert.equal(versionInput.getAttribute("aria-expanded"), "false");
+  assert.equal(dialog.open, true);
+
+  // Keyboard ArrowDown twice + Enter selects 1.16.0 without submitting form.
+  keydown(versionInput, { key: "ArrowDown" });
+  await flush();
+  keydown(versionInput, { key: "ArrowDown" });
+  await flush();
+  assert.equal(versionInput.getAttribute("aria-expanded"), "true");
+  const enter = keydown(versionInput, { key: "Enter" });
+  await flush();
+  assert.equal(enter.defaultPrevented, true);
+  assert.equal(versionInput.value, "1.16.0");
+  assert.equal(versionInput.getAttribute("aria-expanded"), "false");
+  assert.equal(created, undefined);
+
+  // Filtering and custom unlisted version.
+  await ui.input("#ov-game-version", "1.17.2-custom");
+  const filteredOptions = [...dialog.querySelectorAll('[role="option"]')];
+  assert.equal(filteredOptions.length, 1);
+  assert.match(filteredOptions[0].textContent, /Usar versão "1\.17\.2-custom"/);
+  filteredOptions[0].click();
+  await flush();
+  assert.equal(versionInput.value, "1.17.2-custom");
+
+  // Re-selecting "A mais recente" submits canonical "latest".
+  await ui.click("#ov-game-version");
+  dialog.querySelectorAll('[role="option"]')[0].click();
+  await flush();
+  assert.equal(versionInput.value, "A mais recente");
+
+  await ui.input("#ov-campaign-name", "Brasil 1836");
+  await ui.click("dialog[open] .confirm-row input");
+  await ui.click("dialog[open] .confirm-row:last-of-type input");
+  await ui.click('dialog[open] button[type="submit"]');
+  assert.equal(created.gameVersion, "latest");
+});
+
+test("version combobox shows all versions with current checked in CampaignMemoryDialog and supports KB offline retry", async (t) => {
+  let kbOffline = true;
+  let updatedConfig;
+  const ui = await overlay(t, {
+    game_available_versions() {
+      return {
+        versions: [
+          { version: "1.16.0", sources: ["knowledge_base"], build: null },
+          { version: "1", sources: ["campaign_history"], build: null },
+        ],
+        knowledgeBaseChecked: true,
+        knowledgeBaseError: kbOffline ? "offline" : null,
+      };
+    },
+    campaign_update_configuration({ input }) {
+      updatedConfig = input;
+
+      return workspace();
+    },
+  });
+
+  await ui.click(".memory-link-btn.subtle");
+  await flush();
+
+  const memInput = ui.get("#mem-game-version");
+  assert.equal(memInput.value, "1");
+  await ui.click("#mem-game-version");
+
+  // All options shown even though input already has "1", and "1" is marked selected.
+  const opts = [...ui.get(".memory-dialog").querySelectorAll('[role="option"]')];
+  assert.equal(opts.length, 3);
+  assert.equal(opts[0].getAttribute("aria-selected"), "false");
+  assert.equal(opts[1].getAttribute("aria-selected"), "false");
+  assert.equal(opts[2].getAttribute("aria-selected"), "true");
+
+  // Offline footer note + retry button clears error on retry.
+  assert.ok(ui.get(".memory-dialog .popover-footer"));
+  kbOffline = false;
+  await ui.click(".memory-dialog .footer-retry");
+  assert.equal(ui.get(".memory-dialog").querySelector(".popover-footer"), null);
+
+  // Select 1.16.0 and save configuration.
+  opts[1].click();
+  await flush();
+  assert.equal(memInput.value, "1.16.0");
+  await ui.click(".memory-dialog .confirm-row input");
+  await ui.click(".memory-dialog .confirm-row:last-of-type input");
+  await ui.click('.memory-dialog .config-form button[type="submit"]');
+  assert.equal(updatedConfig.gameVersion, "1.16.0");
+});
+
+test("version combobox degrades cleanly with latest default when IPC fails or returns empty", async (t) => {
+  const ui = await overlay(t, {
+    game_available_versions() {
+      throw new Error("no tauri ipc");
+    },
+  });
+
+  await ui.click(".campaign-trigger");
+  await ui.click(".new-campaign-option");
+  await flush();
+
+  const dialog = ui.get("dialog[open]");
+  assert.equal(ui.get("#ov-game-version").value, "A mais recente");
+  await ui.click("#ov-game-version");
+  const opts = [...dialog.querySelectorAll('[role="option"]')];
+  assert.equal(opts.length, 1);
+  assert.match(opts[0].textContent, /A mais recente/);
+  await ui.input("#ov-game-version", "2.0.0");
+  assert.equal(ui.get("#ov-game-version").value, "2.0.0");
+});
+
+test("always_latest online games like PoE2 omit the version field and always submit latest", async (t) => {
+  const poe2 = {
+    kind: "builtin",
+    gameId: "poe2",
+    displayName: "Path of Exile 2",
+    versionRequired: false,
+    versionPolicy: "always_latest",
+    dlcPolicy: "unsupported",
+    versionPlaceholder: "",
+    campaignPlaceholder: "Ex.: Patrulheira, liga atual",
+    entityLabel: "Personagem",
+    dateLabel: "Ato / Progresso",
+    knownDlcs: [],
+  };
+  let created;
+  const ui = await overlay(t, {
+    game_catalog: () => [
+      { ...builtin, versionPolicy: "required", knownDlcs: ["Sphere of Influence"] },
+      poe2,
+      { ...custom, versionPolicy: "optional", knownDlcs: [] },
+    ],
+    campaign_create({ input }) {
+      created = input;
+
+      return workspace("b");
+    },
+  });
+
+  await ui.click(".campaign-trigger");
+  await ui.click(".new-campaign-option");
+  await flush();
+
+  assert.ok(ui.get("#ov-game-version"));
+  await changeSelection(ui, "#ov-game", "1");
+  await flush();
+  assert.equal(ui.get("dialog[open]").querySelector("#ov-game-version"), null);
+
+  await ui.input("#ov-campaign-name", "Patrulheira Liga Atual");
+  await ui.click('dialog[open] button[type="submit"]');
+  assert.equal(created.game.gameId, "poe2");
+  assert.equal(created.gameVersion, "latest");
 });
