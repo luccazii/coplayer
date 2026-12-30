@@ -3,13 +3,15 @@ import { watch } from "vue";
 import { useI18n, type MessageKey } from "../../i18n";
 import type { Attachment } from "../../lib/attachments";
 import {
-  formatConfirmationReason,
   type LocalMessage,
+  type MemoryRecordView,
   type PendingConfirmationView,
 } from "../../lib/campaigns";
 import { useAnimatedResponseText } from "../../composables/useAnimatedResponseText";
 import { useStreamingScroll } from "../../composables/useStreamingScroll";
 import MarkdownContent from "../markdown/MarkdownContent.vue";
+import ChatConfirmationList from "./ChatConfirmationList.vue";
+import ChatOpenQuestionList, { type OpenQuestionSubmission } from "./ChatOpenQuestionList.vue";
 import OverlayIcons from "./OverlayIcons.vue";
 import Poe2CompareSnapshot from "./Poe2CompareSnapshot.vue";
 import ReasoningDisclosure from "./ReasoningDisclosure.vue";
@@ -40,6 +42,7 @@ interface Props {
   chatTitle: string;
   messages: LocalMessage[];
   pendingConfirmations?: PendingConfirmationView[];
+  openQuestions?: MemoryRecordView[];
   featuredMessage: LocalMessage | null;
   pendingSendStartedAt: number | null;
   analysisStartedAt: number | null;
@@ -54,13 +57,16 @@ interface Props {
 
 const props = defineProps<Props>();
 const emit = defineEmits<{
+  answerRendered: [message: LocalMessage, complete: boolean];
   collapse: [];
   dismiss: [];
   toggleAttachments: [messageId: string];
   sendSaved: [message: LocalMessage];
   preview: [image: Attachment];
   cancel: [message: LocalMessage];
-  resolveConfirmation: [confirmationId: string, confirm: boolean];
+  resolveConfirmation: [confirmationId: string, confirm: boolean, editedValue?: string];
+  submitOpenQuestionAnswers: [payload: OpenQuestionSubmission];
+  dismissOpenQuestion: [questionId: string];
 }>();
 
 function confirmationsForMessage(messageId: string): PendingConfirmationView[] {
@@ -71,6 +77,7 @@ function confirmationsForMessage(messageId: string): PendingConfirmationView[] {
 
 const { displayedText: featuredDisplayedText } = useAnimatedResponseText(
   () => props.featuredMessage,
+  (message, complete) => emit("answerRendered", message, complete),
 );
 const threadListEl = useStreamingScroll(
   () => props.featuredMessage,
@@ -235,40 +242,12 @@ watch(
             :source="messageResponseText(message)"
           />
 
-          <ul
-            v-if="confirmationsForMessage(message.id).length"
-            class="inline-confirmations"
-            :aria-label="t('overlay.history.pendingConfirmationsAria')"
-          >
-            <li
-              v-for="item in confirmationsForMessage(message.id)"
-              :key="item.id"
-              class="inline-confirm-card"
-            >
-              <div class="confirm-copy">
-                <strong>{{ item.label }}: {{ item.displayValue }}</strong>
-                <span class="confirm-reason">{{ formatConfirmationReason(item.reason) }}</span>
-              </div>
-              <div class="confirm-buttons">
-                <button
-                  type="button"
-                  class="inline-link accent"
-                  :disabled="busy"
-                  @click="emit('resolveConfirmation', item.id, true)"
-                >
-                  {{ t("common.confirm") }}
-                </button>
-                <button
-                  type="button"
-                  class="inline-link"
-                  :disabled="busy"
-                  @click="emit('resolveConfirmation', item.id, false)"
-                >
-                  {{ t("common.dismiss") }}
-                </button>
-              </div>
-            </li>
-          </ul>
+          <ChatConfirmationList
+            :items="confirmationsForMessage(message.id)"
+            :busy="busy"
+            :list-label="t('overlay.history.pendingConfirmationsAria')"
+            @resolve="(id, ok, edited) => emit('resolveConfirmation', id, ok, edited)"
+          />
         </div>
       </li>
       <li v-if="comparison && !featuredMessage?.analysis" class="thread-item">
@@ -283,6 +262,13 @@ watch(
       </li>
     </ol>
     <p v-else-if="pendingSendStartedAt === null" class="panel-empty">{{ t("overlay.history.empty") }}</p>
+    <ChatOpenQuestionList
+      :questions="openQuestions ?? []"
+      :busy="busy"
+      :can-send="canSend"
+      @submit-answers="(payload) => emit('submitOpenQuestionAnswers', payload)"
+      @dismiss="(id) => emit('dismissOpenQuestion', id)"
+    />
     <ReasoningDisclosure
       v-if="pendingSendStartedAt !== null"
       class="thread-pending-send"

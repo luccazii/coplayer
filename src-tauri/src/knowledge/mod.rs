@@ -1,6 +1,7 @@
 //! Private knowledge base configuration, token lookup, OAuth session storage, and retrieval types.
 pub(crate) mod auth;
 pub(crate) mod client;
+mod diagnostics;
 pub(crate) mod games;
 
 #[cfg(all(not(test), target_os = "macos"))]
@@ -96,6 +97,8 @@ pub struct ConnectionTestResult {
 
 #[derive(Clone, Debug)]
 pub struct RetrievalPlan {
+    pub campaign_id: String,
+    pub expected_snapshot_id: Option<i64>,
     pub game_id: Option<String>,
     pub game_version: String,
     pub active_dlcs: Vec<String>,
@@ -219,6 +222,8 @@ pub fn load_oauth_session_for_url(api_url: &str) -> Option<StoredOAuthSession> {
 }
 
 pub fn save_oauth_session(session: &StoredOAuthSession) -> Result<(), String> {
+    client::clear_rule_cache();
+
     let serialized = serde_json::to_string(session).map_err(|_| {
         crate::i18n::pick(
             "Failed to serialize the OAuth session.",
@@ -245,6 +250,8 @@ pub fn save_oauth_session(session: &StoredOAuthSession) -> Result<(), String> {
 }
 
 pub fn clear_oauth_session() -> Result<(), String> {
+    client::clear_rule_cache();
+
     #[cfg(any(target_os = "macos", target_os = "windows", test))]
     {
         delete_secret(OAUTH_KEYCHAIN_ACCOUNT, OAUTH_WINDOWS_TARGET)
@@ -257,6 +264,8 @@ pub fn clear_oauth_session() -> Result<(), String> {
 }
 
 pub fn save_search_token(raw: &str) -> Result<(), String> {
+    client::clear_rule_cache();
+
     let token = raw.trim();
     if token.is_empty() || token.len() > 512 || token.chars().any(char::is_control) {
         return Err(crate::i18n::pick(
@@ -282,6 +291,8 @@ pub fn save_search_token(raw: &str) -> Result<(), String> {
 }
 
 pub fn clear_search_token() -> Result<(), String> {
+    client::clear_rule_cache();
+
     #[cfg(any(target_os = "macos", target_os = "windows", test))]
     {
         delete_secret(SEARCH_KEYCHAIN_ACCOUNT, SEARCH_WINDOWS_TARGET)

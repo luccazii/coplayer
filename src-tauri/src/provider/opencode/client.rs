@@ -687,7 +687,11 @@ pub(crate) async fn analyze_opencode_inner(
             cancel_and_finish(state, epoch, "Cancelado antes do envio ao modelo.").await;
             return Ok(());
         }
-        result = req.send() => match result {
+        result = async {
+            crate::provider::analysis::trace_model_dispatch(crate::provider::ActiveProviderKind::OpencodeGo);
+
+            req.send().await
+        } => match result {
             Ok(resp) => resp,
             Err(err) => {
                 let message = if err.is_timeout() {

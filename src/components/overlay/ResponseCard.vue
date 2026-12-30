@@ -2,13 +2,15 @@
 import { computed, watch } from "vue";
 import { useI18n } from "../../i18n";
 import {
-  formatConfirmationReason,
   type LocalMessage,
+  type MemoryRecordView,
   type PendingConfirmationView,
 } from "../../lib/campaigns";
 import { useAnimatedResponseText } from "../../composables/useAnimatedResponseText";
 import { useStreamingScroll } from "../../composables/useStreamingScroll";
 import MarkdownContent from "../markdown/MarkdownContent.vue";
+import ChatConfirmationList from "./ChatConfirmationList.vue";
+import ChatOpenQuestionList, { type OpenQuestionSubmission } from "./ChatOpenQuestionList.vue";
 import OverlayIcons from "./OverlayIcons.vue";
 import Poe2CompareSnapshot from "./Poe2CompareSnapshot.vue";
 import ReasoningDisclosure from "./ReasoningDisclosure.vue";
@@ -24,38 +26,45 @@ interface Props {
   firstCampaign: boolean;
   desktop: boolean;
   busy: boolean;
+  canSend?: boolean;
   error: string;
   notice: string;
   message: LocalMessage | null;
   pendingSendStartedAt: number | null;
   analysisStartedAt: number | null;
   pendingConfirmations?: PendingConfirmationView[];
+  openQuestions?: MemoryRecordView[];
   comparison?: EquipmentComparisonReport | null;
 }
 
 const props = defineProps<Props>();
 const emit = defineEmits<{
+  answerRendered: [message: LocalMessage, complete: boolean];
   expand: [];
   dismiss: [];
   cancel: [message: LocalMessage];
   createCampaign: [];
-  resolveConfirmation: [confirmationId: string, confirm: boolean];
+  resolveConfirmation: [confirmationId: string, confirm: boolean, editedValue?: string];
+  submitOpenQuestionAnswers: [payload: OpenQuestionSubmission];
+  dismissOpenQuestion: [questionId: string];
   editComparison: [];
   dismissComparison: [];
   askComparison: [summary: string];
 }>();
 const { t } = useI18n();
 
-const messageConfirmations = computed(() => {
-  const id = props.message?.id;
-  if (!id) return [];
-
+const orderedConfirmations = computed(() => {
   const list = props.pendingConfirmations ?? [];
+  const id = props.message?.id;
+  if (!id) return list;
 
-  return list.filter((item) => item.messageId === id);
+  return [...list].sort((a, b) => Number(b.messageId === id) - Number(a.messageId === id));
 });
 
-const { displayedText } = useAnimatedResponseText(() => props.message);
+const { displayedText } = useAnimatedResponseText(
+  () => props.message,
+  (message, complete) => emit("answerRendered", message, complete),
+);
 const responseBodyEl = useStreamingScroll(() => props.message, () => displayedText.value);
 const activeAnalysisMessage = computed(() => {
   if (analysisActive(props.message?.analysis ?? null)) return props.message;
@@ -234,36 +243,6 @@ const cardCautionNote = computed(() => {
         <span class="caution-dot" aria-hidden="true"></span>
         <span>{{ cardCautionNote }}</span>
       </p>
-      <ul
-        v-if="messageConfirmations.length"
-        class="card-confirmations"
-        :aria-label="t('overlay.response.pendingConfirmationsAria')"
-      >
-        <li v-for="item in messageConfirmations" :key="item.id" class="card-confirm-row">
-          <div class="card-confirm-text">
-            <strong>{{ item.label }}: {{ item.displayValue }}</strong>
-            <span>{{ formatConfirmationReason(item.reason) }}</span>
-          </div>
-          <div class="card-confirm-actions">
-            <button
-              type="button"
-              class="mini-confirm"
-              :disabled="busy"
-              @click="emit('resolveConfirmation', item.id, true)"
-            >
-              {{ t("common.confirm") }}
-            </button>
-            <button
-              type="button"
-              class="mini-dismiss"
-              :disabled="busy"
-              @click="emit('resolveConfirmation', item.id, false)"
-            >
-              {{ t("common.dismiss") }}
-            </button>
-          </div>
-        </li>
-      </ul>
     </template>
     <div v-else-if="!error && !notice && !desktop" class="response-card-onboarding">
       <p class="response-card-notice">
@@ -281,6 +260,19 @@ const cardCautionNote = computed(() => {
         {{ t("overlay.panel.campaign.createPrompt") }}
       </button>
     </div>
+    <ChatConfirmationList
+      :items="orderedConfirmations"
+      :busy="busy"
+      :list-label="t('overlay.response.pendingConfirmationsAria')"
+      @resolve="(id, ok, edited) => emit('resolveConfirmation', id, ok, edited)"
+    />
+    <ChatOpenQuestionList
+      :questions="openQuestions ?? []"
+      :busy="busy"
+      :can-send="canSend"
+      @submit-answers="(payload) => emit('submitOpenQuestionAnswers', payload)"
+      @dismiss="(id) => emit('dismissOpenQuestion', id)"
+    />
   </article>
 </template>
 

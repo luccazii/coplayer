@@ -1028,7 +1028,7 @@ async fn call(
                 .filter(|q| !q.trim().is_empty() && q.len() <= 4096)
                 .ok_or("Pergunta inválida.")?;
             let plan = lock()?.shared_rules_plan(&campaign, question)?;
-            match knowledge::client::retrieve(&plan, None).await {
+            match knowledge::client::retrieve(&plan, None, "mcp").await {
                 knowledge::RetrievalOutcome::Attached { evidence, .. } => {
                     text_content(json!(evidence))
                 }

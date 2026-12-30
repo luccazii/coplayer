@@ -33,7 +33,8 @@ interface Props {
 
 const props = defineProps<Props>();
 const emit = defineEmits<{
-  resolveConfirmation: [confirmationId: string, confirm: boolean];
+  resolveConfirmation: [confirmationId: string, confirm: boolean, editedValue?: string];
+  resolveOpenQuestion: [questionId: string];
   correctMemory: [input: CorrectMemoryInput];
   updateConfiguration: [input: UpdateCampaignConfiguration];
   branchFromSave: [input: BranchCampaignInput];
@@ -433,6 +434,14 @@ defineExpose({ open, close });
             <li v-for="q in summary.openQuestions" :key="q.id" class="mem-card">
               <div class="card-top">
                 <strong>{{ t("memory.questionPrefix", { label: q.label }) }}</strong>
+                <button
+                  type="button"
+                  class="ghost-btn small"
+                  :disabled="busy"
+                  @click="emit('resolveOpenQuestion', q.id)"
+                >
+                  {{ t("common.dismiss") }}
+                </button>
               </div>
               <p class="card-value">{{ q.displayValue }}</p>
             </li>

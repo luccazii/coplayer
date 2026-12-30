@@ -428,6 +428,10 @@ fn classify_disposition(
         return ProposalDisposition::IgnoreHypothetical;
     }
 
+    if raw.concept == MemoryConcept::OpenQuestion {
+        return ProposalDisposition::AutoApply;
+    }
+
     if raw.concept == MemoryConcept::GoalTarget {
         return ProposalDisposition::PendingConfirmation {
             reason: "goal_target_requires_confirmation",
@@ -447,12 +451,6 @@ fn classify_disposition(
     }
 
     if matches!(raw.kind, ProposalKind::Suggestion | ProposalKind::Inference) {
-        if raw.concept == MemoryConcept::OpenQuestion
-            && raw.certainty == ProposalCertainty::Confirmed
-        {
-            return ProposalDisposition::AutoApply;
-        }
-
         return ProposalDisposition::PendingConfirmation {
             reason: "suggestion_requires_confirmation",
         };

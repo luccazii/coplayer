@@ -2486,6 +2486,89 @@ fn match_tradables_in_text(catalog: Option<&EconomyCatalog>, text: &str) -> Vec<
     found.into_iter().take(6).collect()
 }
 
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatEconomyPrompt {
+    pub known_leagues: Vec<String>,
+    pub current_league: Option<String>,
+    pub current_mode: Option<EconomyMode>,
+    pub missing_league: bool,
+    pub missing_mode: bool,
+    pub message: String,
+}
+
+pub fn extract_explicit_league_and_mode_from_text(
+    text: &str,
+    cache_dir: &Path,
+) -> (Option<String>, Option<EconomyMode>) {
+    let known_leagues = read_cached_leagues_or_fallback(cache_dir);
+
+    extract_stated_league_and_mode(text, &known_leagues)
+}
+
+pub fn chat_economy_prompt_if_needed(
+    campaign_id: &str,
+    economy_dir: &Path,
+    cache_dir: &Path,
+    snapshot: Option<&CampaignKnowledgeSnapshot>,
+    text: &str,
+    locale: Locale,
+) -> Option<ChatEconomyPrompt> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    if !has_economy_intent(trimmed) && !looks_like_pasted_item_tooltip(trimmed) {
+        return None;
+    }
+
+    let known_leagues = read_cached_leagues_or_fallback(cache_dir);
+    let (stated_league, stated_mode) = extract_stated_league_and_mode(trimmed, &known_leagues);
+    let config = resolve_economy_config(campaign_id, economy_dir, snapshot, None);
+    let effective_league = stated_league.or(config.league);
+    let effective_mode = stated_mode.or(config.mode);
+
+    if effective_mode == Some(EconomyMode::Ssf) {
+        return None;
+    }
+
+    let missing_league = effective_league.is_none();
+    let missing_mode = effective_mode.is_none();
+    let message = match (locale, missing_league, missing_mode) {
+        (_, false, false) => return None,
+        (Locale::PtBr, true, true) => {
+            "Informe a liga e o modo (Trade ou SSF) desta campanha de PoE2 antes de consultar preços."
+                .into()
+        }
+        (Locale::PtBr, true, false) => {
+            "Informe a liga desta campanha de PoE2 antes de consultar preços.".into()
+        }
+        (Locale::PtBr, false, true) => {
+            "Confirme se esta campanha de PoE2 é Trade ou SSF antes de consultar preços.".into()
+        }
+        (Locale::En, true, true) => {
+            "Choose the PoE2 league and economy mode (Trade or SSF) for this campaign before quoting prices."
+                .into()
+        }
+        (Locale::En, true, false) => {
+            "Choose the PoE2 league for this campaign before quoting prices.".into()
+        }
+        (Locale::En, false, true) => {
+            "Confirm whether this PoE2 campaign is Trade or SSF before quoting prices.".into()
+        }
+    };
+
+    Some(ChatEconomyPrompt {
+        known_leagues,
+        current_league: effective_league,
+        current_mode: effective_mode,
+        missing_league,
+        missing_mode,
+        message,
+    })
+}
+
 /// Pre-turn chat economy resolver for Coplayer's built-in chat providers (Codex & OpenCode Go).
 /// Returns `None` for non-economy turns so normal gameplay chat pays zero overhead.
 #[allow(clippy::too_many_arguments)]
@@ -2513,16 +2596,12 @@ pub async fn resolve_for_chat_turn_with_fetcher(
         Some(&request.campaign_context),
     );
 
-    // If the player explicitly states their league/mode in this message, honor it for this turn
-    // while the LLM also emits confirmed decision proposals to persist poe2_league / poe2_economy_mode.
     if stated_league.is_some() || stated_mode.is_some() {
-        if let Some(l) = stated_league.clone() {
-            config.league = Some(l);
+        if let Some(league) = stated_league.clone() {
+            config.league = Some(league);
         }
-        if let Some(m) = stated_mode {
-            config.mode = Some(m);
-        } else if config.mode.is_none() && config.league.is_some() {
-            config.mode = Some(EconomyMode::Trade);
+        if let Some(mode) = stated_mode {
+            config.mode = Some(mode);
         }
         config.live_prices_enabled =
             config.mode == Some(EconomyMode::Trade) && config.league.is_some();
@@ -2532,11 +2611,11 @@ pub async fn resolve_for_chat_turn_with_fetcher(
     let is_pasted_tooltip = looks_like_pasted_item_tooltip(current_text);
     let current_has_intent = has_economy_intent(current_text);
 
-    // Check if the player is answering a league question from the immediately preceding exchange.
     let previous_economy_question = request.history.last().and_then(|last| {
-        if (stated_league.is_some() || stated_mode.is_some())
-            && has_economy_intent(&last.player_text)
-        {
+        let answered_config = stated_league.is_some() || stated_mode.is_some();
+        let prev_is_economy = has_economy_intent(&last.player_text)
+            || looks_like_pasted_item_tooltip(&last.player_text);
+        if answered_config && prev_is_economy {
             Some(last.player_text.as_str())
         } else {
             None
@@ -2547,7 +2626,13 @@ pub async fn resolve_for_chat_turn_with_fetcher(
         return None;
     }
 
-    if is_pasted_tooltip {
+    let tooltip_text = if is_pasted_tooltip {
+        Some(current_text)
+    } else {
+        previous_economy_question.filter(|prev| looks_like_pasted_item_tooltip(prev))
+    };
+
+    if let Some(item_text) = tooltip_text {
         let report = quote_market_with_fetcher(
             &request.campaign_id,
             &request.configuration.game_version,
@@ -2555,7 +2640,7 @@ pub async fn resolve_for_chat_turn_with_fetcher(
             catalog,
             cache_dir,
             &EconomyQuoteRequest {
-                item_text: Some(current_text.to_owned()),
+                item_text: Some(item_text.to_owned()),
                 ..Default::default()
             },
             fetcher,
@@ -2593,11 +2678,12 @@ pub async fn resolve_for_chat_turn_with_fetcher(
         return serde_json::to_value(report).ok();
     }
 
-    if config.league.is_none() {
+    if config.league.is_none() || config.mode.is_none() {
         let (message, action) = missing_league_action(locale, &known_leagues);
+
         return Some(json!({
             "verdict": "missing_league",
-            "league": null,
+            "league": config.league,
             "mode": config.mode,
             "knownLeagues": known_leagues,
             "llmPromptAction": action,
@@ -3467,5 +3553,203 @@ Nível do Item: 65
                 .iter()
                 .any(|r| r.key == POE2_ECONOMY_MODE_KEY && r.status == "superseded")
         );
+    }
+
+    #[test]
+    fn chat_economy_prompt_triggers_locally_for_price_and_tooltip_and_skips_ssf_or_configured() {
+        let dir = tempfile::tempdir().unwrap();
+        let econ_dir = dir.path().join("camp1");
+        let cache_dir = dir.path().join("cache");
+
+        assert!(
+            chat_economy_prompt_if_needed(
+                "camp1",
+                &econ_dir,
+                &cache_dir,
+                None,
+                "Qual suporte combina com Lightning Arrow?",
+                Locale::PtBr,
+            )
+            .is_none()
+        );
+
+        let price_prompt = chat_economy_prompt_if_needed(
+            "camp1",
+            &econ_dir,
+            &cache_dir,
+            None,
+            "Quanto vale o Orbe Divino agora?",
+            Locale::PtBr,
+        )
+        .unwrap();
+        assert!(price_prompt.missing_league);
+        assert!(price_prompt.missing_mode);
+        assert!(!price_prompt.known_leagues.is_empty());
+
+        let tooltip = "Item Class: Rings\nRarity: Rare\nDoom Band\n--------\n+70 to maximum Life";
+        let tooltip_prompt = chat_economy_prompt_if_needed(
+            "camp1",
+            &econ_dir,
+            &cache_dir,
+            None,
+            tooltip,
+            Locale::PtBr,
+        )
+        .unwrap();
+        assert!(tooltip_prompt.missing_league);
+        assert!(tooltip_prompt.missing_mode);
+
+        let league_only_prompt = chat_economy_prompt_if_needed(
+            "camp1",
+            &econ_dir,
+            &cache_dir,
+            None,
+            "Quanto vale o Orbe Divino em Standard?",
+            Locale::PtBr,
+        )
+        .unwrap();
+        assert!(!league_only_prompt.missing_league);
+        assert!(league_only_prompt.missing_mode);
+        assert_eq!(
+            league_only_prompt.current_league.as_deref(),
+            Some("Standard")
+        );
+
+        assert!(
+            chat_economy_prompt_if_needed(
+                "camp1",
+                &econ_dir,
+                &cache_dir,
+                None,
+                "Quanto vale o Orbe Divino no SSF?",
+                Locale::PtBr,
+            )
+            .is_none()
+        );
+
+        save_explicit_config(
+            &econ_dir,
+            "camp1",
+            &SetEconomyConfigRequest {
+                league: Some("Standard".into()),
+                mode: EconomyMode::Trade,
+                live_prices_enabled: Some(true),
+            },
+        )
+        .unwrap();
+        assert!(
+            chat_economy_prompt_if_needed(
+                "camp1",
+                &econ_dir,
+                &cache_dir,
+                None,
+                "Quanto vale o Orbe Divino agora?",
+                Locale::PtBr,
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn resolve_for_chat_turn_does_not_assume_trade_and_recovers_previous_tooltip() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let econ_dir = dir.path().join("camp1");
+        let cache_dir = dir.path().join("cache");
+        let catalog = sample_catalog();
+        let fetcher = MockFetcher::failing();
+
+        let league_only_req = AnalysisRequest {
+            game: crate::game::GameSelection::Builtin {
+                game_id: "poe2".into(),
+            }
+            .resolve()
+            .unwrap(),
+            campaign_id: "camp1".into(),
+            chat_id: "chat-1".into(),
+            message_id: "m2".into(),
+            configuration: ConfigurationSnapshot {
+                id: "cfg-1".into(),
+                game_version: "1.0.1.2.2".into(),
+                active_dlcs: vec![],
+                source: "player".into(),
+                created_at_ms: 1,
+            },
+            campaign_context: CampaignContextPacket::default(),
+            history: vec![],
+            history_stats: HistoryWindowStats {
+                included_exchanges: 0,
+                omitted_exchanges: 0,
+                included_historical_images: 0,
+                omitted_historical_images: 0,
+            },
+            current: CurrentTurnInput {
+                message_id: "m2".into(),
+                created_at_ms: 2_000,
+                text: "Quanto vale o Orbe Divino em Standard?".into(),
+                attachments: vec![],
+            },
+            poe2_economy_evidence: None,
+        };
+
+        let missing_mode = rt
+            .block_on(resolve_for_chat_turn_with_fetcher(
+                &league_only_req,
+                &econ_dir,
+                &cache_dir,
+                None,
+                Some(&catalog),
+                &fetcher,
+                10_000_000,
+                Locale::PtBr,
+            ))
+            .unwrap();
+        assert_eq!(missing_mode["verdict"], "missing_league");
+        assert_eq!(missing_mode["league"], "Standard");
+        assert!(missing_mode["mode"].is_null());
+
+        let tooltip_followup = AnalysisRequest {
+            history: vec![crate::memory::HistoricalExchange {
+                message_id: "m1".into(),
+                created_at_ms: 1_000,
+                configuration: league_only_req.configuration.clone(),
+                player_text:
+                    "Item Class: Rings\nRarity: Rare\nDoom Band\n--------\n+70 to maximum Life"
+                        .into(),
+                assistant_reply: "Qual liga e modo?".into(),
+                attachments: vec![],
+                omitted_images: 0,
+            }],
+            history_stats: HistoryWindowStats {
+                included_exchanges: 1,
+                omitted_exchanges: 0,
+                included_historical_images: 0,
+                omitted_historical_images: 0,
+            },
+            current: CurrentTurnInput {
+                message_id: "m2".into(),
+                created_at_ms: 2_000,
+                text: "Standard Trade".into(),
+                attachments: vec![],
+            },
+            ..league_only_req
+        };
+
+        let graded = rt
+            .block_on(resolve_for_chat_turn_with_fetcher(
+                &tooltip_followup,
+                &econ_dir,
+                &cache_dir,
+                None,
+                Some(&catalog),
+                &fetcher,
+                10_000_000,
+                Locale::PtBr,
+            ))
+            .unwrap();
+        assert_eq!(graded["verdict"], "rare_not_fungible");
     }
 }

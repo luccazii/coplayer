@@ -16,6 +16,8 @@ use super::{KnowledgeSettings, RetrievalOutcome, RetrievalPlan};
 
 fn sample_plan(game_id: Option<&str>, version: &str, text: &str, api_url: &str) -> RetrievalPlan {
     RetrievalPlan {
+        campaign_id: "test".into(),
+        expected_snapshot_id: None,
         game_id: game_id.map(str::to_string),
         game_version: version.into(),
         active_dlcs: Vec::new(),
@@ -41,6 +43,16 @@ async fn spawn_scoped_mock_server(
     body: Value,
     wiki_body: Option<Value>,
     delay: Duration,
+) -> (String, Arc<Mutex<Vec<Value>>>) {
+    mock_search_routes(status, body, wiki_body, delay, false).await
+}
+
+async fn mock_search_routes(
+    status: &'static str,
+    body: Value,
+    wiki_body: Option<Value>,
+    delay: Duration,
+    legacy: bool,
 ) -> (String, Arc<Mutex<Vec<Value>>>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -79,7 +91,9 @@ async fn spawn_scoped_mock_server(
                     tokio::time::sleep(delay).await;
                 }
 
-                let (status, payload) = if wiki {
+                let (status, payload) = if legacy && raw.starts_with(b"POST /v1/discover ") {
+                    ("404 Not Found", "{}")
+                } else if wiki {
                     match wiki_body.as_deref() {
                         Some(body) => ("200 OK", body),
                         None => ("404 Not Found", "{}"),
@@ -1770,4 +1784,203 @@ async fn concurrent_401_requests_deduplicate_refresh_and_invalid_grant_clears_se
         Err(super::auth::RefreshFailure::InvalidGrant(_))
     ));
     assert!(super::load_oauth_session_for_url(&bad_url).is_none());
+}
+
+#[tokio::test]
+async fn traces_local_rejections_and_actual_search_attempts() {
+    use super::diagnostics::{LookupStatus, LookupTrace};
+
+    for (version, question, expected) in [
+        ("1.0", "Freythorn", LookupStatus::IncompatibleVersion),
+        (
+            "1.0.0",
+            "Em qual dessas opções devo focar?",
+            LookupStatus::Unmapped,
+        ),
+        ("1.0.0", "Freythorn", LookupStatus::Authorization),
+    ] {
+        let (url, _) = spawn_mock_server("403 Forbidden", json!({}), Duration::ZERO).await;
+        let plan = sample_plan(Some("poe2"), version, question, &url);
+        let mut trace = LookupTrace::new("test");
+        let outcome =
+            super::client::run_lookup(&plan, Some("token"), Duration::from_secs(2), &mut trace)
+                .await;
+        trace.finish(&outcome);
+        assert_eq!(trace.status, expected);
+        assert_eq!(
+            trace.primary.requests,
+            usize::from(expected == LookupStatus::Authorization)
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires the shared Content Host cases and installed RePoE vocabulary"]
+fn replay_contextual_baseline() {
+    let path = std::env::var("COPLAYER_CONTEXTUAL_CASES").unwrap();
+    let fixture: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let root = super::games::poe2::vocabulary_root().unwrap();
+    let installed: Value =
+        serde_json::from_slice(&std::fs::read(root.join("1.0.1.2.2/vocabulary.json")).unwrap())
+            .unwrap();
+    assert_eq!(installed["digest"], fixture["poe2_alias_digest"]);
+    let mut samples = Vec::new();
+
+    for case in fixture["cases"].as_array().unwrap() {
+        if case["game_id"] != "poe2" || case["version"] != "1.0.1.2.2" || case["kb_enabled"] != true
+        {
+            continue;
+        }
+
+        let plan = sample_plan(
+            Some("poe2"),
+            "1.0.1.2.2",
+            case["question_pt_br"].as_str().unwrap(),
+            "http://localhost",
+        );
+        let start = std::time::Instant::now();
+        let terms = build_search_request(&plan, "poe2")
+            .map(|request| request.terms)
+            .unwrap_or_default();
+        samples.push(start.elapsed().as_micros());
+        assert_eq!(json!(terms), case["baseline_terms"], "{}", case["case_id"]);
+    }
+
+    assert!(!samples.is_empty());
+    println!("Local resolver microseconds, first sample includes vocabulary load: {samples:?}");
+}
+
+fn discovery_response() -> Value {
+    let note = json!({"id":4,"topic":"essence","body":"Synthetic rule","provenance_id":"source"});
+    json!({
+        "results":[{"term":"Greater Essence of Electricity","status":"matched",
+            "candidates":[{"entity_key":"lightning_essence","display_name":"Greater Essence of Electricity","match_kind":"alias"}]}],
+        "evidence":{"game_id":"poe2", "version":"1.0.0", "version_match":"exact",
+            "snapshot_id":6, "dlc_status":"unsupported", "notes":[note,note]}
+    })
+}
+
+#[tokio::test]
+async fn discovery_restricts_terms_and_deduplicates_evidence() {
+    let (url, captured) = spawn_mock_server("200 OK", discovery_response(), Duration::ZERO).await;
+    let mut plan = sample_plan(
+        Some("poe2"),
+        "1.0.0",
+        "PrivateUser, pra que serve Greater Essence of Electricity?",
+        &url,
+    );
+    plan.expected_snapshot_id = Some(6);
+    let outcome = retrieve_with_timeout(&plan, Some("secret"), Duration::from_secs(2)).await;
+    assert!(matches!(
+        outcome,
+        RetrievalOutcome::Attached {
+            snapshot_id: 6,
+            evidence_count: 1,
+            ..
+        }
+    ));
+
+    let requests = captured.lock().await;
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        requests[0]["terms"],
+        json!(["Greater Essence of Electricity"])
+    );
+    assert_eq!(requests[0]["expected_snapshot_id"], 6);
+    assert_eq!(requests[0]["confirmed_entities"], json!([]));
+    assert_eq!(requests[0]["confirmed_conditions"], json!([]));
+    for private in ["PrivateUser", "campaign_id", "secret", "pra que serve"] {
+        assert!(!requests[0].to_string().contains(private));
+    }
+}
+
+#[tokio::test]
+async fn discovery_discards_wrong_scope_out_of_order_and_ambiguous_replies() {
+    let mut replies = Vec::new();
+    for (field, value) in [
+        ("game_id", json!("victoria_3")),
+        ("version", json!("1.0.1")),
+        ("snapshot_id", json!(7)),
+        ("requested_version", json!("1.0.2")),
+    ] {
+        let mut reply = discovery_response();
+        reply["evidence"][field] = value;
+        replies.push(reply);
+    }
+    let mut wrong_term = discovery_response();
+    wrong_term["results"][0]["term"] = json!("Different");
+    replies.push(wrong_term);
+
+    let mut ambiguous = discovery_response();
+    ambiguous["results"][0]["status"] = json!("ambiguous");
+    ambiguous["results"][0]["candidates"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "entity_key":"other","display_name":"Conflict","match_kind":"token"
+        }));
+    replies.push(ambiguous);
+
+    for reply in replies {
+        let (url, _) = spawn_mock_server("200 OK", reply, Duration::ZERO).await;
+        let mut plan = sample_plan(
+            Some("poe2"),
+            "1.0.0",
+            "Greater Essence of Electricity",
+            &url,
+        );
+        plan.expected_snapshot_id = Some(6);
+        assert!(matches!(
+            retrieve_with_timeout(&plan, Some("token"), Duration::from_secs(2)).await,
+            RetrievalOutcome::Fallback { .. }
+        ));
+    }
+}
+
+#[tokio::test]
+async fn discovery_uses_strict_search_only_for_legacy_routes() {
+    for (status, expected) in [
+        ("404 Not Found", 2),
+        ("405 Method Not Allowed", 2),
+        ("409 Conflict", 1),
+        ("403 Forbidden", 1),
+        ("304 Not Modified", 1),
+    ] {
+        let (url, captured) = spawn_mock_server(status, json!({}), Duration::ZERO).await;
+        let plan = sample_plan(Some("poe2"), "1.0.0", "Essências no Atlas", &url);
+        assert!(matches!(
+            retrieve_with_timeout(&plan, Some("token"), Duration::from_secs(2)).await,
+            RetrievalOutcome::Fallback { .. }
+        ));
+        let requests = captured.lock().await;
+        assert_eq!(requests.len(), expected);
+        assert_eq!(requests[0]["terms"], json!(["atlas_skills", "essence"]));
+    }
+}
+
+#[tokio::test]
+async fn legacy_host_strict_fallback_still_checks_the_expected_snapshot() {
+    let body = discovery_response()["evidence"].clone();
+    let (url, captured) = mock_search_routes("200 OK", body, None, Duration::ZERO, true).await;
+    let mut plan = sample_plan(
+        Some("poe2"),
+        "1.0.0",
+        "Greater Essence of Electricity",
+        &url,
+    );
+
+    for snapshot in [6, 7] {
+        plan.expected_snapshot_id = Some(snapshot);
+        let outcome = retrieve_with_timeout(&plan, Some("legacy"), Duration::from_secs(2)).await;
+        assert_eq!(
+            matches!(outcome, RetrievalOutcome::Attached { .. }),
+            snapshot == 6
+        );
+    }
+
+    let requests = captured.lock().await;
+    assert_eq!(requests.len(), 4);
+    assert_eq!(requests[0]["expected_snapshot_id"], 6);
+    assert!(requests[1].get("expected_snapshot_id").is_none());
+    assert_eq!(requests[1]["terms"], requests[0]["terms"]);
 }

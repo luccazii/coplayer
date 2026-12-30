@@ -2536,6 +2536,130 @@ fn distinct_game_versions_returns_recency_ordered_versions_for_builtin_and_custo
 }
 
 #[test]
+fn resolve_confirmation_with_edited_value_and_resolve_open_question() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path()).unwrap();
+    let workspace = store.create_campaign(campaign_input("Brazil")).unwrap();
+    let campaign_id = workspace.campaign_id.unwrap();
+    let chat_id = workspace.chat_id.unwrap();
+    let chat = workspace.chats.into_iter().next().unwrap();
+
+    let submitted = store
+        .submit_message(crate::campaign::SubmitMessage {
+            target: crate::campaign::DraftTarget {
+                campaign_id: campaign_id.clone(),
+                chat_id: chat_id.clone(),
+                generation: chat.draft_generation,
+            },
+            revision: chat.revision,
+            text: "Acho que o saldo está por volta de 1000.".into(),
+            attachment_ids: vec![],
+        })
+        .unwrap();
+    let message_id = submitted.messages[0].id.clone();
+
+    let mut evidence = crate::memory::SubmittedEvidenceMap::default();
+    evidence.insert(
+        crate::memory::EvidenceSource::CurrentMessage,
+        message_id.clone(),
+        crate::memory::VerifiedEvidenceOrigin {
+            chat_id: chat_id.clone(),
+            message_id: Some(message_id.clone()),
+            configuration_id: workspace.configuration.unwrap().id,
+            observed_at_ms: 100,
+            player_text: Some("Acho que o saldo está por volta de 1000.".into()),
+        },
+    );
+
+    let proposals = vec![
+        crate::memory::RawMemoryProposal {
+            concept: crate::memory::proposals::MemoryConcept::Indicator,
+            key: "weekly_balance".into(),
+            label: "Saldo semanal".into(),
+            kind: crate::memory::ProposalKind::Observation,
+            certainty: crate::memory::proposals::ProposalCertainty::Uncertain,
+            value_type: "number".into(),
+            text_value: None,
+            number_value: Some(1000.0),
+            boolean_value: None,
+            list_value: None,
+            unit: Some("£".into()),
+            target_metric: None,
+            target_deadline: None,
+            related_objective_key: None,
+            evidence_source: crate::memory::EvidenceSource::CurrentMessage,
+            evidence_id: message_id.clone(),
+            observed_in_game_date: None,
+            rationale: "Número aproximado informado pelo jogador.".into(),
+        },
+        crate::memory::RawMemoryProposal {
+            concept: crate::memory::proposals::MemoryConcept::OpenQuestion,
+            key: "target_law".into(),
+            label: "Qual lei você pretende aprovar primeiro?".into(),
+            kind: crate::memory::ProposalKind::Suggestion,
+            certainty: crate::memory::proposals::ProposalCertainty::Confirmed,
+            value_type: "text".into(),
+            text_value: Some("Definir prioridade entre Laissez-Faire e Agrarianismo.".into()),
+            number_value: None,
+            boolean_value: None,
+            list_value: None,
+            unit: None,
+            target_metric: None,
+            target_deadline: None,
+            related_objective_key: None,
+            evidence_source: crate::memory::EvidenceSource::CurrentMessage,
+            evidence_id: message_id.clone(),
+            observed_in_game_date: None,
+            rationale: "Necessário para comparar próximos passos.".into(),
+        },
+    ];
+
+    let existing = store.existing_campaign_facts(&campaign_id).unwrap();
+    let change_set = crate::memory::validate_and_classify_proposals(
+        &crate::game::victoria3::PRESET.memory,
+        &proposals,
+        &evidence,
+        &existing,
+    )
+    .unwrap();
+    store
+        .commit_analysis_memory(&campaign_id, &message_id, 0, &change_set)
+        .unwrap();
+
+    let memory = store.campaign_memory(&campaign_id).unwrap();
+    assert_eq!(memory.pending_confirmations.len(), 1);
+    assert_eq!(memory.summary.open_questions.len(), 1);
+
+    let confirmation_id = memory.pending_confirmations[0].id.clone();
+    let after_edit = store
+        .resolve_confirmation_with_value(&campaign_id, &confirmation_id, true, Some("1450".into()))
+        .unwrap();
+    let updated_memory = after_edit.memory.unwrap();
+    assert!(updated_memory.pending_confirmations.is_empty());
+    let balance = updated_memory
+        .summary
+        .known_situation
+        .iter()
+        .find(|item| item.key == "weekly_balance")
+        .unwrap();
+    assert_eq!(balance.display_value, "1450 £");
+    assert_eq!(balance.provenance.source_kind, "correction");
+
+    let question_id = updated_memory.summary.open_questions[0].id.clone();
+    let after_resolve = store
+        .resolve_open_question(&campaign_id, &question_id)
+        .unwrap();
+    assert!(
+        after_resolve
+            .memory
+            .unwrap()
+            .summary
+            .open_questions
+            .is_empty()
+    );
+}
+
+#[test]
 fn v18_migration_preserves_app_settings_and_persists_updater_preferences() {
     let directory = TestDirectory::new();
     let mut store = directory.open();

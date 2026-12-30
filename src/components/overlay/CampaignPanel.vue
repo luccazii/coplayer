@@ -256,6 +256,18 @@ function formatIndex(index: number): string {
               </li>
             </ul>
           </div>
+
+          <div v-if="summary.openQuestions.length" class="memory-sub">
+            <span class="memory-sub-label">{{ t("overlay.panel.campaign.openQuestions") }}</span>
+            <ul class="indicator-list">
+              <li v-for="q in summary.openQuestions.slice(0, 3)" :key="q.id" class="indicator-row">
+                <span class="ind-label">{{ q.label }}</span>
+                <span v-if="q.displayValue && q.displayValue !== q.label" class="ind-val">
+                  {{ q.displayValue }}
+                </span>
+              </li>
+            </ul>
+          </div>
         </template>
         <p v-else class="config-muted">{{ t("overlay.panel.campaign.noFacts") }}</p>
 

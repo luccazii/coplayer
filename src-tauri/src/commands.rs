@@ -716,13 +716,27 @@ pub fn campaign_resolve_confirmation(
     campaign_id: String,
     confirmation_id: String,
     confirm: bool,
+    edited_value: Option<String>,
     state: State<'_, StorageState>,
 ) -> Result<Workspace, String> {
     state
         .0
         .lock()
         .map_err(|e| e.to_string())?
-        .resolve_confirmation(&campaign_id, &confirmation_id, confirm)
+        .resolve_confirmation_with_value(&campaign_id, &confirmation_id, confirm, edited_value)
+}
+
+#[tauri::command]
+pub fn campaign_resolve_open_question(
+    campaign_id: String,
+    question_id: String,
+    state: State<'_, StorageState>,
+) -> Result<Workspace, String> {
+    state
+        .0
+        .lock()
+        .map_err(|e| e.to_string())?
+        .resolve_open_question(&campaign_id, &question_id)
 }
 
 #[tauri::command]
@@ -1206,6 +1220,34 @@ pub fn poe2_set_economy_config(
     )?;
 
     Ok(saved)
+}
+
+#[tauri::command]
+pub fn poe2_check_chat_economy_prompt(
+    campaign_id: String,
+    text: String,
+    state: State<'_, StorageState>,
+) -> Result<Option<crate::game::poe2_economy::ChatEconomyPrompt>, String> {
+    let store = state.0.lock().map_err(|e| e.to_string())?;
+    let game = store.campaign_game(&campaign_id)?.resolve()?;
+    if game.preset.id != "poe2" {
+        return Ok(None);
+    }
+
+    let economy_dir = store.poe2_economy_dir(&campaign_id)?;
+    let cache_dir = store.poe2_economy_cache_dir()?;
+    let snapshot = store
+        .knowledge_snapshot_for_request(&campaign_id, None)
+        .ok();
+
+    Ok(crate::game::poe2_economy::chat_economy_prompt_if_needed(
+        &campaign_id,
+        &economy_dir,
+        &cache_dir,
+        snapshot.as_ref(),
+        &text,
+        crate::i18n::current(),
+    ))
 }
 
 #[tauri::command]
