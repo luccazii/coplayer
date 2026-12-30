@@ -303,6 +303,8 @@ impl ProviderState {
             mut job,
         } = prepared;
 
+        resolve_poe2_chat_economy(app, &mut job).await;
+
         match backend {
             PreparedChatBackend::Codex { rpc, model } => {
                 let codex_prepared = PreparedJob {
@@ -350,6 +352,43 @@ impl ProviderState {
             .filter(|analysis| analysis.matches_chat_request(message_id))
             .cloned()
     }
+}
+
+async fn resolve_poe2_chat_economy(app: &AppHandle, job: &mut AnalysisJob) {
+    let AnalysisInput::Structured { request, .. } = &mut job.input else {
+        return;
+    };
+    if request.game.preset.id != "poe2" {
+        return;
+    }
+
+    // Acquire StorageState briefly and drop the synchronous lock before any network `.await`.
+    let loaded = {
+        let storage = app.state::<StorageState>();
+        let Ok(store) = storage.0.lock() else {
+            return;
+        };
+        let Ok(economy_dir) = store.poe2_economy_dir(&request.campaign_id) else {
+            return;
+        };
+        let Ok(cache_dir) = store.poe2_economy_cache_dir() else {
+            return;
+        };
+        let snapshot = store
+            .knowledge_snapshot_for_request(&request.campaign_id, None)
+            .ok();
+        (economy_dir, cache_dir, snapshot)
+    };
+
+    let (economy_dir, cache_dir, snapshot) = loaded;
+    request.poe2_economy_evidence = crate::game::poe2_economy::resolve_for_chat_turn(
+        request,
+        &economy_dir,
+        &cache_dir,
+        snapshot.as_ref(),
+        crate::i18n::current(),
+    )
+    .await;
 }
 
 #[tauri::command]

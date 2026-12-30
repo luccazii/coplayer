@@ -195,6 +195,11 @@ pub(crate) fn build_current_request_block(
     {
         object.insert("knowledgeBaseEvidence".into(), encoded);
     }
+    if let Some(economy) = &request.poe2_economy_evidence
+        && let Some(object) = current_block.as_object_mut()
+    {
+        object.insert("poe2EconomyEvidence".into(), economy.clone());
+    }
 
     current_block
 }
@@ -673,6 +678,7 @@ mod tests {
                 text: "Qual o preço do ferro?".into(),
                 attachments: vec![img("att-2")],
             },
+            poe2_economy_evidence: None,
         };
 
         let encoded = encode_analysis_input(&req);
@@ -764,6 +770,7 @@ mod tests {
                 text: "Quanto custa a ferrovia?".into(),
                 attachments: vec![],
             },
+            poe2_economy_evidence: None,
         };
         let evidence = ApprovedEvidence {
             versioned: Some(crate::knowledge::client::VersionedEvidence {

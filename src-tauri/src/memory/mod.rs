@@ -95,6 +95,7 @@ pub struct AnalysisRequest {
     pub history: Vec<HistoricalExchange>,
     pub history_stats: HistoryWindowStats,
     pub current: CurrentTurnInput,
+    pub poe2_economy_evidence: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]

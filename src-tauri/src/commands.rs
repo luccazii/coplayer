@@ -1072,3 +1072,183 @@ pub fn poe2_compare_guide_progress(
         crate::i18n::current(),
     ))
 }
+
+#[tauri::command]
+pub fn poe2_get_economy_config(
+    campaign_id: String,
+    state: State<'_, StorageState>,
+) -> Result<crate::game::poe2_economy::CampaignEconomyConfig, String> {
+    let store = state.0.lock().map_err(|e| e.to_string())?;
+    let game = store.campaign_game(&campaign_id)?.resolve()?;
+    if game.preset.id != "poe2" {
+        return Err(crate::i18n::pick(
+            "Economy configuration is available only for Path of Exile 2 campaigns.",
+            "A configuração de economia está disponível apenas para campanhas de Path of Exile 2.",
+        )
+        .into());
+    }
+
+    let economy_dir = store.poe2_economy_dir(&campaign_id)?;
+    let snapshot = store
+        .knowledge_snapshot_for_request(&campaign_id, None)
+        .ok();
+
+    Ok(crate::game::poe2_economy::resolve_economy_config(
+        &campaign_id,
+        &economy_dir,
+        snapshot.as_ref(),
+        None,
+    ))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Poe2SetEconomyConfigInput {
+    pub campaign_id: String,
+    #[serde(flatten)]
+    pub request: crate::game::poe2_economy::SetEconomyConfigRequest,
+}
+
+#[tauri::command]
+pub fn poe2_set_economy_config(
+    input: Poe2SetEconomyConfigInput,
+    state: State<'_, StorageState>,
+) -> Result<crate::game::poe2_economy::CampaignEconomyConfig, String> {
+    let mut store = state.0.lock().map_err(|e| e.to_string())?;
+    let game = store.campaign_game(&input.campaign_id)?.resolve()?;
+    if game.preset.id != "poe2" {
+        return Err(crate::i18n::pick(
+            "Economy configuration is available only for Path of Exile 2 campaigns.",
+            "A configuração de economia está disponível apenas para campanhas de Path of Exile 2.",
+        )
+        .into());
+    }
+
+    let economy_dir = store.poe2_economy_dir(&input.campaign_id)?;
+    let saved = crate::game::poe2_economy::save_explicit_config(
+        &economy_dir,
+        &input.campaign_id,
+        &input.request,
+    )?;
+    store.sync_poe2_economy_memory(
+        &input.campaign_id,
+        saved.league.as_deref(),
+        saved
+            .mode
+            .unwrap_or(crate::game::poe2_economy::EconomyMode::Trade),
+    )?;
+
+    Ok(saved)
+}
+
+#[tauri::command]
+pub async fn poe2_list_economy_leagues(
+    state: State<'_, StorageState>,
+) -> Result<Vec<String>, String> {
+    let cache_dir = {
+        let store = state.0.lock().map_err(|e| e.to_string())?;
+        store.poe2_economy_cache_dir()?
+    };
+
+    Ok(crate::game::poe2_economy::list_poe2_leagues(&cache_dir).await)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Poe2QuoteEconomyInput {
+    pub campaign_id: String,
+    #[serde(flatten)]
+    pub request: crate::game::poe2_economy::EconomyQuoteRequest,
+}
+
+#[tauri::command]
+pub async fn poe2_quote_economy(
+    input: Poe2QuoteEconomyInput,
+    state: State<'_, StorageState>,
+) -> Result<crate::game::poe2_economy::EconomyQuoteReport, String> {
+    let (version, config, cache_dir) = {
+        let store = state.0.lock().map_err(|e| e.to_string())?;
+        let game = store.campaign_game(&input.campaign_id)?.resolve()?;
+        if game.preset.id != "poe2" {
+            return Err(crate::i18n::pick(
+                "Market quotes are available only for Path of Exile 2 campaigns.",
+                "Cotações de mercado estão disponíveis apenas para campanhas de Path of Exile 2.",
+            )
+            .into());
+        }
+        let cfg = store.current_campaign_configuration(&input.campaign_id)?;
+        let economy_dir = store.poe2_economy_dir(&input.campaign_id)?;
+        let cache_dir = store.poe2_economy_cache_dir()?;
+        let snapshot = store
+            .knowledge_snapshot_for_request(&input.campaign_id, None)
+            .ok();
+        let resolved = crate::game::poe2_economy::resolve_economy_config(
+            &input.campaign_id,
+            &economy_dir,
+            snapshot.as_ref(),
+            None,
+        );
+        (cfg.game_version, resolved, cache_dir)
+    };
+
+    let catalog = crate::game::poe2_economy::load_local_economy(&version);
+
+    Ok(crate::game::poe2_economy::quote_market(
+        &input.campaign_id,
+        &version,
+        &config,
+        catalog.as_ref(),
+        &cache_dir,
+        &input.request,
+        crate::i18n::current(),
+    )
+    .await)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Poe2TradeFilterInput {
+    pub campaign_id: String,
+    #[serde(flatten)]
+    pub request: crate::game::poe2_economy::TradeFilterBuildRequest,
+}
+
+#[tauri::command]
+pub fn poe2_build_trade_filter(
+    input: Poe2TradeFilterInput,
+    state: State<'_, StorageState>,
+) -> Result<crate::game::poe2_economy::RareTradeEvaluation, String> {
+    let store = state.0.lock().map_err(|e| e.to_string())?;
+    let game = store.campaign_game(&input.campaign_id)?.resolve()?;
+    if game.preset.id != "poe2" {
+        return Err(crate::i18n::pick(
+            "Trade filters are available only for Path of Exile 2 campaigns.",
+            "Filtros de Trade estão disponíveis apenas para campanhas de Path of Exile 2.",
+        )
+        .into());
+    }
+
+    let cfg = store.current_campaign_configuration(&input.campaign_id)?;
+    let economy_dir = store.poe2_economy_dir(&input.campaign_id)?;
+    let snapshot = store
+        .knowledge_snapshot_for_request(&input.campaign_id, None)
+        .ok();
+    let resolved = crate::game::poe2_economy::resolve_economy_config(
+        &input.campaign_id,
+        &economy_dir,
+        snapshot.as_ref(),
+        None,
+    );
+    let catalog = crate::game::poe2_economy::load_local_economy(&cfg.game_version);
+
+    Ok(
+        crate::game::poe2_economy::evaluate_rare_and_build_trade_filter(
+            &input.campaign_id,
+            &cfg.game_version,
+            catalog.as_ref(),
+            resolved.league.as_deref(),
+            &input.request,
+            crate::i18n::current(),
+        ),
+    )
+}

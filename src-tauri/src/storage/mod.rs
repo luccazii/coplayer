@@ -785,6 +785,32 @@ impl Store {
 
         Ok(dir)
     }
+
+    pub(crate) fn poe2_economy_dir(&self, campaign_id: &str) -> Result<PathBuf, String> {
+        if campaign_id.is_empty()
+            || !campaign_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+        {
+            return Err(pick(
+                "Invalid campaign identifier.",
+                "Identificador de campanha inválido.",
+            )
+            .into());
+        }
+
+        let dir = self.root.join("poe2-economy").join(campaign_id);
+        private_directory(&dir)?;
+
+        Ok(dir)
+    }
+
+    pub(crate) fn poe2_economy_cache_dir(&self) -> Result<PathBuf, String> {
+        let dir = self.root.join("poe2-economy").join("cache");
+        private_directory(&dir)?;
+
+        Ok(dir)
+    }
 }
 
 #[cfg(test)]

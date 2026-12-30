@@ -329,6 +329,25 @@ async fn call(
                 false,
                 crate::i18n::current(),
             ));
+            if let Ok(econ_dir) = store.poe2_economy_dir(&campaign) {
+                let econ = crate::game::poe2_economy::resolve_economy_config(
+                    &campaign,
+                    &econ_dir,
+                    Some(&snapshot),
+                    None,
+                );
+                let configured = econ.league.is_some()
+                    || econ.mode == Some(crate::game::poe2_economy::EconomyMode::Ssf);
+                briefing["poe2Economy"] = json!({
+                    "configured": configured,
+                    "league": econ.league,
+                    "mode": econ.mode,
+                    "livePricesEnabled": econ.live_prices_enabled,
+                    "reminder": (!configured).then_some(
+                        "PoE2 league and mode (Trade or SSF) are unset. When economy, prices, crafting cost or trade come up, ask the player in chat and save their answer with configure_poe2_economy."
+                    ),
+                });
+            }
         }
 
         return Ok(json!({"content":text_content(briefing)}));
@@ -687,6 +706,158 @@ async fn call(
         return Ok(json!({"content": text_content(json!(report))}));
     }
 
+    if params["name"] == "configure_poe2_economy" {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct EconCfgArgs {
+            #[serde(default)]
+            campaign_id: Option<String>,
+            #[serde(flatten)]
+            request: crate::game::poe2_economy::SetEconomyConfigRequest,
+        }
+
+        let input: EconCfgArgs = serde_json::from_value(params["arguments"].clone())
+            .map_err(|_| "Invalid PoE2 economy configuration arguments.")?;
+        let mut store = lock()?;
+        let campaign = match input.campaign_id {
+            Some(id) => id,
+            None => {
+                store
+                    .selected_draft()
+                    .map_err(|_| "Nenhuma campanha ativa.")?
+                    .campaign_id
+            }
+        };
+        let game = store.campaign_game(&campaign)?.resolve()?;
+        if game.preset.id != "poe2" {
+            return Err(
+                "Economy configuration is available only for Path of Exile 2 campaigns.".into(),
+            );
+        }
+
+        let econ_dir = store.poe2_economy_dir(&campaign)?;
+        let saved =
+            crate::game::poe2_economy::save_explicit_config(&econ_dir, &campaign, &input.request)?;
+        let memory_revision = store.sync_poe2_economy_memory(
+            &campaign,
+            saved.league.as_deref(),
+            saved
+                .mode
+                .unwrap_or(crate::game::poe2_economy::EconomyMode::Trade),
+        )?;
+
+        return Ok(json!({"content": text_content(json!({
+            "config": saved,
+            "memoryRevision": memory_revision,
+        }))}));
+    }
+
+    if params["name"] == "quote_poe2_economy" {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct QuoteArgs {
+            #[serde(default)]
+            campaign_id: Option<String>,
+            #[serde(flatten)]
+            request: crate::game::poe2_economy::EconomyQuoteRequest,
+        }
+
+        let input: QuoteArgs = serde_json::from_value(params["arguments"].clone())
+            .map_err(|_| "Invalid PoE2 economy quote arguments.")?;
+        let (campaign, version, resolved, cache_dir) = {
+            let store = lock()?;
+            let campaign = match input.campaign_id {
+                Some(id) => id,
+                None => {
+                    store
+                        .selected_draft()
+                        .map_err(|_| "Nenhuma campanha ativa.")?
+                        .campaign_id
+                }
+            };
+            let game = store.campaign_game(&campaign)?.resolve()?;
+            if game.preset.id != "poe2" {
+                return Err(
+                    "Market quotes are available only for Path of Exile 2 campaigns.".into(),
+                );
+            }
+            let cfg = store.current_campaign_configuration(&campaign)?;
+            let econ_dir = store.poe2_economy_dir(&campaign)?;
+            let cache_dir = store.poe2_economy_cache_dir()?;
+            let snapshot = store.knowledge_snapshot_for_request(&campaign, None).ok();
+            let resolved = crate::game::poe2_economy::resolve_economy_config(
+                &campaign,
+                &econ_dir,
+                snapshot.as_ref(),
+                None,
+            );
+            (campaign, cfg.game_version, resolved, cache_dir)
+        };
+
+        let catalog = crate::game::poe2_economy::load_local_economy(&version);
+        let report = crate::game::poe2_economy::quote_market(
+            &campaign,
+            &version,
+            &resolved,
+            catalog.as_ref(),
+            &cache_dir,
+            &input.request,
+            crate::i18n::current(),
+        )
+        .await;
+
+        return Ok(json!({"content": text_content(json!(report))}));
+    }
+
+    if params["name"] == "build_poe2_trade_filter" {
+        #[derive(serde::Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct FilterArgs {
+            #[serde(default)]
+            campaign_id: Option<String>,
+            #[serde(flatten)]
+            request: crate::game::poe2_economy::TradeFilterBuildRequest,
+        }
+
+        let input: FilterArgs = serde_json::from_value(params["arguments"].clone())
+            .map_err(|_| "Invalid PoE2 trade filter arguments.")?;
+        let store = lock()?;
+        let campaign = match input.campaign_id {
+            Some(id) => id,
+            None => {
+                store
+                    .selected_draft()
+                    .map_err(|_| "Nenhuma campanha ativa.")?
+                    .campaign_id
+            }
+        };
+        let game = store.campaign_game(&campaign)?.resolve()?;
+        if game.preset.id != "poe2" {
+            return Err("Trade filters are available only for Path of Exile 2 campaigns.".into());
+        }
+
+        let cfg = store.current_campaign_configuration(&campaign)?;
+        let econ_dir = store.poe2_economy_dir(&campaign)?;
+        let snapshot = store.knowledge_snapshot_for_request(&campaign, None).ok();
+        let resolved = crate::game::poe2_economy::resolve_economy_config(
+            &campaign,
+            &econ_dir,
+            snapshot.as_ref(),
+            None,
+        );
+        let catalog = crate::game::poe2_economy::load_local_economy(&cfg.game_version);
+        let report = crate::game::poe2_economy::evaluate_rare_and_build_trade_filter(
+            &campaign,
+            &cfg.game_version,
+            catalog.as_ref(),
+            resolved.league.as_deref(),
+            &input.request,
+            crate::i18n::current(),
+        );
+
+        return Ok(json!({"content": text_content(json!(report))}));
+    }
+
     if params["name"] == "import_capture" {
         use base64::{Engine as _, engine::general_purpose::STANDARD};
         let mut input: crate::storage::imports::Import =
@@ -985,6 +1156,33 @@ async fn respond(frame: &[u8], session: &mut Session<'_>, store: &StorageState) 
               "inputSchema":{"type":"object","additionalProperties":false,"properties":{
                 "campaignId":{"type":"string"},
                 "availablePoints":{"type":"integer","minimum":0,"maximum":200}}},
+              "annotations":{"readOnlyHint":true,"destructiveHint":false}}),
+            json!({"name":"configure_poe2_economy","description":"Save the active Path of Exile 2 league and economy mode (trade or ssf) for a campaign after the player states or confirms them in chat. Synchronizes campaign memory (poe2_league, poe2_economy_mode) with local economy settings.",
+              "inputSchema":{"type":"object","additionalProperties":false,"required":["mode"],"properties":{
+                "campaignId":{"type":"string"},
+                "league":{"type":"string","minLength":1,"maxLength":64},
+                "mode":{"type":"string","enum":["trade","ssf"]},
+                "livePricesEnabled":{"type":"boolean"}}},
+              "annotations":{"readOnlyHint":false,"destructiveHint":false}}),
+            json!({"name":"quote_poe2_economy","description":"Quote 1-hour cached poe.ninja PoE2 prices for fungible items (currencies, runes, soul cores, essences, omens, catalysts, fragments), crafting resource baskets, or baseline uniques. If verdict is missing_league, ask the player in chat which league and mode (Trade or SSF) they play and call configure_poe2_economy. Never prices rare items (grades tiers and returns a Trade2 filter instead).",
+              "inputSchema":{"type":"object","additionalProperties":false,"properties":{
+                "campaignId":{"type":"string"},
+                "item":{"type":"string","maxLength":160},
+                "items":{"type":"array","maxItems":16,"items":{"type":"object","required":["item"],"properties":{"item":{"type":"string","maxLength":160},"quantity":{"type":"integer","minimum":1,"maximum":10000}}}},
+                "itemText":{"type":"string","maxLength":16384},
+                "leagueOverride":{"type":"string","maxLength":64},
+                "includeCorrupted":{"type":"boolean"}}},
+              "annotations":{"readOnlyHint":true,"destructiveHint":false}}),
+            json!({"name":"build_poe2_trade_filter","description":"Evaluate a pasted EN/PT-BR PoE2 rare item tooltip locally (roll tiers against pinned RePoE affix pools) and/or convert stat deficits into canonical English pathofexile.com/trade2 filter criteria. Strictly local; zero network calls.",
+              "inputSchema":{"type":"object","additionalProperties":false,"properties":{
+                "campaignId":{"type":"string"},
+                "itemText":{"type":"string","maxLength":16384},
+                "baseNameOrClass":{"type":"string","maxLength":128},
+                "itemLevel":{"type":"integer","minimum":1,"maximum":100},
+                "corrupted":{"type":"boolean"},
+                "targetStats":{"type":"array","maxItems":24,"items":{"type":"object","required":["statKey","min"],"properties":{"statKey":{"type":"string","maxLength":64},"min":{"type":"number"}}}},
+                "leagueOverride":{"type":"string","maxLength":64},
+                "relaxFactor":{"type":"number","minimum":0.5,"maximum":1.0}}},
               "annotations":{"readOnlyHint":true,"destructiveHint":false}}),
             json!({"name":"import_capture","description":"Import one image explicitly provided by the player into a specific chat. Use attachment only for exact original base64 bytes, or picker to let the player choose in Coplayer. PNG or JPEG up to 8 MiB, 4096 pixels per side. Never invent bytes or use paths. Omit unknown original time. Retry with identical requestId. Then call read_capture.",
               "inputSchema":{"type":"object","additionalProperties":false,"required":["campaignId","chatId","requestId","source"],"properties":{
@@ -1487,7 +1685,7 @@ mod tests {
                 .unwrap()
                 .contains("freshness")
         );
-        assert_eq!(replies[1]["tools"].as_array().unwrap().len(), 29);
+        assert_eq!(replies[1]["tools"].as_array().unwrap().len(), 32);
         assert_eq!(replies[2]["isError"], true);
         let context: Value =
             serde_json::from_str(replies[3]["content"][0]["text"].as_str().unwrap()).unwrap();

@@ -118,6 +118,7 @@ fn sample_request(dir: &TempDir) -> (AnalysisRequest, Vec<u8>, Vec<u8>) {
                 path: cur_path,
             }],
         },
+        poe2_economy_evidence: None,
     };
 
     (req, hist_bytes, cur_bytes)
