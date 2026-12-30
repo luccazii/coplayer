@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { SUPPORTED_LOCALES, useI18n, type Locale } from "../../i18n";
 import { quitApp, type AppInfo } from "../../lib/desktop";
 import { bindDialogLightDismiss } from "../../lib/dialog";
@@ -10,11 +10,17 @@ import type {
   OpenCodeGoStatus,
   ProviderStatus,
 } from "../../lib/provider";
+import type {
+  UpdaterPreferences,
+  UpdaterProgress,
+  UpdaterStatus,
+} from "../../lib/updater";
 import OverlayIcons from "../overlay/OverlayIcons.vue";
 import McpSettings from "./McpSettings.vue";
 import CaptureSettings from "./CaptureSettings.vue";
 import KnowledgeSettings from "./KnowledgeSettings.vue";
 import SubscriptionSettings from "./SubscriptionSettings.vue";
+import UpdateSettings from "./UpdateSettings.vue";
 import "./settings.css";
 
 interface Props {
@@ -26,6 +32,8 @@ interface Props {
   providerBusy: boolean;
   platform: PlatformStatus | null;
   knowledge: KnowledgeStatus | null;
+  updaterStatus: UpdaterStatus | null;
+  updaterProgress: UpdaterProgress | null;
   model: string;
 }
 
@@ -35,6 +43,9 @@ const emit = defineEmits<{
   refreshPlatform: [];
   refreshProvider: [];
   refreshKnowledge: [];
+  checkUpdates: [];
+  installUpdate: [];
+  saveUpdaterPreferences: [preferences: UpdaterPreferences];
   localeChanged: [];
   close: [];
 }>();
@@ -42,6 +53,7 @@ const { locale, t, setLocale } = useI18n();
 
 const tab = ref<"general" | "mcp">("general");
 const dialog = ref<HTMLDialogElement | null>(null);
+const updateSettings = ref<InstanceType<typeof UpdateSettings> | null>(null);
 const windows = ref<WindowTarget[]>([]);
 const busy = ref(false);
 const error = ref("");
@@ -62,9 +74,18 @@ async function run(action: () => Promise<unknown>) {
   }
 }
 
-async function open() {
+async function open(section?: "updates") {
   error.value = "";
+  if (section === "updates") {
+    tab.value = "general";
+  }
+
   dialog.value?.showModal();
+
+  if (section === "updates") {
+    await nextTick();
+    updateSettings.value?.scrollIntoView();
+  }
 
   if (props.desktop) {
     emit("refreshPlatform");
@@ -110,7 +131,11 @@ defineExpose({ open, close });
     <div class="dialog-head">
       <div>
         <p class="dialog-kicker">
-          COPLAYER · {{ info ? `${info.platform} / ${info.architecture}` : t("common.webPreviewUpper") }}
+          {{
+            info
+              ? `COPLAYER v${info.version} · ${info.platform} / ${info.architecture}`
+              : `COPLAYER · ${t("common.webPreviewUpper")}`
+          }}
         </p>
         <h1 id="settings-dialog-title">{{ t("settings.title") }}</h1>
       </div>
@@ -179,6 +204,18 @@ defineExpose({ open, close });
         :run="run"
         :knowledge="knowledge"
         @refresh-knowledge="emit('refreshKnowledge')"
+      />
+      <UpdateSettings
+        ref="updateSettings"
+        :info="info"
+        :desktop="desktop"
+        :busy="busy"
+        :run="run"
+        :status="updaterStatus"
+        :progress="updaterProgress"
+        @check="emit('checkUpdates')"
+        @install="emit('installUpdate')"
+        @save-preferences="emit('saveUpdaterPreferences', $event)"
       />
     </div>
 

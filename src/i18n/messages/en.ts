@@ -651,6 +651,37 @@ export const en = {
   "poe2.compare.missingLabel": "Missing inputs",
   "mcp.prompt.body.9":
     "If visible information is missing and captureGuidance.canCapture is true, offer to capture the window: 'Open the budget screen and say ready so I can capture it.' When you hear 'ready' for that view, call capture_game_screen once with requested_view_ready. For a direct request use player_request. If disabled, explain the permission in Local MCP and offer manual capture or voice description. Use read_capture for already saved images and state the date. Never require an image for objectives or treat 'ready' as approval.",
+  "settings.updates.title": "Updates",
+  "settings.updates.currentVersion": "Installed version: {version}",
+  "settings.updates.unconfiguredHint":
+    "In-app updates are available in officially signed release builds.",
+  "settings.updates.autoCheckLabel": "Check for updates on startup",
+  "settings.updates.includePrereleasesLabel": "Include prereleases",
+  "settings.updates.checkBtn": "Check for updates",
+  "settings.updates.checkingBtn": "Checking…",
+  "settings.updates.installBtn": "Download and install",
+  "settings.updates.downloadingBtn": "Downloading…",
+  "settings.updates.installingBtn": "Installing…",
+  "settings.updates.availableTitle": "Version {version} available",
+  "settings.updates.restartNotice":
+    "Coplayer will stop the local runtime and restart after verifying the signature.",
+  "settings.updates.installingHint": "Verifying signature and applying update…",
+  "settings.updates.downloadingIndeterminate": "Downloading update…",
+  "settings.updates.downloadingProgress": "Downloading: {percent}% ({downloaded} / {total} MB)",
+  "settings.updates.downloadingBytes": "Downloading: {downloaded} MB",
+  "settings.updates.status.idle": "Ready",
+  "settings.updates.status.checking": "Checking…",
+  "settings.updates.status.available": "Update available",
+  "settings.updates.status.upToDate": "Up to date",
+  "settings.updates.status.downloading": "Downloading…",
+  "settings.updates.status.installing": "Installing…",
+  "settings.updates.status.unsupported": "Unavailable",
+  "settings.updates.status.unconfigured": "Local build",
+  "settings.updates.status.error": "Error",
+  "overlay.updateBanner.aria": "Coplayer update available",
+  "overlay.updateBanner.message": "New version {version} available",
+  "overlay.updateBanner.updateBtn": "Update",
+  "overlay.updateBanner.laterBtn": "Later",
 } as const;
 
 export type MessageKey = keyof typeof en;

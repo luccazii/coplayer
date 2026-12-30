@@ -24,7 +24,7 @@ pub fn get_attachment_policy() -> AttachmentPolicy {
 #[serde(rename_all = "camelCase")]
 pub struct AppInfo {
     name: &'static str,
-    version: &'static str,
+    version: String,
     platform: &'static str,
     architecture: &'static str,
     overlay_transparent: bool,
@@ -34,7 +34,7 @@ pub struct AppInfo {
 pub fn get_app_info(app: AppHandle) -> AppInfo {
     AppInfo {
         name: "Coplayer",
-        version: env!("CARGO_PKG_VERSION"),
+        version: app.package_info().version.to_string(),
         platform: std::env::consts::OS,
         architecture: std::env::consts::ARCH,
         overlay_transparent: crate::platform::has_native_overlay(&app),

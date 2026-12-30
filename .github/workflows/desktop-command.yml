@@ -9,6 +9,10 @@ on:
       command:
         required: true
         type: string
+      release_tag:
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -47,6 +51,11 @@ jobs:
           workspaces: src-tauri
           cache-on-failure: true
       - run: npm ci
+      - name: Sync release version from tag
+        if: inputs.command == 'release' && inputs.release_tag != ''
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: node scripts/sync-release-version.mjs "$RELEASE_TAG"
       - run: npm run prepare:runtime
         if: inputs.command != 'lint' && inputs.command != 'build'
       - run: npm run lint
@@ -57,14 +66,41 @@ jobs:
         if: inputs.command == 'check:rust' || inputs.command == 'ci' || inputs.command == 'release'
       - run: npm run test:rust
         if: inputs.command == 'test:rust' || inputs.command == 'ci' || inputs.command == 'release'
-      - run: npm run build:desktop
+      - name: Build macOS desktop bundle
         if: inputs.platform == 'macos' && contains(fromJSON('["desktop","ci","release"]'), inputs.command)
-      - run: npm run build:desktop:linux
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ "${{ inputs.command }}" = "release" ] && [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            npm run build:desktop:release
+          else
+            npm run build:desktop
+          fi
+      - name: Build Linux desktop bundle
         if: inputs.platform == 'linux' && contains(fromJSON('["desktop","ci","release"]'), inputs.command)
         env:
           APPIMAGE_EXTRACT_AND_RUN: '1'
-      - run: npm run build:desktop:windows
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ "${{ inputs.command }}" = "release" ] && [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            npm run build:desktop:linux:release
+          else
+            npm run build:desktop:linux
+          fi
+      - name: Build Windows desktop bundle
         if: inputs.platform == 'windows' && contains(fromJSON('["desktop","ci","release"]'), inputs.command)
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if ("${{ inputs.command }}" -eq "release" -and $env:TAURI_SIGNING_PRIVATE_KEY) {
+            npm run build:desktop:windows:release
+          } else {
+            npm run build:desktop:windows
+          }
       - name: Record checked-out commit SHA
         id: checkout-sha
         if: inputs.command == 'desktop' || (inputs.command == 'ci' && inputs.platform != 'macos')
@@ -75,6 +111,12 @@ jobs:
         run: |
           mkdir -p artifacts/macos
           ditto -c -k --sequesterRsrc --keepParent src-tauri/target/release/bundle/macos/Coplayer.app artifacts/macos/Coplayer-macOS-ARM64.zip
+          if [ -f src-tauri/target/release/bundle/macos/Coplayer.app.tar.gz ]; then
+            cp src-tauri/target/release/bundle/macos/Coplayer.app.tar.gz artifacts/macos/Coplayer-macOS-ARM64.app.tar.gz
+          fi
+          if [ -f src-tauri/target/release/bundle/macos/Coplayer.app.tar.gz.sig ]; then
+            cp src-tauri/target/release/bundle/macos/Coplayer.app.tar.gz.sig artifacts/macos/Coplayer-macOS-ARM64.app.tar.gz.sig
+          fi
       - uses: actions/upload-artifact@v4
         if: inputs.platform == 'macos' && inputs.command == 'desktop'
         with:
@@ -109,6 +151,10 @@ jobs:
           $installer = Get-ChildItem -Path src-tauri/target/release/bundle/nsis -Filter *.exe | Select-Object -First 1
           if (-not $installer) { throw "NSIS installer not found." }
           Copy-Item $installer.FullName artifacts/windows/Coplayer-Windows-x86_64-setup.exe
+          $signature = "$($installer.FullName).sig"
+          if (Test-Path $signature) {
+            Copy-Item $signature artifacts/windows/Coplayer-Windows-x86_64-setup.exe.sig
+          }
           Copy-Item docs/windows-proof.md artifacts/windows/README.md
           Push-Location artifacts/windows
           $files = @("Coplayer-Windows-x86_64-setup.exe", "README.md")
@@ -131,6 +177,11 @@ jobs:
         run: |
           mkdir -p artifacts/linux
           tar -C artifacts/legion -czf artifacts/linux/Coplayer-Legion-x86_64.tar.gz .
+          cp artifacts/legion/Coplayer-Linux-x86_64.AppImage artifacts/linux/Coplayer-Linux-x86_64.AppImage
+          sig=$(ls src-tauri/target/release/bundle/appimage/*.AppImage.sig 2>/dev/null | head -n 1 || true)
+          if [ -n "$sig" ]; then
+            cp "$sig" artifacts/linux/Coplayer-Linux-x86_64.AppImage.sig
+          fi
           cd artifacts/linux
           sha256sum Coplayer-Legion-x86_64.tar.gz > Coplayer-Legion-x86_64.tar.gz.sha256
       - name: Checksum macOS release package

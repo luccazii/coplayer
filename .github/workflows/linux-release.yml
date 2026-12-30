@@ -21,6 +21,7 @@ jobs:
     permissions:
       contents: write
     uses: ./.github/workflows/desktop-release.yml
+    secrets: inherit
     with:
       platform: linux
       tag: ${{ inputs.tag }}

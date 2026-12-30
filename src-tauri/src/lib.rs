@@ -20,6 +20,7 @@ mod memory;
 mod platform;
 mod provider;
 mod storage;
+mod updater;
 use tauri::Manager;
 
 pub fn run() {
@@ -29,9 +30,11 @@ pub fn run() {
     }
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(platform::PlatformState::default())
         .manage(provider::ProviderState::default())
         .manage(knowledge::auth::KnowledgeAuthState::default())
+        .manage(updater::UpdaterState::default())
         .setup(|app| {
             let root = app.path().app_local_data_dir()?.join("data-v1");
             app.manage(storage::StorageState(std::sync::Mutex::new(
@@ -43,6 +46,7 @@ pub fn run() {
 
             platform::setup(app.handle())?;
             provider::runtime::spawn_auto_start(app.handle().clone());
+            updater::spawn_auto_check(app.handle().clone());
 
             Ok(())
         })
@@ -149,6 +153,10 @@ pub fn run() {
             provider::analysis::provider_analyze,
             provider::analysis::provider_cancel,
             provider::runtime::provider_stop,
+            updater::updater_status,
+            updater::updater_set_preferences,
+            updater::updater_check,
+            updater::updater_install,
         ])
         .build(tauri::generate_context!())
         .expect("failed to build Coplayer")
