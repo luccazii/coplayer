@@ -404,6 +404,8 @@ COPLAYER_POE2_CASES="$PWD/../coplayer-content-host/importer/data/eval/poe2.pilot
 ### 0.4 · Linux compact overlay integration
 
 - The [Linux overlay plan](linux-overlay-plan.md) adapts the isolated XComposite capture, X11 window enumeration and focus confirmation from [PR #3](https://github.com/luccazii/coplayer/pull/3) to the current compact overlay and chat-scoped capture. The Desktop Mode launcher uses X11/XWayland when available. The panel and icon share the current app surfaces, and display capture is outside this adapter's window-only capability.
+- [PR #78](https://github.com/luccazii/coplayer/pull/78) supplies the native overlay surface in its window URL. Vue selects the backdrop at first render while app metadata and locale load independently. Frontend build, lint, 72 overlay tests, Rust checks, the macOS bundle verification and the [Linux package suite](https://github.com/luccazii/coplayer/actions/runs/52744777351) passed.
+- The packaged Linux commit `b5e27b3` passed a native X11 smoke test with Xvfb, Openbox, xcompmgr and a redirected synthetic game window. All 112,144 blue pixels sampled inside that window remained visible with the focused Coplayer overlay above it. The panel shortcut and Escape switched focus, and the capture shortcut stored a 520 × 368 PNG on the test chat draft without sending a message. Package checksums passed. [AppImage and launcher](https://github.com/luccazii/coplayer/actions/runs/52744777351/artifacts/18238387272)
 - The [Legion guide](legion-proof.md) records the Desktop Mode procedure for a Victoria 3 window. Device acceptance remains pending for visibility over the game, keyboard focus, focus return and clean capture. Gaming Mode remains a separate evaluation.
 
 ### Aceite 0.3 e avanço macOS — 2026-11-07
