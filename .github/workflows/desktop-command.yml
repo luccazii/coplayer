@@ -53,6 +53,7 @@ jobs:
       - run: npm ci
       - name: Sync release version from tag
         if: inputs.command == 'release' && inputs.release_tag != ''
+        shell: bash
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: node scripts/sync-release-version.mjs "$RELEASE_TAG"
