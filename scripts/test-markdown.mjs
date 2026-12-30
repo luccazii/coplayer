@@ -146,3 +146,32 @@ test("parses collapsible details/summary blocks and inline br safely", () => {
   assert.equal(blocks[1].open, true);
   assert.equal(blocks[1].blocks[0]?.type, "list");
 });
+
+test("handles streaming partial details and summary tags without leaking unfinished markup", () => {
+  const beforeBracket = parseMarkdown("Priorize 2 minas de ferro.\n\n<det");
+  assert.equal(beforeBracket.length, 1);
+  assert.equal(beforeBracket[0].type, "paragraph");
+  assert.equal(plainTextFromInlines(beforeBracket[0].children), "Priorize 2 minas de ferro.");
+
+  const openingSummary = parseMarkdown("Priorize 2 minas de ferro.\n\n<details>\n<sum");
+  assert.equal(openingSummary.length, 2);
+  assert.equal(openingSummary[1].type, "details");
+  assert.equal(openingSummary[1].open, false);
+  assert.equal(plainTextFromInlines(openingSummary[1].summary), "Detalhes");
+  assert.equal(openingSummary[1].blocks.length, 0);
+
+  const partialCloseSummary = parseMarkdown(
+    "Priorize 2 minas de ferro.\n\n<details>\n<summary>Contexto e contas</summ",
+  );
+  assert.equal(partialCloseSummary[1].type, "details");
+  assert.equal(plainTextFromInlines(partialCloseSummary[1].summary), "Contexto e contas");
+  assert.equal(partialCloseSummary[1].blocks.length, 0);
+
+  const partialCloseDetails = parseMarkdown(
+    "Priorize 2 minas de ferro.\n\n<details>\n<summary>Contexto e contas</summary>\n\n- Ferro +28%\n</det",
+  );
+  assert.equal(partialCloseDetails[1].type, "details");
+  assert.equal(partialCloseDetails[1].open, false);
+  assert.equal(partialCloseDetails[1].blocks.length, 1);
+  assert.equal(partialCloseDetails[1].blocks[0].type, "list");
+});

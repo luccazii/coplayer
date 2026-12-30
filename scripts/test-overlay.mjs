@@ -2565,3 +2565,48 @@ test("always_latest online games like PoE2 omit the version field and always sub
   assert.equal(created.game.gameId, "poe2");
   assert.equal(created.gameVersion, "latest");
 });
+
+test("response card renders collapsible context blocks closed by default and preserves user expansion across streaming updates", async (t) => {
+  let analysis = {
+    status: "running",
+    model: "gpt-5.2",
+    text: [
+      "Priorize **2 minas de ferro** em Minas Gerais antes de expandir ferramentas.",
+      "",
+      "<details>",
+      "<summary>Contexto e trade-offs</summary>",
+      "",
+      "- Ferro está +28% acima do preço base.",
+    ].join("\n"),
+  };
+  const ui = await overlay(t, {
+    campaign_workspace: () => workspace("a", "", analysis),
+    provider_status: () => connected,
+    chat_analysis_status: () => analysis,
+  });
+
+  const disclosure = ui.get(".response-card details.md-details");
+  assert.equal(disclosure.open, false);
+  assert.equal(
+    disclosure.querySelector(".md-details-label").textContent.trim(),
+    "Contexto e trade-offs",
+  );
+  assert.match(ui.get(".response-card .md-paragraph").textContent, /2 minas de ferro/);
+
+  await ui.click(".response-card summary.md-details-summary");
+  assert.equal(disclosure.open, true);
+
+  analysis = {
+    ...analysis,
+    status: "completed",
+    text: `${analysis.text}\n- Expandir ferramentas antes agravaria o déficit.\n</details>`,
+  };
+  await ui.tick();
+  for (let step = 0; step < 30 && ui.frames.size > 0; step += 1) {
+    await ui.stepFrame(100);
+  }
+
+  const updatedDisclosure = ui.get(".response-card details.md-details");
+  assert.equal(updatedDisclosure.open, true);
+  assert.equal(updatedDisclosure.querySelectorAll(".md-details-body li").length, 2);
+});
