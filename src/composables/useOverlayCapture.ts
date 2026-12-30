@@ -50,7 +50,9 @@ export function useOverlayCapture(
   const captureStatusLabel = computed(() => {
     if (capturing.value) return t("overlay.capture.mcpCapturing");
 
-    if (props.info?.platform === "linux") return t("overlay.capture.linuxPending");
+    if (props.info?.platform === "linux" && !platform.value?.permissionGranted) {
+      return t("overlay.capture.linuxUnavailable");
+    }
 
     if (!platform.value?.supported) return t("overlay.capture.selectWindow");
 
@@ -63,9 +65,13 @@ export function useOverlayCapture(
     return t("overlay.capture.selectWindow");
   });
 
-  const captureShortcutLabel = computed(
-    () => platform.value?.captureShortcut ?? (props.info?.platform === "windows" ? "Ctrl+Shift+9" : "⌘⇧9"),
-  );
+  const captureShortcutLabel = computed(() => {
+    if (platform.value?.captureShortcut) return platform.value.captureShortcut;
+
+    if (props.info?.platform === "linux" || props.info?.platform === "windows") return "Ctrl+Shift+9";
+
+    return "⌘⇧9";
+  });
 
   const cameraTooltip = computed(() => {
     if (!props.desktop || !platform.value?.supported) {

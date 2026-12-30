@@ -46,7 +46,8 @@ function workspace(id = "a", draft = "", analysis = null) {
 }
 
 async function overlay(t, handlers = {}, listen = async () => () => {}, options = {}) {
-  const { window } = new JSDOM('<div id="app"></div>', { runScripts: "outside-only", url: "http://localhost" });
+  const url = new URL(options.path ?? "/", "http://localhost").href;
+  const { window } = new JSDOM('<div id="app"></div>', { runScripts: "outside-only", url });
   const { document } = window;
   const timers = new Map();
   let timerId = 0;
@@ -102,6 +103,7 @@ async function overlay(t, handlers = {}, listen = async () => () => {}, options 
     ...handlers,
   };
   window.ipc = {
+    isTauri: () => true,
     getCurrentWebviewWindow: () => ({ listen }),
     async invoke(name, args) {
       calls.push(name);
@@ -109,7 +111,8 @@ async function overlay(t, handlers = {}, listen = async () => () => {}, options 
       return commands[name](args);
     },
   };
-  const mount = window.eval(code + "\nOverlay.mount");
+  const entry = options.appRoot ? "Overlay.mountApp" : "Overlay.mount";
+  const mount = window.eval(code + "\n" + entry);
   let stop = mount(options.info);
   function unmount() {
     stop?.();
@@ -188,6 +191,28 @@ function contextmenu(node, init) {
 
   return event;
 }
+
+for (const [path, transparent] of [["/?surface=overlay", true], ["/", false]]) {
+  test(`desktop backdrop follows its native surface while IPC is pending at ${path}`, async (t) => {
+    const info = Promise.withResolvers();
+    const locale = Promise.withResolvers();
+    const ui = await overlay(t, {
+      get_app_info: () => info.promise,
+      app_get_locale: () => locale.promise,
+    }, undefined, { appRoot: true, path, collapsed: true });
+
+    const root = ui.get("html");
+    assert.equal(root.classList.contains("native-overlay"), transparent);
+    assert.ok(ui.calls.includes("get_app_info"));
+
+    info.resolve({ platform: "linux", overlayTransparent: !transparent });
+    locale.resolve("pt-BR");
+    await flush();
+
+    assert.equal(root.classList.contains("native-overlay"), transparent);
+  });
+}
+
 test("creation waits for the original chat revision and restores its text on return", async (t) => {
   const save = Promise.withResolvers();
   let payload;
@@ -788,6 +813,23 @@ test("capture settings preserve window identity and refresh the display warning"
   await ui.click(".mode-btn:last-child");
   assert.equal(mode, "display");
   assert.match(ui.get(".privacy-warning").textContent, /Monitor inteiro/);
+});
+
+test("Linux capture settings expose game windows without offering display capture", async (t) => {
+  const window = { id: 4, pid: 9, appName: "victoria3", title: "Victoria 3", width: 960, height: 540 };
+  let selected;
+  const ui = await overlay(t, {
+    platform_status: () => ({ supported: true, permissionGranted: true, captureMode: "window" }),
+    platform_list_windows: () => [window],
+    platform_select_window(args) { selected = args; },
+  }, undefined, { info: { platform: "linux" } });
+
+  await ui.click('[aria-label="Configurações do overlay"]');
+  await changeSelection(ui, "#ov-capture-target", "4:9");
+
+  assert.deepEqual({ ...selected }, { windowId: 4, pid: 9 });
+  assert.equal(ui.get("#settings-capture-title").closest("section").querySelector(".mode-fieldset"), null);
+  assert.match(ui.get(".shortcuts-line").textContent, /Ctrl\+Shift\+9/);
 });
 
 test("capture shortcut can be recorded, cancelled, validated, saved and restored", async (t) => {

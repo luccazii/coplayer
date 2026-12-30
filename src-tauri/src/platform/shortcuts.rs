@@ -10,7 +10,7 @@ pub(super) fn panel_shortcut_label() -> &'static str {
     crate::i18n::pick("⌘⇧Space", "⌘⇧Espaço")
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(super) fn panel_shortcut_label() -> &'static str {
     crate::i18n::pick("Ctrl+Shift+Space", "Ctrl+Shift+Espaço")
 }
@@ -20,7 +20,7 @@ fn default_modifiers() -> Modifiers {
     {
         Modifiers::SUPER | Modifiers::SHIFT
     }
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
     {
         Modifiers::CONTROL | Modifiers::SHIFT
     }
@@ -154,6 +154,18 @@ pub(super) fn set_capture_shortcut(
     app: &AppHandle,
     requested: Option<String>,
 ) -> Result<String, String> {
+    #[cfg(target_os = "linux")]
+    if app
+        .try_state::<tauri_plugin_global_shortcut::GlobalShortcut<tauri::Wry>>()
+        .is_none()
+    {
+        return Err(crate::i18n::pick(
+            "Global shortcuts are unavailable in this session.",
+            "Atalhos globais indisponíveis nesta sessão.",
+        )
+        .into());
+    }
+
     let default_capture = default_capture_shortcut();
     let shortcut = match requested.as_deref() {
         None => default_capture,
@@ -321,6 +333,14 @@ fn primary_modifier_hint() -> &'static str {
     )
 }
 
+#[cfg(target_os = "linux")]
+fn primary_modifier_hint() -> &'static str {
+    crate::i18n::pick(
+        "Use Ctrl, Alt, or Super together with a key to capture.",
+        "Use Ctrl, Alt ou Super junto com uma tecla para capturar.",
+    )
+}
+
 fn format_shortcut(shortcut: Shortcut) -> String {
     let mut label = String::new();
 
@@ -338,7 +358,7 @@ fn format_shortcut(shortcut: Shortcut) -> String {
         }
     }
 
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
     {
         let mut parts: Vec<&str> = Vec::new();
         if shortcut.mods.contains(Modifiers::CONTROL) {
@@ -351,7 +371,11 @@ fn format_shortcut(shortcut: Shortcut) -> String {
             parts.push("Shift");
         }
         if shortcut.mods.contains(Modifiers::SUPER) {
-            parts.push("Win");
+            parts.push(if cfg!(target_os = "linux") {
+                "Super"
+            } else {
+                "Win"
+            });
         }
         if !parts.is_empty() {
             label.push_str(&parts.join("+"));
@@ -444,14 +468,14 @@ mod tests {
         let default_label = format_shortcut(default_capture_shortcut());
         #[cfg(target_os = "macos")]
         assert_eq!(default_label, "⌘⇧9");
-        #[cfg(target_os = "windows")]
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
         assert_eq!(default_label, "Ctrl+Shift+9");
 
         let custom = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::F9);
         let custom_label = format_shortcut(custom);
         #[cfg(target_os = "macos")]
         assert_eq!(custom_label, "⌃⌥F9");
-        #[cfg(target_os = "windows")]
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
         assert_eq!(custom_label, "Ctrl+Alt+F9");
     }
 

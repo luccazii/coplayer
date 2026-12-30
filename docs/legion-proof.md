@@ -1,6 +1,27 @@
 # Prova Legion Go S — subfase 0.4
 
-Alvo confirmado pelo jogador: Legion Go S com SteamOS. Esta etapa prepara um **pacote experimental Linux x86_64**. Captura, overlay/ícone flutuante e retorno de foco ainda não estão implementados no Linux. O pacote permite começar pela janela Tauri, comunicação com Rust, entrada de texto, anexos importados e runtime de assinatura; nenhum desses resultados isolados conclui T05.
+## Desktop Mode overlay test package
+
+The integration artifact is an experimental Linux x86_64 package for Legion Go S with SteamOS. The launcher selects X11 when the session exposes XWayland. The overlay uses the current compact panel, floating icon and campaign draft. Device acceptance for Victoria 3 and the work for Gaming Mode are tracked separately.
+
+1. Quit any earlier Coplayer instance. Extract the test artifact into its own folder and run the following commands from that folder in **Desktop Mode**.
+
+   ```sh
+   sha256sum -c SHA256SUMS
+   chmod +x Coplayer-Linux-x86_64.AppImage start-coplayer.sh
+   ./start-coplayer.sh
+   ```
+
+2. Open Victoria 3 in windowed mode with an unpaused test save. In Coplayer, select the Victoria 3 campaign and check the selected window in **Configurações → Captura e overlay**. Use **Atualizar janelas** and select Victoria 3 manually if needed. Dismiss the panel to switch back to the game.
+3. With the game focused, press **Ctrl+Shift+Space**. Check that the compact panel appears above the visible map. Type in the composer, use **F1** and **F2**, then press **Esc** until the panel dismisses. Confirm that input returns to Victoria 3 and that the in-game date continues advancing.
+4. Open the panel again and use the camera, then try **Ctrl+Shift+9** from the game. Check that both images are fresh, show only the selected game and are attached to the current draft. Inspect, remove or send them from chat. Capturing requires a game window and leaves sending up to the player.
+5. Record SteamOS version, package commit, game window mode, display scale and the result of each capability. If the app starts as a regular window or capture is unavailable, include the message in **Captura e overlay** and how the launcher was started. Keep personal campaign images in local storage.
+
+The [integration plan](linux-overlay-plan.md) records the full acceptance checklist.
+
+## Historical Linux launch proof
+
+The initial experimental package supported the standalone app, Rust IPC, text entry, imported attachments and the bundled subscription runtime. Its release predates native Linux overlay and game-window capture.
 
 Pacote disponível: [v0.1.0-legion.1](https://github.com/luccazii/coplayer/releases/tag/v0.1.0-legion.1), com [download completo](https://github.com/luccazii/coplayer/releases/download/v0.1.0-legion.1/Coplayer-Legion-x86_64.tar.gz). Build Linux/macOS e 20 testes aprovados; funcionamento no aparelho permanece pendente.
 

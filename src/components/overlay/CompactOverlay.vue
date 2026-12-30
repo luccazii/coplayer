@@ -542,7 +542,6 @@ onUnmounted(() => {
 <template>
   <div
     class="overlay-stage"
-    :class="{ 'opaque-stage': !info?.overlayTransparent }"
     @click="onBackdropClick"
   >
     <template v-if="showOverlayChrome">
@@ -737,13 +736,6 @@ onUnmounted(() => {
   user-select: none;
   color: #f1f5f7;
 }
-.overlay-stage.opaque-stage {
-  background:
-    radial-gradient(circle at 20% 25%, rgba(28, 56, 74, 0.35), transparent 52%),
-    radial-gradient(circle at 80% 70%, rgba(20, 44, 54, 0.38), transparent 55%),
-    #0b1114;
-}
-
 /* Bottom Floating Chat Dock (PR #23) */
 .bottom-dock {
   position: fixed;
