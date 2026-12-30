@@ -1184,3 +1184,188 @@ async fn google_protocol_sends_include_thoughts_and_parses_thought_and_finish_ch
     assert_eq!(analysis.reasoning, "Resumo do pensamento.");
     assert_eq!(analysis.text, "Resposta via protocolo Google.");
 }
+
+#[tokio::test]
+async fn hidden_planning_stream_uses_only_selected_images_across_protocols() {
+    use crate::provider::planning::PlannerInput;
+    use OpenCodeProtocol::*;
+
+    let dir = TempDir::new("planner");
+    let (request, _, bytes) = sample_request(&dir);
+    let image = &request.current.attachments[0];
+    let plan = r#"{"labels":["Essência"]}"#;
+    for (protocol, image_pointer, delta, finish) in [
+        (
+            ChatCompletions,
+            "/messages/1/content/1/image_url/url",
+            json!({"choices":[{"delta":{"content":plan}}]}),
+            "[DONE]",
+        ),
+        (
+            Anthropic,
+            "/messages/0/content/1/source/data",
+            json!({"type":"content_block_delta","delta":{"type":"text_delta","text":plan}}),
+            r#"{"type":"message_stop"}"#,
+        ),
+        (
+            Responses,
+            "/input/0/content/1/image_url",
+            json!({"type":"response.output_text.delta","delta":plan}),
+            r#"{"type":"response.completed"}"#,
+        ),
+        (
+            Google,
+            "/contents/0/parts/1/inlineData/data",
+            json!({"candidates":[{"content":{"parts":[{"thought":true,"text":"ignore"},{"text":plan}]}}]}),
+            r#"{"candidates":[{"finishReason":"STOP"}]}"#,
+        ),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let model = OpenCodeModelSpec {
+            id: "vision".into(),
+            name: "Vision".into(),
+            protocol,
+            endpoint_url: format!("http://{}", listener.local_addr().unwrap()),
+            context_limit: None,
+            output_limit: None,
+        };
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (headers, body) = read_http_request(&mut socket).await;
+            let stream = format!("data: {delta}\r\n\r\ndata: {finish}\n\n");
+            let reply = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n{stream}",
+                stream.len()
+            );
+            socket.write_all(reply.as_bytes()).await.unwrap();
+
+            (headers, serde_json::from_str::<Value>(&body).unwrap())
+        });
+        let input = PlannerInput {
+            instructions: "planner only".into(),
+            text: "escolha".into(),
+            images: vec![(image.path.clone(), image.mime.clone())],
+            schema: json!({}),
+        };
+        let output = super::client::planner::infer(
+            &reqwest::Client::new(),
+            &model,
+            "test-only",
+            "chat",
+            input,
+        )
+        .await;
+        let (headers, body) = server.await.unwrap();
+
+        assert_eq!(output.as_deref(), Some(plan));
+        assert!(
+            headers
+                .to_lowercase()
+                .contains("x-opencode-session: ses_chat")
+        );
+        assert!(
+            body.pointer(image_pointer)
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .ends_with(&STANDARD.encode(&bytes))
+        );
+        assert!(!body.to_string().contains(image.path.to_str().unwrap()));
+        assert!(body.get("tools").is_none());
+    }
+}
+
+#[tokio::test]
+async fn contextual_routing_prefers_current_images_and_keeps_the_plan_private() {
+    use crate::knowledge::{KnowledgeSettings, RetrievalPlan};
+    use crate::provider::planning::prepare_enabled as prepare;
+    let dir = TempDir::new("planner-routing");
+    let (mut request, _, _) = sample_request(&dir);
+    request.current.text = "Em qual dessas opções devo focar?".into();
+    request.configuration.game_version = "1.0.1.2.2".into();
+    request.configuration.active_dlcs.clear();
+    request.history[0].configuration = request.configuration.clone();
+    let state = ProviderState::default();
+    state.inner.lock().await.status.analysis = Some(Analysis {
+        status: "starting".into(),
+        request_id: "msg-2".into(),
+        structured: true,
+        ..Analysis::default()
+    });
+    let plan = RetrievalPlan {
+        campaign_id: request.campaign_id.clone(),
+        game_id: Some("poe2".into()),
+        game_version: request.configuration.game_version.clone(),
+        player_text: request.current.text.clone(),
+        settings: KnowledgeSettings {
+            enabled: true,
+            api_url: "http://127.0.0.1:8000".into(),
+        },
+        active_dlcs: vec![],
+        no_dlcs_confirmed: true,
+        expected_snapshot_id: None,
+        planning_us: None,
+        planned: None,
+    };
+    let mut job = AnalysisJob {
+        request_id: "msg-2".into(),
+        input: AnalysisInput::Structured {
+            request: Box::new(request),
+            output_schema: structured_analysis_schema(),
+            image_count: 2,
+        },
+        instructions: String::new(),
+        retrieval: Some(plan),
+        on_retrieval: None,
+        completion: None,
+    };
+    prepare(&state, 0, &mut job, async |input| {
+        assert_eq!(input.images.len(), 1);
+        assert!(input.images[0].0.ends_with("cur.png"));
+        assert!(!input.text.contains("Resumo anterior"));
+        Some(
+            json!({"intent":"recommend","screen":"atlas","source":"current_image","missing":"goal",
+            "topics":[3,4,5,6,7,8,9,10],"comparison_groups":[[0],[1],[2],[3],[4],[5],[6],[7]]})
+            .to_string(),
+        )
+    })
+    .await;
+    assert!(job.retrieval.as_ref().unwrap().planned.is_some());
+    assert!(
+        state
+            .inner
+            .lock()
+            .await
+            .status
+            .analysis
+            .as_ref()
+            .unwrap()
+            .text
+            .is_empty()
+    );
+
+    let retrieval = job.retrieval.as_mut().unwrap();
+    retrieval.planned = None;
+    retrieval.settings.enabled = false;
+    prepare(&state, 0, &mut job, async |_| panic!("disabled KB")).await;
+
+    let retrieval = job.retrieval.as_mut().unwrap();
+    retrieval.settings.enabled = true;
+    retrieval.player_text = "Como funciona Greater Essence of Electricity?".into();
+    prepare(&state, 0, &mut job, async |_| panic!("direct query")).await;
+
+    let AnalysisInput::Structured { request, .. } = &mut job.input else {
+        unreachable!()
+    };
+    request.current.attachments.clear();
+    request.current.text = "E se eu quiser vender?".into();
+    job.retrieval.as_mut().unwrap().player_text = request.current.text.clone();
+    prepare(&state, 0, &mut job, async |input| {
+        assert!(input.text.contains("Resumo anterior"));
+        assert!(input.images[0].0.ends_with("hist.png"));
+        Some("invalid".into())
+    })
+    .await;
+    assert!(job.retrieval.unwrap().planned.is_none());
+    assert!(job.instructions.contains("visible facts"));
+}

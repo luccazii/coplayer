@@ -24,6 +24,7 @@ pub struct Rpc {
     child: Mutex<Child>,
     pending: Mutex<HashMap<u64, oneshot::Sender<Reply>>>,
     sequence: AtomicU64,
+    pub(super) planner_events: tokio::sync::broadcast::Sender<Value>,
 }
 
 impl Rpc {
@@ -98,6 +99,7 @@ impl Rpc {
             child: Mutex::new(child),
             pending: Mutex::new(HashMap::new()),
             sequence: AtomicU64::new(1),
+            planner_events: tokio::sync::broadcast::channel(12).0,
         });
 
         let weak = Arc::downgrade(&rpc);
@@ -136,8 +138,19 @@ impl Rpc {
                         };
                         let _ = sender.send(result);
                     }
-                } else if events.send(message).await.is_err() {
-                    break;
+                } else {
+                    if rpc.planner_events.receiver_count() > 0
+                        && matches!(
+                            message["method"].as_str(),
+                            Some("item/completed" | "turn/completed" | "error")
+                        )
+                    {
+                        let _ = rpc.planner_events.send(message.clone());
+                    }
+
+                    if events.send(message).await.is_err() {
+                        break;
+                    }
                 }
             }
 

@@ -2,7 +2,7 @@
 
 [Coordination and acceptance](https://github.com/luccazii/coplayer-content-host/blob/HEAD/docs-ai/09-contextual-retrieval.md) · [Content Host](https://github.com/luccazii/coplayer-content-host/blob/HEAD/docs-ai/09-content-host.md)
 
-Status — C0 diagnostics and C1 discovery implemented. Native provider measurements remain pending. C denotes Coplayer and H denotes Content Host. Contract dependencies allow work against agreed fixtures before implementation is complete. Record evidence next to each completed task.
+Status — C0 diagnostics, C1 discovery and C2 planning implemented for isolated testing. Native provider measurements remain pending. C denotes Coplayer and H denotes Content Host. Contract dependencies allow work against agreed fixtures before implementation is complete. Record evidence next to each completed task.
 
 Keep campaign state local. Use the submitted screenshot and the question “Em qual dessas opções devo focar?” as the Atlas pilot. Complete milestone A before live integration in C3 and milestone B before accepting C4. Enable the pilot only after the compatible H5 release.
 
@@ -70,9 +70,15 @@ Requires — [C1](#c1), [H2](https://github.com/luccazii/coplayer-content-host/b
 
 Deliverable — Validated plans for open questions
 
-- [ ] Route explicit, unambiguous questions directly to existing retrieval. For an open decision or unresolved reference, use the configured image-capable provider with the already submitted context to produce a structured plan containing intent, screen, candidate labels, source references, comparison groups and missing inputs. Use relevant same-chat history for follow-ups and distinguish historical observations from current ones. Prefer the current capture. Preserve text-only operation when vision is unavailable.
-- [ ] Validate the plan in Rust. The application owns game, patch, DLCs, credentials and endpoints. Allow only bounded game concepts from the approved vocabulary or validated game UI fields. Reject arbitrary text, embedded instructions, personal identifiers and unsupported conditions. Never forward screenshots, raw prompts, chat history, campaign state or build details to the host. If no safe concept survives, ask for the missing context or answer from visible evidence.
-- [ ] Select fast locally when the subject is clear. Reuse confirmed same-chat context unless superseded by a new capture. Otherwise request a compact structured plan without prose. Group the eight Atlas options together. Skip planning when retrieval is disabled.
+- [x] Route explicit, unambiguous questions directly to existing retrieval. For an open decision or unresolved reference, use the configured image-capable provider with the already submitted context to produce a structured plan containing intent, screen, candidate labels, source references, comparison groups and missing inputs. Use relevant same-chat history for follow-ups and distinguish historical observations from current ones. Prefer the current capture. Preserve text-only operation when vision is unavailable.
+- [x] Validate the plan in Rust. The application owns game, patch, DLCs, credentials and endpoints. Allow only bounded game concepts from the approved vocabulary or validated game UI fields. Reject arbitrary text, embedded instructions, personal identifiers and unsupported conditions. Never forward screenshots, raw prompts, chat history, campaign state or build details to the host. If no safe concept survives, ask for the missing context or answer from visible evidence.
+- [x] Select fast locally when the subject is clear. Reuse confirmed same-chat context unless superseded by a new capture. Otherwise request a compact structured plan without prose. Group the eight Atlas options together. Skip planning when retrieval is disabled.
+
+For isolated testing, set `COPLAYER_POE2_PLANNER=1` before starting the desktop with knowledge enabled and a compatible PoE2 patch and host. Leave it unset for normal use until H5. The pilot covers Atlas and Essences. A direct named lookup skips inference. A new image overrides history. A text follow-up can reuse the last exchange from this chat with matching version and DLCs. Without a relevant source the existing text route remains available.
+
+The [planner](../src-tauri/src/provider/planning.rs) uses a private Codex turn or the configured OpenCode transport. It waits up to four seconds for a plan. [Rust validation](../src-tauri/src/knowledge/planner.rs) maps IDs to reviewed names and checks group indices before sending the H2 request. Timeout or invalid output leaves text retrieval available. The shared deadline belongs to C3. Use `COPLAYER_TRACE_LOOKUPS=1` to inspect routing and planning time.
+
+Synthetic provider tests exercise Codex event isolation and four OpenCode protocols. The isolated HTTP replay checks the 33-topic catalog against H2 and attaches eight Atlas notes from a synthetic selection, then revalidates via 304. Live screenshot recognition and response latency remain unmeasured.
 
 ## C3
 

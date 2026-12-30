@@ -3,6 +3,7 @@ pub(crate) mod auth;
 pub(crate) mod client;
 mod diagnostics;
 pub(crate) mod games;
+pub(crate) mod planner;
 
 #[cfg(all(not(test), target_os = "macos"))]
 use std::process::Command;
@@ -99,6 +100,8 @@ pub struct ConnectionTestResult {
 pub struct RetrievalPlan {
     pub campaign_id: String,
     pub expected_snapshot_id: Option<i64>,
+    pub(crate) planning_us: Option<u128>,
+    pub(crate) planned: Option<planner::ValidatedPlan>,
     pub game_id: Option<String>,
     pub game_version: String,
     pub active_dlcs: Vec<String>,

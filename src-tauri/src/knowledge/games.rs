@@ -5,6 +5,8 @@ use serde::Serialize;
 pub(super) mod poe2;
 
 pub(crate) use poe2::list_local_versions as poe2_list_local_versions;
+pub(crate) use poe2::lookup_terms as poe2_lookup_terms;
+pub(crate) use poe2::mentions_poe1;
 pub(crate) use poe2::patch_supported as poe2_patch_supported;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

@@ -3,6 +3,7 @@ pub(crate) mod auth;
 mod events;
 pub(crate) mod images;
 pub(crate) mod opencode;
+mod planning;
 mod protocol;
 mod rpc;
 pub(crate) mod runtime;
