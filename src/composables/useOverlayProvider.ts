@@ -1,11 +1,12 @@
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { computed, onUnmounted, ref, type Ref } from "vue";
+import { computed, onUnmounted, ref, watch, type Ref } from "vue";
 import { t } from "../i18n";
 import {
   campaignWorkspace,
   chatAnalysisStatus,
   type CampaignMemoryUpdatedEvent,
+  type ChatAnalysis,
   type Workspace,
 } from "../lib/campaigns";
 import { createOverlayRefresh } from "../lib/overlayRefresh";
@@ -21,6 +22,7 @@ import {
   type ProviderStatus,
 } from "../lib/provider";
 import { analysisActive } from "../lib/analysis";
+import { playResponseSound } from "../lib/sound";
 
 function defaultOpenCodeGo(): OpenCodeGoStatus {
   return {
@@ -46,6 +48,43 @@ export function useOverlayProvider(
   const model = ref("");
   const subscriptions: UnlistenFn[] = [];
   let disposed = false;
+  let trackedAnalysisId: string | null = null;
+  const notifiedAnalysisIds = new Set<string>();
+
+  function notifyAnalysisOutcome(messageId: string, status: ChatAnalysis["status"]) {
+    if (notifiedAnalysisIds.has(messageId)) return;
+
+    notifiedAnalysisIds.add(messageId);
+    if (trackedAnalysisId === messageId) trackedAnalysisId = null;
+
+    if (status === "completed") {
+      playResponseSound("success");
+      return;
+    }
+
+    if (status === "failed") {
+      playResponseSound("error");
+    }
+  }
+
+  watch(
+    () => workspace.value,
+    (current) => {
+      const active = current?.messages.find((item) => analysisActive(item.analysis));
+      if (active) {
+        trackedAnalysisId = active.id;
+        return;
+      }
+
+      if (!trackedAnalysisId || !current) return;
+
+      const finished = current.messages.find((item) => item.id === trackedAnalysisId);
+      if (!finished?.analysis || analysisActive(finished.analysis)) return;
+
+      notifyAnalysisOutcome(finished.id, finished.analysis.status);
+    },
+    { immediate: true },
+  );
 
   const activeModels = computed(() =>
     activeProvider.value === "opencode_go"
@@ -237,6 +276,7 @@ export function useOverlayProvider(
     message.analysis = analysis;
 
     if (!analysisActive(analysis)) {
+      notifyAnalysisOutcome(message.id, analysis.status);
       await refreshOriginatingCampaign(message.campaignId);
     }
   }
