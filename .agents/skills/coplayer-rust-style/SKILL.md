@@ -55,6 +55,41 @@ fn main() {
 
 Use guards for failures and early exits. Keep `if … else` for expressions or equivalent branches, `let … else` for patterns that exit on mismatch, and `match` for variants. Comment on reasons, invariants, and ordering constraints the code cannot convey. Let rustfmt and Clippy guide style.
 
+### Avoid nested `if` statements
+
+Keep the happy path flat instead of nesting `if` blocks. Reach for Rust's flat control-flow tools before indenting deeper:
+
+- Invert conditions into early-return guards (`return`, `continue`, `break`).
+- Use `let ... else` to unwrap `Option`, `Result`, or enum variants and exit on mismatch.
+- Propagate errors and absences with `?` or combine small steps with `Option`/`Result` combinators (`and_then`, `map`, `ok_or`).
+- Collapse related checks with Rust 2024 `if let` chains (`if cond && let Some(v) = opt`) or `match` on a tuple/enum instead of nested `if` / `if let`.
+
+```rust
+// Prefer flat guards over nested `if` blocks:
+fn resolve_model<'a>(session: &'a Session, requested: Option<&'a str>) -> Result<&'a str, &'static str> {
+    if !session.connected {
+        return Err("provider session is not connected");
+    }
+
+    let Some(model) = requested.filter(|value| !value.trim().is_empty()) else {
+        return Err("model is required");
+    };
+
+    Ok(model)
+}
+```
+
+### Split long functions
+
+When a function grows long or mixes distinct phases (validation, state lookup, transformation, persistence), extract each cohesive phase into a private helper function or method — even if it only has one caller. In Rust, private helpers are zero-cost abstractions that the compiler inlines freely, so extracting for clarity has no runtime penalty.
+
+Follow Rust-specific constraints when extracting:
+
+- Prefer a **free function** taking just the needed fields over a `&mut self` method when the caller needs disjoint field borrows (split borrows).
+- Borrow inputs (`&T`, `&str`, `&[T]`) or transfer ownership cleanly; reconsider an extraction that forces `.clone()` solely to satisfy the borrow checker.
+- Keep lock lifetimes explicit in the caller: never hide a `MutexGuard` inside a helper in a way that obscures when the lock is released or risks holding a synchronous lock across `.await`.
+- Keep tests readable too — extract shared fixture setup into small helpers rather than duplicating long setup blocks.
+
 ## Reviewing chat_send in subphase 1.3
 
 **Current flow.** Follow `commands.rs` → `provider/mod.rs` → `storage/messages.rs` and trace the path back to completion. Check cancellation too.
@@ -74,6 +109,6 @@ Use guards for failures and early exits. Keep `if … else` for expressions or e
 
 ## Verification
 
-Test the observable outcome that could regress. See `storage/tests.rs` for isolation, rollback, and recovery and `provider/protocol.rs` for late events. When changing cancellation, verify that a different ID cannot interrupt the analysis and that late completion cannot overwrite a terminal state. Distinguish proposed tests from those actually run. Follow AGENTS.md for builds, tests, and native inspection. Synthetic tests alone cannot establish subphase acceptance.
+Test the observable outcome that could regress. See `storage/tests.rs` for isolation, rollback, and recovery and `provider/protocol.rs` for late events. When changing cancellation, verify that a different ID cannot interrupt the analysis and that late completion cannot overwrite a terminal state. In diffs, verify that new or modified functions avoid nested `if` blocks and split long multi-phase bodies into cohesive helpers (`cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -W clippy::too_many_lines` can be used as a diagnostic check). Distinguish proposed tests from those actually run. Follow AGENTS.md for builds, tests, and native inspection. Synthetic tests alone cannot establish subphase acceptance.
 
 For guidance, see [Rust methods](https://doc.rust-lang.org/book/ch05-03-method-syntax.html), [recoverable errors](https://doc.rust-lang.org/book/ch09-02-recoverable-errors-with-result.html), [Tauri commands](https://v2.tauri.app/develop/calling-rust/), and [shared state](https://v2.tauri.app/develop/state-management/).
