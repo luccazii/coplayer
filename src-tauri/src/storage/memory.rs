@@ -979,7 +979,10 @@ impl Store {
                     }
 
                     let id = entity_id("item");
-                    let source_kind = proposal.kind.as_str();
+                    let source_kind = match proposal.kind {
+                        crate::memory::ProposalKind::Suggestion => "inference",
+                        other => other.as_str(),
+                    };
                     tx.execute(
                         "INSERT INTO campaign_items (
                             id, campaign_id, concept, canonical_key, label, value_type,
@@ -1023,7 +1026,10 @@ impl Store {
                     applied_count += 1;
                 } else {
                     let id = entity_id("item");
-                    let source_kind = proposal.kind.as_str();
+                    let source_kind = match proposal.kind {
+                        crate::memory::ProposalKind::Suggestion => "inference",
+                        other => other.as_str(),
+                    };
                     tx.execute(
                         "INSERT INTO campaign_items (
                             id, campaign_id, concept, canonical_key, label, value_type,
@@ -1088,13 +1094,29 @@ impl Store {
         })
     }
 
+    #[cfg_attr(not(test), expect(dead_code))]
     pub fn resolve_confirmation(
         &mut self,
         campaign_id: &str,
         confirmation_id: &str,
         confirm: bool,
     ) -> Result<Workspace, String> {
-        self.apply_confirmation(campaign_id, confirmation_id, confirm)?;
+        self.resolve_confirmation_with_value(campaign_id, confirmation_id, confirm, None)
+    }
+
+    pub fn resolve_confirmation_with_value(
+        &mut self,
+        campaign_id: &str,
+        confirmation_id: &str,
+        confirm: bool,
+        edited_value: Option<String>,
+    ) -> Result<Workspace, String> {
+        self.apply_confirmation_with_value(
+            campaign_id,
+            confirmation_id,
+            confirm,
+            edited_value.as_deref(),
+        )?;
 
         self.workspace()
     }
@@ -1104,6 +1126,16 @@ impl Store {
         campaign_id: &str,
         confirmation_id: &str,
         confirm: bool,
+    ) -> Result<i64, String> {
+        self.apply_confirmation_with_value(campaign_id, confirmation_id, confirm, None)
+    }
+
+    fn apply_confirmation_with_value(
+        &mut self,
+        campaign_id: &str,
+        confirmation_id: &str,
+        confirm: bool,
+        edited_value: Option<&str>,
     ) -> Result<i64, String> {
         let mut timestamp = now();
         let configuration = if confirm {
@@ -1237,6 +1269,17 @@ impl Store {
         }
 
         let next_status = if confirm { "confirmed" } else { "dismissed" };
+        let edited_trimmed = edited_value.map(str::trim).filter(|raw| !raw.is_empty());
+        let (final_value_type, final_value_json, was_edited) = if confirm
+            && configuration.is_none()
+            && let Some(raw) = edited_trimmed
+        {
+            let (next_type, next_json) = encode_edited_confirmation_value(&value_type, raw)?;
+            (next_type, next_json, true)
+        } else {
+            (value_type, value_json, false)
+        };
+
         tx.execute(
             "UPDATE campaign_pending_confirmations SET status=?1, resolved_at_ms=?2 WHERE id=?3",
             params![next_status, timestamp, confirmation_id],
@@ -1258,6 +1301,11 @@ impl Store {
                     .optional()
                     .map_err(failure)?;
                 let new_id = entity_id("obs");
+                let obs_source_kind = if was_edited {
+                    "correction"
+                } else {
+                    "statement"
+                };
                 tx.execute(
                     "INSERT INTO campaign_observations (
                         id, campaign_id, indicator_key, label, value_type, value_json,
@@ -1265,15 +1313,16 @@ impl Store {
                         origin_message_id, configuration_id, observed_at_ms,
                         observed_in_game_date, status, replaced_by_id, replaces_id,
                         needs_reevaluation, created_at_ms
-                    ) VALUES (?1,?2,?3,?4,?5,?6,?7,'statement',?8,?9,?10,?11,?12,?13,?14,'current',NULL,?15,0,?16)",
+                    ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,'current',NULL,?16,0,?17)",
                     params![
                         new_id,
                         campaign_id,
                         canonical_key,
                         label,
-                        value_type,
-                        value_json,
+                        final_value_type,
+                        final_value_json,
                         unit,
+                        obs_source_kind,
                         evidence_source,
                         evidence_id,
                         chat_id,
@@ -1320,8 +1369,8 @@ impl Store {
                         concept,
                         canonical_key,
                         label,
-                        value_type,
-                        value_json,
+                        final_value_type,
+                        final_value_json,
                         unit,
                         target_metric,
                         target_deadline,
@@ -1353,6 +1402,37 @@ impl Store {
         tx.commit().map_err(failure)?;
 
         Ok(rev + 1)
+    }
+
+    /// Dismiss or mark an active `open_question` in campaign memory as resolved.
+    pub fn resolve_open_question(
+        &mut self,
+        campaign_id: &str,
+        question_id: &str,
+    ) -> Result<Workspace, String> {
+        let timestamp = now();
+        let tx = self.connection.transaction().map_err(failure)?;
+        let updated = tx
+            .execute(
+                "UPDATE campaign_items SET status='superseded'
+                 WHERE id=?1 AND campaign_id=?2 AND concept='open_question' AND status='active'",
+                params![question_id, campaign_id],
+            )
+            .map_err(failure)?;
+
+        if updated == 0 {
+            return Err(crate::i18n::pick(
+                "Open question is no longer active in this campaign.",
+                "A dúvida pendente não está mais ativa nesta campanha.",
+            )
+            .into());
+        }
+
+        let (rev, _) = current_revision_in_conn(&tx, campaign_id)?;
+        refresh_summary_in_tx(&tx, campaign_id, rev + 1, timestamp)?;
+        tx.commit().map_err(failure)?;
+
+        self.workspace()
     }
 
     /// Correct an active fact or current observation without requiring a new screenshot (H05 / M6.3).
@@ -1878,4 +1958,57 @@ impl Store {
 
         Ok(new_revision)
     }
+}
+
+fn encode_edited_confirmation_value(
+    value_type: &str,
+    raw: &str,
+) -> Result<(String, String), String> {
+    let text = bounded_text(
+        raw,
+        400,
+        crate::i18n::pick(
+            "Enter the corrected value (up to 400 bytes).",
+            "Informe o valor corrigido (até 400 bytes).",
+        ),
+    )?;
+
+    if value_type == "number" {
+        let normalized = text.replace(',', ".");
+        if let Ok(number) = normalized.parse::<f64>()
+            && number.is_finite()
+        {
+            return Ok(("number".into(), json!(number).to_string()));
+        }
+
+        return Ok(("text".into(), json!(text).to_string()));
+    }
+
+    if value_type == "boolean" {
+        let lowered = text.to_ascii_lowercase();
+        let parsed = match lowered.as_str() {
+            "true" | "sim" | "yes" | "1" => Some(true),
+            "false" | "nao" | "não" | "no" | "0" => Some(false),
+            _ => None,
+        };
+        if let Some(flag) = parsed {
+            return Ok(("boolean".into(), json!(flag).to_string()));
+        }
+
+        return Ok(("text".into(), json!(text).to_string()));
+    }
+
+    if value_type == "list" {
+        let items: Vec<String> = text
+            .split([',', '\n'])
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+            .map(str::to_owned)
+            .collect();
+        if !items.is_empty() {
+            return Ok(("list".into(), json!(items).to_string()));
+        }
+    }
+
+    Ok(("text".into(), json!(text).to_string()))
 }

@@ -369,6 +369,8 @@ fn cancellation_during_in_flight_retrieval_aborts_before_provider_turn() {
             },
             instructions: "instructions".into(),
             retrieval: Some(crate::knowledge::RetrievalPlan {
+                campaign_id: "test".into(),
+                expected_snapshot_id: None,
                 game_id: Some("victoria_3".into()),
                 game_version: "1.0".into(),
                 active_dlcs: Vec::new(),

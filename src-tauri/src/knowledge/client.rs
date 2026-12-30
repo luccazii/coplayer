@@ -1,4 +1,8 @@
 //! Loopback HTTP client for the private coplayer-content-host API.
+mod discovery;
+pub(crate) use discovery::clear_rule_cache;
+
+use super::diagnostics::{LookupStatus, LookupTrace, SearchAttempts};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -57,6 +61,8 @@ struct WireReleaseSummary {
 
 #[derive(Debug, Serialize)]
 pub(super) struct SearchRequest {
+    #[serde(skip)]
+    discover: bool,
     pub game_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
@@ -516,8 +522,16 @@ async fn fetch_games_with_status(
     Ok(games)
 }
 
-pub async fn retrieve(plan: &RetrievalPlan, token_override: Option<&str>) -> RetrievalOutcome {
-    retrieve_with_timeout(plan, token_override, REQUEST_TIMEOUT).await
+pub async fn retrieve(
+    plan: &RetrievalPlan,
+    token_override: Option<&str>,
+    entry: &'static str,
+) -> RetrievalOutcome {
+    let mut trace = LookupTrace::new(entry);
+    let outcome = run_lookup(plan, token_override, REQUEST_TIMEOUT, &mut trace).await;
+    trace.finish(&outcome);
+
+    outcome
 }
 
 fn numeric_version_key(version: &str) -> Option<Vec<u64>> {
@@ -532,17 +546,34 @@ fn numeric_version_key(version: &str) -> Option<Vec<u64>> {
         .collect()
 }
 
+#[cfg(test)]
 pub(super) fn build_search_request(plan: &RetrievalPlan, game_id: &str) -> Option<SearchRequest> {
+    prepare_request(plan, game_id, false).ok()
+}
+
+fn prepare_request(
+    plan: &RetrievalPlan,
+    game_id: &str,
+    contextual: bool,
+) -> Result<SearchRequest, LookupStatus> {
     let version = plan.game_version.trim();
     let is_latest = crate::game::versions::is_latest_version(version);
 
     if game_id == "poe2" && !is_latest && !games::poe2_patch_supported(version) {
-        return None;
+        return Err(LookupStatus::IncompatibleVersion);
     }
 
-    let terms = games::resolve_terms(game_id, &plan.game_version, &plan.player_text);
+    let (terms, discover) = match game_id {
+        "poe2" if contextual => games::poe2::lookup_terms(version, &plan.player_text)?,
+        "poe2" => (games::poe2::resolve(version, &plan.player_text)?, false),
+        _ => (
+            games::resolve_terms(game_id, version, &plan.player_text),
+            false,
+        ),
+    };
+
     if terms.is_empty() {
-        return None;
+        return Err(LookupStatus::Unmapped);
     }
 
     let applicable_dlcs = games::normalize_dlcs(game_id, &plan.active_dlcs, plan.no_dlcs_confirmed);
@@ -562,7 +593,8 @@ pub(super) fn build_search_request(plan: &RetrievalPlan, game_id: &str) -> Optio
         (!version.is_empty()).then(|| version.to_string())
     };
 
-    Some(SearchRequest {
+    Ok(SearchRequest {
+        discover,
         game_id: game_id.to_string(),
         version: request_version,
         version_policy,
@@ -576,16 +608,31 @@ pub(super) fn build_search_request(plan: &RetrievalPlan, game_id: &str) -> Optio
     })
 }
 
+#[cfg(test)]
 pub(super) async fn retrieve_with_timeout(
     plan: &RetrievalPlan,
     token_override: Option<&str>,
     timeout: Duration,
+) -> RetrievalOutcome {
+    let mut trace = LookupTrace::new("test");
+    let result = run_lookup(plan, token_override, timeout, &mut trace).await;
+    trace.finish(&result);
+
+    result
+}
+
+pub(super) async fn run_lookup(
+    plan: &RetrievalPlan,
+    token_override: Option<&str>,
+    timeout: Duration,
+    trace: &mut LookupTrace,
 ) -> RetrievalOutcome {
     if !plan.settings.enabled || plan.settings.api_url.trim().is_empty() {
         return RetrievalOutcome::Disabled;
     }
 
     let Ok(api_url) = validate_api_url(&plan.settings.api_url) else {
+        trace.status = LookupStatus::InvalidUrl;
         return RetrievalOutcome::Fallback {
             reason: crate::i18n::pick(
                 "Invalid knowledge base URL; analysis continued without lookup.",
@@ -600,6 +647,7 @@ pub(super) async fn retrieve_with_timeout(
     }
 
     let Some(game_id) = plan.game_id.as_deref() else {
+        trace.status = LookupStatus::UnsupportedGame;
         return RetrievalOutcome::Fallback {
             reason: crate::i18n::pick(
                 "Game has no compatible knowledge base configured; analysis continued without lookup.",
@@ -610,6 +658,7 @@ pub(super) async fn retrieve_with_timeout(
     };
 
     if !games::is_supported_for_retrieval(game_id) {
+        trace.status = LookupStatus::UnsupportedGame;
         return RetrievalOutcome::Fallback {
             reason: match crate::i18n::current() {
                 crate::i18n::Locale::En => format!(
@@ -625,41 +674,42 @@ pub(super) async fn retrieve_with_timeout(
     let request_body = if game_id == "poe2" {
         let plan = plan.clone();
 
-        tokio::task::spawn_blocking(move || build_search_request(&plan, "poe2"))
+        tokio::task::spawn_blocking(move || prepare_request(&plan, "poe2", true))
             .await
-            .ok()
-            .flatten()
+            .unwrap_or(Err(LookupStatus::Unavailable))
     } else {
-        build_search_request(plan, game_id)
+        prepare_request(plan, game_id, true)
     };
 
-    let Some(request_body) = request_body else {
-        let trimmed_version = plan.game_version.trim();
-        let reason = if game_id == "poe2"
-            && !crate::game::versions::is_latest_version(trimmed_version)
-            && !games::poe2_patch_supported(trimmed_version)
-        {
-            crate::i18n::pick(
-                "The PoE2 knowledge base requires the full patch or a confirmed RePoE revision.",
-                "A base do PoE2 exige o patch completo ou uma revisão confirmada do RePoE.",
-            )
-        } else {
-            crate::i18n::pick(
-                "No mapped knowledge base terms for this question; analysis continued without lookup.",
-                "Nenhum termo mapeado na base para esta pergunta; análise continuou sem consulta.",
-            )
-        };
+    let request_body = match request_body {
+        Ok(request) => request,
+        Err(status) => {
+            trace.status = status;
+            let reason = if status == LookupStatus::IncompatibleVersion {
+                crate::i18n::pick(
+                    "The PoE2 knowledge base requires the full patch or a confirmed RePoE revision.",
+                    "A base do PoE2 exige o patch completo ou uma revisão confirmada do RePoE.",
+                )
+            } else {
+                crate::i18n::pick(
+                    "No mapped knowledge base terms for this question; analysis continued without lookup.",
+                    "Nenhum termo mapeado na base para esta pergunta; análise continuou sem consulta.",
+                )
+            };
 
-        return RetrievalOutcome::Fallback {
-            reason: reason.into(),
-        };
+            return RetrievalOutcome::Fallback {
+                reason: reason.into(),
+            };
+        }
     };
+    trace.terms = request_body.terms.len();
 
     let (token, source) = match token_override {
         Some(value) if !value.trim().is_empty() => (value.trim().to_string(), TokenSource::Env),
         _ => match auth::resolve_bearer_for_api(&api_url).await {
             Ok(Some(resolved)) => resolved,
             Ok(None) => {
+                trace.status = LookupStatus::Authorization;
                 return RetrievalOutcome::Fallback {
                     reason: crate::i18n::pick(
                         "Knowledge base token not configured; analysis continued without lookup.",
@@ -669,6 +719,7 @@ pub(super) async fn retrieve_with_timeout(
                 };
             }
             Err(_) => {
+                trace.status = LookupStatus::Authorization;
                 return RetrievalOutcome::Fallback {
                     reason: crate::i18n::pick(
                         "Knowledge base credential expired or rejected; analysis continued without lookup.",
@@ -681,6 +732,7 @@ pub(super) async fn retrieve_with_timeout(
     };
 
     let Ok(client) = http_client(&api_url, timeout) else {
+        trace.status = LookupStatus::Unavailable;
         return RetrievalOutcome::Fallback {
             reason: crate::i18n::pick(
                 "Failed to initialize knowledge base client; analysis continued without lookup.",
@@ -690,24 +742,71 @@ pub(super) async fn retrieve_with_timeout(
         };
     };
 
+    if request_body.discover {
+        let host = SearchHost {
+            client: &client,
+            api_url: &api_url,
+            token: &token,
+            source,
+        };
+        return discovery::lookup(&host, plan, &request_body, trace).await;
+    }
+
     let (versioned, reference) = if game_id == "victoria_3" {
         let wiki_request = build_wiki_request(&request_body);
         let (versioned, wiki) = tokio::join!(
-            search_wire(&client, &api_url, &token, source, &request_body),
-            search_wire(&client, &api_url, &token, source, &wiki_request),
+            search_wire(
+                &client,
+                &api_url,
+                &token,
+                source,
+                &request_body,
+                &mut trace.primary
+            ),
+            search_wire(
+                &client,
+                &api_url,
+                &token,
+                source,
+                &wiki_request,
+                &mut trace.wiki
+            ),
         );
 
         (versioned, wiki.ok().and_then(approve_wiki_reference))
     } else {
         (
-            search_wire(&client, &api_url, &token, source, &request_body).await,
+            search_wire(
+                &client,
+                &api_url,
+                &token,
+                source,
+                &request_body,
+                &mut trace.primary,
+            )
+            .await,
             None,
         )
     };
 
     let versioned = match versioned {
-        Ok(wire) => validate_and_filter_response(game_id, &plan.game_version, wire),
-        Err(reason) => RetrievalOutcome::Fallback { reason },
+        Ok(wire) if !snapshot_matches(&wire, plan.expected_snapshot_id) => {
+            trace.status = LookupStatus::IncompatibleVersion;
+            RetrievalOutcome::Fallback {
+                reason: crate::i18n::pick(
+                    "No compatible knowledge base for this version.",
+                    "Sem base compatível com esta versão.",
+                )
+                .into(),
+            }
+        }
+        Ok(wire) => {
+            validate_and_filter_response(game_id, &plan.game_version, wire, &mut trace.status)
+        }
+        Err(reason) => {
+            trace.status = trace.primary.status;
+            RetrievalOutcome::Fallback { reason }
+        }
     };
 
     match reference {
@@ -718,6 +817,7 @@ pub(super) async fn retrieve_with_timeout(
 
 fn build_wiki_request(versioned: &SearchRequest) -> SearchRequest {
     SearchRequest {
+        discover: false,
         game_id: versioned.game_id.clone(),
         version: Some(WIKI_REFERENCE_VERSION.into()),
         version_policy: "exact",
@@ -737,9 +837,42 @@ async fn search_wire(
     token: &str,
     source: TokenSource,
     request: &SearchRequest,
+    attempts: &mut SearchAttempts,
 ) -> Result<WireSearchResponse, String> {
+    let host = SearchHost {
+        client,
+        api_url,
+        token,
+        source,
+    };
+    let response = post_search(&host, "search", request, attempts).await?;
+
+    decode_response(response, attempts).await
+}
+
+struct SearchHost<'a> {
+    client: &'a reqwest::Client,
+    api_url: &'a str,
+    token: &'a str,
+    source: TokenSource,
+}
+
+async fn post_search(
+    host: &SearchHost<'_>,
+    endpoint: &str,
+    request: &impl Serialize,
+    attempts: &mut SearchAttempts,
+) -> Result<reqwest::Response, String> {
+    let SearchHost {
+        client,
+        api_url,
+        token,
+        source,
+    } = *host;
+    attempts.requests += 1;
+    attempts.status = LookupStatus::Unavailable;
     let mut response = client
-        .post(format!("{api_url}/v1/search"))
+        .post(format!("{api_url}/v1/{endpoint}"))
         .bearer_auth(token)
         .header("Accept", "application/json")
         .json(request)
@@ -747,6 +880,7 @@ async fn search_wire(
         .await
         .map_err(|error| {
             if error.is_timeout() {
+                attempts.status = LookupStatus::Timeout;
                 crate::i18n::pick(
                     "Timed out querying the knowledge base; analysis continued without lookup.",
                     "Tempo esgotado ao consultar a base; análise continuou sem consulta.",
@@ -762,19 +896,23 @@ async fn search_wire(
     if response.status() == reqwest::StatusCode::UNAUTHORIZED
         && source == TokenSource::Oauth
         && let Ok(fresh_token) = auth::refresh_oauth_session(api_url, token).await
-        && let Ok(retried) = client
-            .post(format!("{api_url}/v1/search"))
+    {
+        attempts.requests += 1;
+        if let Ok(retried) = client
+            .post(format!("{api_url}/v1/{endpoint}"))
             .bearer_auth(&fresh_token)
             .header("Accept", "application/json")
             .json(request)
             .send()
             .await
-    {
-        response = retried;
+        {
+            response = retried;
+        }
     }
 
     let status = response.status();
     if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
+        attempts.status = LookupStatus::Authorization;
         return Err(crate::i18n::pick(
             "Knowledge base credential expired or rejected; analysis continued without lookup.",
             "Credencial da base expirada ou recusada; análise continuou sem consulta.",
@@ -790,6 +928,14 @@ async fn search_wire(
         .into());
     }
 
+    Ok(response)
+}
+
+async fn decode_response<T: serde::de::DeserializeOwned>(
+    response: reqwest::Response,
+    attempts: &mut SearchAttempts,
+) -> Result<T, String> {
+    attempts.status = LookupStatus::InvalidResponse;
     let invalid_response = || {
         crate::i18n::pick(
             "Invalid response from the knowledge base; analysis continued without lookup.",
@@ -797,11 +943,16 @@ async fn search_wire(
         )
         .into()
     };
-    if !status.is_success() {
+    if !response.status().is_success() {
         return Err(invalid_response());
     }
 
-    response.json().await.map_err(|_| invalid_response())
+    response.json().await.map_err(|error| {
+        if error.is_timeout() {
+            attempts.status = LookupStatus::Timeout;
+        }
+        invalid_response()
+    })
 }
 
 fn approve_wiki_reference(wire: WireSearchResponse) -> Option<WikiReference> {
@@ -926,11 +1077,18 @@ fn attach_wiki_reference(
     }
 }
 
+fn snapshot_matches(wire: &WireSearchResponse, expected: Option<i64>) -> bool {
+    wire.snapshot_id
+        .is_some_and(|id| id > 0 && expected.is_none_or(|pin| id == pin))
+}
+
 fn validate_and_filter_response(
     expected_game_id: &str,
     requested_version: &str,
     wire: WireSearchResponse,
+    status: &mut LookupStatus,
 ) -> RetrievalOutcome {
+    *status = LookupStatus::IncompatibleGame;
     if wire.game_id != expected_game_id {
         return RetrievalOutcome::Fallback {
             reason: crate::i18n::pick(
@@ -941,6 +1099,7 @@ fn validate_and_filter_response(
         };
     }
 
+    *status = LookupStatus::IncompatibleVersion;
     let Some(snapshot_id) = wire.snapshot_id else {
         return RetrievalOutcome::Fallback {
             reason: crate::i18n::pick(
@@ -1035,6 +1194,7 @@ fn validate_and_filter_response(
     }
 
     if wire.dlc_status == DlcStatus::Unmapped {
+        *status = LookupStatus::UnmappedDlc;
         let reason = if version_match == VersionMatch::Exact {
             crate::i18n::pick(
                 "Campaign DLCs are not mapped in the knowledge base for this version; analysis continued without lookup.",
@@ -1127,6 +1287,7 @@ fn validate_and_filter_response(
     let evidence_count = (removal_notices.len() + facts.len() + notes.len()) as u32;
 
     if evidence_count == 0 {
+        *status = LookupStatus::Empty;
         return RetrievalOutcome::Fallback {
             reason: crate::i18n::pick(
                 "No compatible evidence found in the knowledge base for this question.",

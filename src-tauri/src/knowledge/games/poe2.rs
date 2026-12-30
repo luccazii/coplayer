@@ -1,4 +1,5 @@
 use super::{contains_phrase, fold_text};
+use crate::knowledge::diagnostics::LookupStatus;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -109,7 +110,24 @@ impl Vocabulary {
         Some(Self { root, gem_keys })
     }
 
+    #[cfg(test)]
     fn matches(&self, question: &str) -> Vec<String> {
+        self.try_matches(question).unwrap_or_default()
+    }
+
+    fn exact_key(&self, label: &str) -> Option<&str> {
+        let mut node = &self.root;
+        for word in label.split_whitespace() {
+            node = node.children.get(word)?;
+        }
+
+        node.keys
+            .first()
+            .filter(|_| node.keys.len() == 1)
+            .map(String::as_str)
+    }
+
+    fn try_matches(&self, question: &str) -> Result<Vec<String>, LookupStatus> {
         let words: Vec<_> = question.split_whitespace().collect();
         let mut found = BTreeSet::new();
         let mut start = 0;
@@ -130,7 +148,7 @@ impl Vocabulary {
             // Never resolve a shorter label inside an ambiguous multi-word name.
             if let Some((length, keys)) = longest {
                 if keys.len() != 1 {
-                    return Vec::new();
+                    return Err(LookupStatus::Ambiguous);
                 }
 
                 found.extend(keys.iter().cloned());
@@ -146,7 +164,7 @@ impl Vocabulary {
             found.insert(format!("gem_level_{level}"));
         }
 
-        found.into_iter().collect()
+        Ok(found.into_iter().collect())
     }
 }
 
@@ -184,7 +202,7 @@ struct CachedVocabulary {
     vocabulary: Arc<Vocabulary>,
 }
 
-fn vocabulary_root() -> Option<PathBuf> {
+pub(crate) fn vocabulary_root() -> Option<PathBuf> {
     if let Some(root) = env::var_os("COPLAYER_POE2_DIR") {
         let path = PathBuf::from(root);
 
@@ -323,18 +341,22 @@ fn load(
     Some(vocabulary)
 }
 
-pub(super) fn resolve(version: &str, text: &str) -> Vec<String> {
+pub(crate) fn resolve(version: &str, text: &str) -> Result<Vec<String>, LookupStatus> {
     let question = normalize(text);
 
+    vocabulary(version, &question)?.try_matches(&question)
+}
+
+fn vocabulary(version: &str, question: &str) -> Result<Arc<Vocabulary>, LookupStatus> {
     if ["poe i", "poe1", "path of exile i"]
         .iter()
-        .any(|pattern| contains_phrase(&question, pattern))
+        .any(|pattern| contains_phrase(question, pattern))
     {
-        return Vec::new();
+        return Err(LookupStatus::Unmapped);
     }
 
     let Some(root) = vocabulary_root() else {
-        return Vec::new();
+        return Err(LookupStatus::MissingVocabulary);
     };
 
     let target_version = if crate::game::versions::is_latest_version(version) {
@@ -348,9 +370,105 @@ pub(super) fn resolve(version: &str, text: &str) -> Vec<String> {
         version.trim().to_owned()
     };
 
-    load(&root, &target_version, &CACHE)
-        .map(|vocabulary| vocabulary.matches(&question))
-        .unwrap_or_default()
+    load(&root, &target_version, &CACHE).ok_or(LookupStatus::MissingVocabulary)
+}
+
+/// Only approved labels may leave the desktop when the installed vocabulary is stale.
+pub(crate) fn lookup_terms(version: &str, text: &str) -> Result<(Vec<String>, bool), LookupStatus> {
+    let question = normalize(text);
+    let labels = approved_labels(&question);
+    let vocabulary = match vocabulary(version, &question) {
+        Ok(value) => value,
+        Err(LookupStatus::MissingVocabulary) if !labels.is_empty() => return Ok((labels, true)),
+        Err(status) => return Err(status),
+    };
+    let mut terms = vocabulary.try_matches(&question)?;
+    if labels.is_empty() {
+        return Ok((terms, false));
+    }
+
+    // A refreshed vocabulary may already have mapped all 22 essence labels.
+    // Prefer the reviewed label over its redundant local key for discovery.
+    for label in labels {
+        if let Some(key) = vocabulary.exact_key(&normalize(&label)) {
+            terms.retain(|term| term != key);
+        }
+        terms.push(label);
+    }
+
+    terms.sort();
+    terms.dedup();
+    if terms.len() > 32 || terms.iter().any(|term| term.len() > 128) {
+        return Err(LookupStatus::Unmapped);
+    }
+
+    Ok((terms, true))
+}
+
+fn approved_labels(question: &str) -> Vec<String> {
+    let mut labels = Vec::new();
+    if !question.contains("essenc") && !question.contains("atlas") {
+        return labels;
+    }
+
+    for suffix in [
+        "the Body",
+        "the Mind",
+        "Enhancement",
+        "Abrasion",
+        "Flames",
+        "Insulation",
+        "Ice",
+        "Thawing",
+        "Electricity",
+        "Grounding",
+        "Ruin",
+    ] {
+        for tier in ["Greater", "Perfect"] {
+            let label = format!("{tier} Essence of {suffix}");
+            if contains_phrase(question, &label) {
+                labels.push(label);
+            }
+        }
+    }
+
+    if contains_phrase(question, "Essence Dowsing") {
+        let mut found = false;
+        for variant in [
+            "Body",
+            "Mind",
+            "Enhancement",
+            "Abrasion",
+            "Flames",
+            "Ice",
+            "Electricity",
+            "Ruin",
+        ] {
+            let label = format!("Essence Dowsing: {variant}");
+            if contains_phrase(question, &label) {
+                labels.push(label);
+                found = true;
+            }
+        }
+
+        if !found {
+            labels.push("Essence Dowsing".into());
+        }
+    }
+
+    if labels.is_empty()
+        && ["essence", "essences", "essência", "essências"]
+            .iter()
+            .any(|word| contains_phrase(question, word))
+    {
+        labels.push("essence".into());
+    }
+
+    if contains_phrase(question, "Atlas") || contains_phrase(question, "atlas_skills") {
+        labels.push("atlas_skills".into());
+    }
+
+    labels
 }
 
 #[cfg(test)]
@@ -398,7 +516,10 @@ mod tests {
             ["gem_level_2", "ice_arrow"]
         );
         assert!(terms.matches("arrow level 2").is_empty());
-        assert!(terms.matches("arrow clearfell").is_empty());
+        assert_eq!(
+            terms.try_matches("arrow clearfell"),
+            Err(LookupStatus::Ambiguous)
+        );
         assert_eq!(terms.matches("clearfell level 3"), ["place"]);
         assert_eq!(terms.matches("ice level 7 level 9"), ["ice"]);
         assert_eq!(terms.matches("ice level 0"), ["ice"]);

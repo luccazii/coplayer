@@ -1,4 +1,4 @@
-import { computed, onUnmounted, ref, watch } from "vue";
+import { computed, onUnmounted, ref, watch, watchPostEffect } from "vue";
 import { analysisActive } from "../lib/analysis";
 import type { LocalMessage } from "../lib/campaigns";
 
@@ -39,7 +39,10 @@ function safeSliceEnd(text: string, end: number): number {
   return clamped;
 }
 
-export function useAnimatedResponseText(current: () => LocalMessage | null) {
+export function useAnimatedResponseText(
+  current: () => LocalMessage | null,
+  rendered: (message: LocalMessage, complete: boolean) => void,
+) {
   const initialMessage = current();
   const initialText = initialMessage?.analysis?.text ?? "";
 
@@ -168,6 +171,13 @@ export function useAnimatedResponseText(current: () => LocalMessage | null) {
     const text = current()?.analysis?.text ?? "";
 
     return displayedLength.value < text.length;
+  });
+
+  watchPostEffect(() => {
+    const message = current();
+    if (!message?.analysis || !/[\p{L}\p{N}]/u.test(displayedText.value)) return;
+
+    rendered(message, message.analysis.status === "completed" && !animating.value);
   });
 
   return { displayedText, animating };

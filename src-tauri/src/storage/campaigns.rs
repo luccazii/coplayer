@@ -452,6 +452,8 @@ impl Store {
             .into());
         }
 
+        crate::knowledge::client::clear_rule_cache();
+
         self.connection
             .execute(
                 "INSERT INTO knowledge_settings (singleton, enabled, api_url)

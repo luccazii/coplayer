@@ -57,6 +57,7 @@ async function overlay(t, handlers = {}, listen = async () => () => {}, options 
     return timerId;
   };
   window.clearTimeout = (id) => timers.delete(id);
+  if (options.measure) window.performance.measure = options.measure;
   const intervals = new Map();
   let clockNow = 0;
   if (options.controlClock) {
@@ -2564,4 +2565,159 @@ test("always_latest online games like PoE2 omit the version field and always sub
   await ui.click('dialog[open] button[type="submit"]');
   assert.equal(created.game.gameId, "poe2");
   assert.equal(created.gameVersion, "latest");
+});
+
+test("answer timing excludes thinking and measures the rendered response once", async (t) => {
+  const measures = [];
+  let analysis = null;
+  const ui = await overlay(t, {
+    provider_status: () => connected,
+    chat_send: () => workspace("a", "", analysis),
+    chat_analysis_status: () => analysis,
+    campaign_workspace: () => workspace("a", "", analysis),
+  }, undefined, {
+    reducedMotion: true,
+    controlClock: true,
+    measure: (name, { start, end }) => measures.push([name, end - start]),
+  });
+
+  await ui.input(composer, "Private question");
+  analysis = { status: "running", model: "test", text: "", reasoning: "Wait" };
+  await ui.click(".bar-send-btn");
+  await ui.advanceClock(100);
+  assert.deepEqual(measures, []);
+  analysis = { ...analysis, text: "Build" };
+  await ui.tick();
+  await ui.click('[aria-label="Expandir histórico da conversa"]');
+  await ui.advanceClock(150);
+  analysis = { ...analysis, text: "Build a workshop.", status: "completed" };
+  await ui.tick();
+  assert.deepEqual(measures, [["coplayer.firstAnswer", 100], ["coplayer.completeAnswer", 250]]);
+});
+
+test("chat info requests support inline confirmation edit, open question reply, and PoE2 league prompt", async (t) => {
+  let editedConfirmation;
+  let resolvedQuestion;
+  let savedEconomy;
+  let sentPayload;
+
+  const base = workspace("a", "", { status: "completed", text: "Qual é o foco atual?", model: "gpt-5", detail: "" });
+  const poe2Campaign = {
+    ...base.campaigns[0],
+    game: {
+      ...base.campaigns[0].game,
+      gameId: "poe2",
+      displayName: "Path of Exile 2",
+      versionRequired: false,
+      versionPolicy: "always_latest",
+      dlcPolicy: "unsupported",
+    },
+  };
+  const baseMemory = memoryFixture("a");
+  baseMemory.summary.openQuestions = [
+    {
+      id: "oq-1",
+      targetKind: "item",
+      concept: "open_question",
+      key: "focus_goal",
+      label: "Foco atual",
+      displayValue:
+        "Pergunta em aberto: você já alocou Chaos Inoculation? Quanto de Energy Shield você tem?",
+      rawValue:
+        "Pergunta em aberto: você já alocou Chaos Inoculation? Quanto de Energy Shield você tem?",
+      valueType: "text",
+      unit: null,
+      targetMetric: null,
+      targetDeadline: null,
+      relatedObjectiveKey: null,
+      status: "active",
+      provenance: baseMemory.summary.mainObjective.provenance,
+    },
+  ];
+  let currentWorkspace = {
+    ...base,
+    campaigns: [poe2Campaign],
+    memory: baseMemory,
+  };
+
+  const ui = await overlay(t, {
+    provider_status: () => connected,
+    campaign_workspace: () => currentWorkspace,
+    campaign_resolve_confirmation(args) {
+      editedConfirmation = args;
+      currentWorkspace = {
+        ...currentWorkspace,
+        memory: { ...currentWorkspace.memory, pendingConfirmations: [] },
+      };
+
+      return currentWorkspace;
+    },
+    campaign_resolve_open_question(args) {
+      resolvedQuestion = args;
+      currentWorkspace = {
+        ...currentWorkspace,
+        memory: {
+          ...currentWorkspace.memory,
+          summary: { ...currentWorkspace.memory.summary, openQuestions: [] },
+        },
+      };
+
+      return currentWorkspace;
+    },
+    poe2_check_chat_economy_prompt() {
+      if (savedEconomy) return null;
+
+      return {
+        knownLeagues: ["Standard", "Dawn of the Hunt"],
+        currentLeague: null,
+        currentMode: null,
+        missingLeague: true,
+        missingMode: true,
+        message: "Informe a liga e o modo (Trade ou SSF).",
+      };
+    },
+    poe2_set_economy_config(args) {
+      savedEconomy = args;
+
+      return { campaignId: "a", league: args.input.league, mode: args.input.mode, livePricesEnabled: true };
+    },
+    chat_send(args) {
+      sentPayload = args;
+
+      return currentWorkspace;
+    },
+  });
+
+  await ui.click(".mini-edit");
+  await ui.input(".chat-confirm-input", "PIB 60M até 1848");
+  await ui.click('.chat-confirm-edit-form button[type="submit"]');
+  assert.deepEqual(structuredClone(editedConfirmation), {
+    campaignId: "a",
+    confirmationId: "conf-1",
+    confirm: true,
+    editedValue: "PIB 60M até 1848",
+  });
+
+  assert.match(ui.get(".step-badge").textContent, /1 de 2/);
+  assert.match(ui.get(".question-prompt").textContent, /Chaos Inoculation/);
+  await ui.input(".question-input", "Sim, já aloquei");
+  await ui.click('.footer-submit button[type="submit"]');
+  assert.match(ui.get(".step-badge").textContent, /2 de 2/);
+  assert.match(ui.get(".question-prompt").textContent, /Energy Shield/);
+  await ui.input(".question-input", "4200 ES");
+  await ui.click('.footer-submit button[type="submit"]');
+  assert.match(sentPayload.source.message.text, /Sim, já aloquei/);
+  assert.match(sentPayload.source.message.text, /4200 ES/);
+  assert.deepEqual(structuredClone(resolvedQuestion), { campaignId: "a", questionId: "oq-1" });
+
+  sentPayload = undefined;
+  await ui.input(composer, "Quanto vale o Orbe Divino agora?");
+  await ui.click(".bar-send-btn");
+  assert.ok(ui.get(".economy-prompt-card"));
+  assert.equal(sentPayload, undefined);
+
+  await ui.click(".economy-prompt-actions .action-btn.primary");
+  assert.equal(savedEconomy.input.league, "Standard");
+  assert.equal(savedEconomy.input.mode, "trade");
+  assert.ok(sentPayload);
 });

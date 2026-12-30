@@ -365,7 +365,7 @@ async fn resolve_poe2_chat_economy(app: &AppHandle, job: &mut AnalysisJob) {
     // Acquire StorageState briefly and drop the synchronous lock before any network `.await`.
     let loaded = {
         let storage = app.state::<StorageState>();
-        let Ok(store) = storage.0.lock() else {
+        let Ok(mut store) = storage.0.lock() else {
             return;
         };
         let Ok(economy_dir) = store.poe2_economy_dir(&request.campaign_id) else {
@@ -374,6 +374,31 @@ async fn resolve_poe2_chat_economy(app: &AppHandle, job: &mut AnalysisJob) {
         let Ok(cache_dir) = store.poe2_economy_cache_dir() else {
             return;
         };
+
+        let (stated_league, stated_mode) =
+            crate::game::poe2_economy::extract_explicit_league_and_mode_from_text(
+                &request.current.text,
+                &cache_dir,
+            );
+        if let Some(mode) = stated_mode
+            && (mode == crate::game::poe2_economy::EconomyMode::Ssf || stated_league.is_some())
+        {
+            let _ = crate::game::poe2_economy::save_explicit_config(
+                &economy_dir,
+                &request.campaign_id,
+                &crate::game::poe2_economy::SetEconomyConfigRequest {
+                    league: stated_league.clone(),
+                    mode,
+                    live_prices_enabled: None,
+                },
+            );
+            let _ = store.sync_poe2_economy_memory(
+                &request.campaign_id,
+                stated_league.as_deref(),
+                mode,
+            );
+        }
+
         let snapshot = store
             .knowledge_snapshot_for_request(&request.campaign_id, None)
             .ok();
@@ -530,6 +555,10 @@ async fn analyze_inner(
         }
     };
 
+    if job.input.is_structured() {
+        trace_model_dispatch(super::ActiveProviderKind::Chatgpt);
+    }
+
     let response = rpc.request("turn/start", turn_params).await?;
     let turn_id = response
         .pointer("/turn/id")
@@ -587,6 +616,12 @@ pub(super) async fn wait_for_cancel(state: &ProviderState, epoch: u64) {
     }
 }
 
+pub(super) fn trace_model_dispatch(provider: super::ActiveProviderKind) {
+    if std::env::var("COPLAYER_TRACE_LOOKUPS").as_deref() == Ok("1") {
+        eprintln!("coplayer_inference entry={} attempts=1", provider.as_str());
+    }
+}
+
 async fn resolve_retrieval(
     state: &ProviderState,
     epoch: u64,
@@ -605,6 +640,7 @@ pub(super) async fn resolve_retrieval_with_token(
         return Ok(Some(None));
     };
 
+    let entry;
     {
         let mut inner = state.inner.lock().await;
         if inner.epoch != epoch {
@@ -615,6 +651,7 @@ pub(super) async fn resolve_retrieval_with_token(
             inner.status.analysis.as_mut().ok_or_else(|| {
                 crate::i18n::pick("Analysis unavailable.", "Análise indisponível.")
             })?;
+        entry = analysis.backend.as_str();
         if analysis.cancel_requested {
             analysis.status = "cancelled".into();
             analysis.message = crate::i18n::pick(
@@ -655,7 +692,7 @@ pub(super) async fn resolve_retrieval_with_token(
             inner.finish_analysis();
             return Ok(None);
         }
-        outcome = knowledge::client::retrieve(plan, token_override) => outcome,
+        outcome = knowledge::client::retrieve(plan, token_override, entry) => outcome,
     };
 
     let (evidence, record) = match outcome {

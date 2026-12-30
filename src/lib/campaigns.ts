@@ -269,11 +269,51 @@ export const chatCancelAnalysis = (campaignId: string, chatId: string, messageId
 export const chatMessageAttachments = (campaignId: string, chatId: string, messageId: string) =>
   invoke<Attachment[]>("chat_message_attachments", { campaignId, chatId, messageId });
 
+export type Poe2EconomyMode = "trade" | "ssf";
+
+export interface Poe2ChatEconomyPrompt {
+  knownLeagues: string[];
+  currentLeague: string | null;
+  currentMode: Poe2EconomyMode | null;
+  missingLeague: boolean;
+  missingMode: boolean;
+  message: string;
+}
+
 export const campaignResolveConfirmation = (
   campaignId: string,
   confirmationId: string,
   confirm: boolean,
-) => invoke<Workspace>("campaign_resolve_confirmation", { campaignId, confirmationId, confirm });
+  editedValue?: string,
+) => {
+  const payload: {
+    campaignId: string;
+    confirmationId: string;
+    confirm: boolean;
+    editedValue?: string;
+  } = { campaignId, confirmationId, confirm };
+  const trimmed = editedValue?.trim();
+  if (trimmed) payload.editedValue = trimmed;
+
+  return invoke<Workspace>("campaign_resolve_confirmation", payload);
+};
+
+export const campaignResolveOpenQuestion = (
+  campaignId: string,
+  questionId: string,
+) => invoke<Workspace>("campaign_resolve_open_question", { campaignId, questionId });
+
+export const poe2CheckChatEconomyPrompt = (
+  campaignId: string,
+  text: string,
+) => invoke<Poe2ChatEconomyPrompt | null>("poe2_check_chat_economy_prompt", { campaignId, text });
+
+export const poe2SetEconomyConfig = (input: {
+  campaignId: string;
+  league?: string | null;
+  mode: Poe2EconomyMode;
+  livePricesEnabled?: boolean;
+}) => invoke("poe2_set_economy_config", { input });
 
 export const campaignCorrectMemory = (input: CorrectMemoryInput) =>
   invoke<Workspace>("campaign_correct_memory", { input });

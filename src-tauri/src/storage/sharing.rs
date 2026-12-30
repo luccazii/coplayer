@@ -475,6 +475,8 @@ impl Store {
             .map_err(failure)?;
 
         Ok(RetrievalPlan {
+            campaign_id: campaign.to_owned(),
+            expected_snapshot_id: None,
             game_id,
             game_version: config.game_version,
             active_dlcs: config.active_dlcs,

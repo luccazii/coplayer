@@ -10,6 +10,7 @@ import {
   campaignCorrectMemory,
   campaignCreate,
   campaignResolveConfirmation,
+  campaignResolveOpenQuestion,
   campaignSelect,
   campaignUpdateConfiguration,
   campaignWorkspace,
@@ -22,11 +23,16 @@ import {
   chatSelect,
   chatSend,
   chatSubmitMessage,
+  poe2CheckChatEconomyPrompt,
+  poe2SetEconomyConfig,
   type BranchCampaignInput,
   type ChatSubmission,
   type CorrectMemoryInput,
+  type MemoryRecordView,
   type NewCampaign,
   type LocalMessage,
+  type Poe2ChatEconomyPrompt,
+  type Poe2EconomyMode,
   type SubmitMessage,
   type UpdateCampaignConfiguration,
   type Workspace,
@@ -51,6 +57,8 @@ import CampaignPanel from "./CampaignPanel.vue";
 import ConversationHistory from "./ConversationHistory.vue";
 import ResponseCard from "./ResponseCard.vue";
 import Poe2CompareCard from "./Poe2CompareCard.vue";
+import Poe2EconomyPromptCard from "./Poe2EconomyPromptCard.vue";
+import type { OpenQuestionSubmission } from "./ChatOpenQuestionList.vue";
 import MessageComposer from "./MessageComposer.vue";
 import AttachmentPreview from "./AttachmentPreview.vue";
 import UpdateBanner from "./UpdateBanner.vue";
@@ -65,7 +73,7 @@ const error = ref("");
 const notice = ref("");
 const workspaceReady = ref(!props.desktop);
 const pendingSendStartedAt = ref<number | null>(null);
-const submittedAnalysis = ref<{ messageId: string; startedAt: number } | null>(null);
+const submittedAnalysis = ref<{ messageId: string; startedAt: number; firstRendered: boolean } | null>(null);
 
 const onboardingActive = computed(
   () =>
@@ -117,10 +125,12 @@ watch(() => workspace.value?.campaignId, () => {
   advisor.value = null;
   compareOpen.value = false;
   activeComparison.value = null;
+  pendingEconomyPrompt.value = null;
 });
 
 watch(() => activeChat.value?.id, () => {
   activeComparison.value = null;
+  pendingEconomyPrompt.value = null;
 });
 
 const compareOpen = ref(false);
@@ -128,6 +138,11 @@ const activeComparison = ref<{
   campaignId: string;
   chatId: string;
   report: EquipmentComparisonReport;
+} | null>(null);
+const pendingEconomyPrompt = ref<{
+  campaignId: string;
+  prompt: Poe2ChatEconomyPrompt;
+  submission: ChatSubmission;
 } | null>(null);
 
 const historyImages = ref<Attachment[]>([]);
@@ -161,7 +176,59 @@ const activeChatConfirmations = computed(() => {
 
   const list = workspace.value?.memory?.pendingConfirmations ?? [];
 
-  return list.filter((item) => item.chatId === chatId);
+  return list.filter((item) => item.chatId === chatId && item.concept !== "open_question");
+});
+const legacyOpenQuestionConfirmationIds = computed(() => {
+  const chatId = activeChat.value?.id;
+  if (!chatId) return new Set<string>();
+
+  const list = workspace.value?.memory?.pendingConfirmations ?? [];
+
+  return new Set(
+    list
+      .filter((item) => item.chatId === chatId && item.concept === "open_question")
+      .map((item) => item.id),
+  );
+});
+const activeOpenQuestions = computed<MemoryRecordView[]>(() => {
+  const summaryQuestions = workspace.value?.memory?.summary.openQuestions ?? [];
+  const chatId = activeChat.value?.id;
+  if (!chatId) return summaryQuestions;
+
+  const legacyPending = (workspace.value?.memory?.pendingConfirmations ?? [])
+    .filter((item) => item.chatId === chatId && item.concept === "open_question")
+    .map<MemoryRecordView>((item) => ({
+      id: item.id,
+      targetKind: "item",
+      concept: "open_question",
+      key: item.key,
+      label: item.label,
+      displayValue: item.displayValue,
+      rawValue: item.displayValue,
+      valueType: "text",
+      unit: item.unit,
+      targetMetric: item.targetMetric,
+      targetDeadline: item.targetDeadline,
+      relatedObjectiveKey: null,
+      status: "active",
+      provenance: {
+        sourceKind: "inference",
+        evidenceSource: item.evidenceSource,
+        evidenceId: item.evidenceId,
+        observedAtMs: item.observedAtMs,
+        observedInGameDate: null,
+        configurationId: "",
+        gameVersion: item.gameVersion,
+        activeDlcs: [],
+        configurationMatchesCurrent: true,
+        isStale: false,
+        needsReevaluation: false,
+        correctedFromValue: null,
+        replacesId: null,
+      },
+    }));
+
+  return [...summaryQuestions, ...legacyPending];
 });
 
 const canSubmit = computed(
@@ -180,6 +247,8 @@ const showResponseCard = computed(
       pendingSendStartedAt.value !== null ||
       !!featuredAnalysisMessage.value ||
       !!visibleComparison.value ||
+      activeChatConfirmations.value.length > 0 ||
+      activeOpenQuestions.value.length > 0 ||
       !props.desktop ||
       (!!workspace.value && !workspace.value.campaigns.length)),
 );
@@ -361,7 +430,43 @@ async function pasteClipboardImage() {
   composer.value?.focus();
 }
 
+function recordAnswerTiming(message: LocalMessage, complete: boolean) {
+  const submission = submittedAnalysis.value;
+  if (!submission || submission.messageId !== message.id) return;
+
+  const options = { start: submission.startedAt, end: performance.now() };
+  if (!submission.firstRendered) {
+    submission.firstRendered = true;
+    performance.clearMeasures?.("coplayer.firstAnswer");
+    performance.measure?.("coplayer.firstAnswer", options);
+  }
+
+  if (!complete) return;
+
+  performance.clearMeasures?.("coplayer.completeAnswer");
+  performance.measure?.("coplayer.completeAnswer", options);
+  submittedAnalysis.value = null;
+}
+
 async function sendToProvider(source: ChatSubmission) {
+  const campaignId = workspace.value?.campaignId;
+  const textToCheck =
+    source.kind === "draft"
+      ? source.message.text
+      : workspace.value?.messages.find((item) => item.id === source.message.messageId)?.text ?? "";
+
+  if (campaignId && isPoe2Campaign.value && textToCheck.trim()) {
+    const economyPrompt = await poe2CheckChatEconomyPrompt(campaignId, textToCheck);
+    if (economyPrompt) {
+      pendingEconomyPrompt.value = { campaignId, prompt: economyPrompt, submission: source };
+      return;
+    }
+  }
+
+  await dispatchToProvider(source);
+}
+
+async function dispatchToProvider(source: ChatSubmission, resolveQuestionIds: string[] = []) {
   const startedAt = globalThis.performance.now();
   const previousAnalysisId = activeAnalysisMessage.value?.id;
   pendingSendStartedAt.value = startedAt;
@@ -371,12 +476,69 @@ async function sendToProvider(source: ChatSubmission) {
     const message = next.messages.find((item) =>
       item.id !== previousAnalysisId && analysisActive(item.analysis),
     );
-    if (message) submittedAnalysis.value = { messageId: message.id, startedAt };
+    if (message) submittedAnalysis.value = { messageId: message.id, startedAt, firstRendered: false };
 
     applyWorkspace(next, source.kind === "saved");
+
+    if (resolveQuestionIds.length && next.campaignId) {
+      const legacyIds = legacyOpenQuestionConfirmationIds.value;
+      for (const questionId of resolveQuestionIds) {
+        try {
+          const updated = legacyIds.has(questionId)
+            ? await campaignResolveConfirmation(next.campaignId, questionId, false)
+            : await campaignResolveOpenQuestion(next.campaignId, questionId);
+          applyWorkspace(updated, true);
+        } catch {
+          // Ignore if the open question was already superseded.
+        }
+      }
+    }
   } finally {
     pendingSendStartedAt.value = null;
   }
+}
+
+async function confirmEconomyPrompt(selection: { league: string | null; mode: Poe2EconomyMode }) {
+  const pending = pendingEconomyPrompt.value;
+  if (!pending) return;
+
+  await poe2SetEconomyConfig({
+    campaignId: pending.campaignId,
+    league: selection.league,
+    mode: selection.mode,
+    livePricesEnabled: selection.mode === "trade",
+  });
+  pendingEconomyPrompt.value = null;
+  applyWorkspace(await campaignWorkspace(), true);
+  await dispatchToProvider(pending.submission);
+}
+
+function cancelEconomyPrompt() {
+  pendingEconomyPrompt.value = null;
+}
+
+async function submitOpenQuestionAnswers(payload: OpenQuestionSubmission) {
+  if (!target.value || !activeChat.value || !workspace.value) return;
+
+  const message: SubmitMessage = {
+    target: target.value,
+    revision: activeChat.value.revision,
+    text: payload.text,
+    attachmentIds: workspace.value.attachments.map((item) => item.id),
+  };
+
+  await dispatchToProvider({ kind: "draft", message }, payload.questionIds);
+}
+
+async function dismissOpenQuestion(questionId: string) {
+  const campaignId = workspace.value?.campaignId;
+  if (!campaignId) return;
+
+  const updated = legacyOpenQuestionConfirmationIds.value.has(questionId)
+    ? await campaignResolveConfirmation(campaignId, questionId, false)
+    : await campaignResolveOpenQuestion(campaignId, questionId);
+  applyWorkspace(updated, true);
+  notice.value = t("overlay.notice.openQuestionDismissed");
 }
 
 async function submitMessage(sendAnalysis: boolean) {
@@ -407,11 +569,18 @@ function cancelAnalysis({ campaignId, chatId, id }: LocalMessage) {
   return run(() => chatCancelAnalysis(campaignId, chatId, id));
 }
 
-async function resolveConfirmation(confirmationId: string, confirm: boolean) {
+async function resolveConfirmation(
+  confirmationId: string,
+  confirm: boolean,
+  editedValue?: string,
+) {
   const campaignId = workspace.value?.campaignId;
   if (!campaignId) return;
 
-  applyWorkspace(await campaignResolveConfirmation(campaignId, confirmationId, confirm), true);
+  applyWorkspace(
+    await campaignResolveConfirmation(campaignId, confirmationId, confirm, editedValue),
+    true,
+  );
   if (confirm) {
     notice.value = t("overlay.notice.confirmationApplied");
     return;
@@ -612,8 +781,10 @@ onUnmounted(() => {
           :chat-title="activeChat.title"
           :messages="workspace.messages"
           :pending-confirmations="activeChatConfirmations"
+          :open-questions="activeOpenQuestions"
           :featured-message="featuredAnalysisMessage"
           :analysis-started-at="analysisStartedAt"
+          @answer-rendered="recordAnswerTiming"
           :pending-send-started-at="pendingSendStartedAt"
           :history-message-id="historyMessageId"
           :history-images="historyImages"
@@ -628,7 +799,9 @@ onUnmounted(() => {
           @send-saved="(message) => run(() => sendSavedMessage(message))"
           @preview="previewDialog?.openPreview($event)"
           @cancel="cancelAnalysis"
-          @resolve-confirmation="(id, ok) => run(() => resolveConfirmation(id, ok))"
+          @resolve-confirmation="(id, ok, edited) => run(() => resolveConfirmation(id, ok, edited))"
+          @submit-open-question-answers="(payload) => run(() => submitOpenQuestionAnswers(payload))"
+          @dismiss-open-question="(id) => run(() => dismissOpenQuestion(id))"
         />
         <ResponseCard
           v-else-if="showResponseCard"
@@ -637,21 +810,34 @@ onUnmounted(() => {
           :first-campaign="!!workspace && !workspace.campaigns.length"
           :message="featuredAnalysisMessage"
           :analysis-started-at="analysisStartedAt"
+          @answer-rendered="recordAnswerTiming"
           :pending-send-started-at="pendingSendStartedAt"
           :pending-confirmations="activeChatConfirmations"
+          :open-questions="activeOpenQuestions"
           :comparison="visibleComparison"
           :desktop="desktop"
           :busy="busy"
+          :can-send="canSend"
           :error="error"
           :notice="notice"
           @expand="threadOpen = true"
           @dismiss="dismissBanner"
           @cancel="cancelAnalysis"
           @create-campaign="openCampaignForm"
-          @resolve-confirmation="(id, ok) => run(() => resolveConfirmation(id, ok))"
+          @resolve-confirmation="(id, ok, edited) => run(() => resolveConfirmation(id, ok, edited))"
+          @submit-open-question-answers="(payload) => run(() => submitOpenQuestionAnswers(payload))"
+          @dismiss-open-question="(id) => run(() => dismissOpenQuestion(id))"
           @edit-comparison="compareOpen = true"
           @dismiss-comparison="activeComparison = null"
           @ask-comparison="askCompareInChat"
+        />
+
+        <Poe2EconomyPromptCard
+          v-if="pendingEconomyPrompt"
+          :prompt="pendingEconomyPrompt.prompt"
+          :busy="busy"
+          @confirm="(selection) => run(() => confirmEconomyPrompt(selection))"
+          @cancel="cancelEconomyPrompt"
         />
 
         <UpdateBanner
@@ -721,7 +907,8 @@ onUnmounted(() => {
       :configuration="workspace?.configuration"
       :memory="workspace?.memory"
       :busy="busy"
-      @resolve-confirmation="(id, ok) => run(() => resolveConfirmation(id, ok))"
+      @resolve-confirmation="(id, ok, edited) => run(() => resolveConfirmation(id, ok, edited))"
+      @resolve-open-question="(id) => run(() => dismissOpenQuestion(id))"
       @correct-memory="(input) => run(() => correctMemory(input))"
       @update-configuration="(input) => run(() => updateConfiguration(input))"
       @branch-from-save="(input) => run(() => branchFromSave(input))"

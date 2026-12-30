@@ -2,7 +2,7 @@
 //! No HTTP or SQLite dependencies belong in this module.
 use serde::Serialize;
 
-mod poe2;
+pub(super) mod poe2;
 
 pub(crate) use poe2::list_local_versions as poe2_list_local_versions;
 pub(crate) use poe2::patch_supported as poe2_patch_supported;
@@ -558,7 +558,7 @@ pub fn normalize_dlcs(
 
 pub fn resolve_terms(game_id: &str, version: &str, player_text: &str) -> Vec<String> {
     let rules = match game_id {
-        "poe2" => return poe2::resolve(version, player_text),
+        "poe2" => return poe2::resolve(version, player_text).unwrap_or_default(),
         "victoria_3" => VICTORIA_3_ALIASES,
         "frontier_ledger" => FRONTIER_LEDGER_ALIASES,
         _ => return Vec::new(),

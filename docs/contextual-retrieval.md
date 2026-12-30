@@ -1,0 +1,110 @@
+# Contextual retrieval — Coplayer
+
+[Coordination and acceptance](https://github.com/luccazii/coplayer-content-host/blob/HEAD/docs-ai/09-contextual-retrieval.md) · [Content Host](https://github.com/luccazii/coplayer-content-host/blob/HEAD/docs-ai/09-content-host.md)
+
+Status — C0 diagnostics and C1 discovery implemented. Native provider measurements remain pending. C denotes Coplayer and H denotes Content Host. Contract dependencies allow work against agreed fixtures before implementation is complete. Record evidence next to each completed task.
+
+Keep campaign state local. Use the submitted screenshot and the question “Em qual dessas opções devo focar?” as the Atlas pilot. Complete milestone A before live integration in C3 and milestone B before accepting C4. Enable the pilot only after the compatible H5 release.
+
+## Desktop routing and targets
+
+| Path | Selection and execution | Max model calls | Max host requests | Proposed p95 |
+| --- | --- | ---: | ---: | --- |
+| Fast | Text or confirmed context identifies the subject. Retrieve directly, then answer. | 1 | 1 | Direct lookup ≤ 300 ms, first useful text ≤ 3 s |
+| Contextual | Resolve a visual or conversational reference with a compact plan, fetch all options together, then answer. | 2 | 1 | First useful text ≤ 5 s, complete ≤ 8 s |
+| Deep | A comparison needs evidence that depends on the first result. Plan, retrieve, refine once, retrieve and answer. | 3 | 2 | Complete ≤ 15 s |
+
+These limits apply to the full turn, including tool continuations. Measure from submission to rendered text and completion. The direct lookup includes local resolution, network and validation. External MCP callers control their own inference.
+
+## C0
+
+**Trace current lookups**
+
+Requires — None
+
+Deliverable — Lookup baseline for each entry point
+
+- [ ] Trace the path from `storage/messages.rs` through `knowledge/games/poe2.rs`, `knowledge/client.rs` and `provider/analysis.rs`. Cover OpenCode and MCP `search_game_rules`. Distinguish disabled, missing vocabulary, unmapped, ambiguous, request sent, timeout, authorization failure, incompatible version, empty result and attached evidence. Track cited evidence separately. Record counts, timing and reason codes without raw text or images.
+- [ ] Use a monotonic clock for submission, planning, lookup, first useful text rendered and completion. Record initial and final path, call counts, cache outcome and timeout stage. Measure the existing flow first.
+
+### Baseline and replay
+
+- [x] Both desktop adapters use the immutable player text from `storage/messages.rs` through `provider/analysis.rs`. OpenCode calls the shared retrieval helper from `provider/opencode/client.rs`. The MCP `search_game_rules` handler passes its own question directly into the same client. The legacy resolver does not read the capture. Exact matches may trigger a search. Unmapped terms, ambiguous labels or missing vocabulary stop before HTTP.
+- [x] Run with `COPLAYER_TRACE_LOOKUPS=1` to collect local stderr counters for `chatgpt`, `opencode_go` and `mcp`. Each `coplayer_lookup` line includes monotonic microseconds from entry to validation or interruption, primary result, term count, attempted searches including OAuth retries, wiki attempts and attached evidence. The legacy path has no model planning or evidence cache. Vocabulary loading can be warm independently. `Timeout` refers to the search stage. `coplayer_inference` counts desktop model dispatch attempts, excluding the external MCP client. No request text, images, IDs, URLs, credentials or evidence are emitted.
+- [x] Both overlay views measure submission to first alphanumeric answer text and completed animated answer after Vue DOM updates. Read `coplayer.firstAnswer` and `coplayer.completeAnswer` through a local PerformanceObserver. Only the latest sample of each type is retained. Progress and reasoning are excluded. This measures DOM updates, not physical display or semantic usefulness. The synthetic overlay test uses a controlled clock and switches views mid-answer.
+- [x] Replay the shared cases by setting `COPLAYER_CONTEXTUAL_CASES` to the absolute path of `importer/data/eval/contextual.v1.json` in Content Host. Run `cargo test --manifest-path src-tauri/Cargo.toml --lib --locked replay_contextual_baseline -- --ignored --nocapture`. The test checks the installed alias digest before sampling. On macOS in the debug profile, all 11 enabled PoE2 cases for 1.0.1.2.2 matched the frozen terms. The first local resolution took 116,440 µs including vocabulary indexing. The next ten took 20–82 µs. This single run excludes HTTP, model generation, UI and image interpretation. It cannot establish a p95 target.
+- [ ] Measure real native submissions for each provider and MCP separately. The current structured answer schema has no knowledge citation field. Record `cited=unknown` until C4 validates explicit rule IDs. Attached evidence counts cannot establish usage. Keep the phase open for live acceptance.
+
+## C1
+
+**Implement the discovery client**
+
+Requires — [C0](#c0), [H1](https://github.com/luccazii/coplayer-content-host/blob/HEAD/docs-ai/09-content-host.md#h1) (contract)
+
+Deliverable — Client passing shared fixtures
+
+- [x] Add typed discovery requests and responses in `knowledge/client.rs`. Keep exact local hits fast. Distinguish ambiguous labels from missing vocabulary. Validate scope and snapshot on every response, deduplicate IDs and handle a legacy host through strict search. A missing local alias may trigger discovery only for validated game labels or approved topics.
+- [x] Cache validated rules locally by campaign, game, patch, snapshot, mode, DLCs, conditions, query and authorization scope. Reuse only with a current snapshot identity. Revalidate stale entries and clear on logout or scope changes. Keep player observations separate from rules.
+
+### C1 delivery and replay
+
+The desktop chat and MCP rules tool share the PoE2 resolver. Direct exact hits outside the approved discovery vocabulary keep the strict endpoint. Approved Atlas and essence topics, selector labels and 22 reward names can use `POST /v1/discover` even with stale local vocabulary. The client sends validated game terms only. Unknown questions without a safe label stay local. The generic screenshot-only prompt still requires C2.
+
+The client checks ordered term results, candidate counts, match types, distinct keys, evidence scope, positive snapshot identity and any pinned snapshot. It deduplicates evidence IDs within each category. A 404 or 405 allows one fallback to strict search. Conflicts, authorization failures, invalid data and timeouts do not trigger that fallback. Conditions stay unconfirmed.
+
+Only successful discovery evidence enters the bounded, in-memory cache. The active scope includes the campaign, host, credential fingerprint, game, release, DLCs, mode, conditions and locale. A query includes its limits, terms and optional snapshot pin. Each reuse requires an authorized 304 for the known snapshot. A new 200 replaces the old result after validation. Credential, settings or scope changes invalidate the cache. Only cache status is added to the optional C0 trace.
+
+Automated checks passed in the desktop repository with `npm run build`, `npm run check:rust` and `npm run test:rust` (189 passed, six opt-in tests skipped). Tests cover label filtering, mixed terms, wrong game or patch, pinned snapshot conflicts, stale replies, duplicate IDs and legacy support. The disposable H1 host returned one recognized and one unknown label in the same request and revalidated the evidence over HTTP 304. Use the [shared plan](https://github.com/luccazii/coplayer-content-host/blob/HEAD/docs-ai/09-contextual-retrieval.md) for the benchmark results and integration setup. With the disposable host configuration supplied by the harness, run the following command.
+
+```sh
+cargo test --manifest-path src-tauri/Cargo.toml --lib --locked replay_discovery_host -- --ignored --nocapture
+```
+
+The test reads `COPLAYER_DISCOVERY_URL`, `COPLAYER_DISCOVERY_TOKEN`, `COPLAYER_DISCOVERY_VERSION` and the test vocabulary under `COPLAYER_POE2_DIR`. It also measures 20 pairs of uncached and revalidated requests from PT-BR input to validated evidence. The harness isolates the import and never activates it in the user's database.
+
+## C2
+
+**Plan from submitted context**
+
+Requires — [C1](#c1), [H2](https://github.com/luccazii/coplayer-content-host/blob/HEAD/docs-ai/09-content-host.md#h2) (contract)
+
+Deliverable — Validated plans for open questions
+
+- [ ] Route explicit, unambiguous questions directly to existing retrieval. For an open decision or unresolved reference, use the configured image-capable provider with the already submitted context to produce a structured plan containing intent, screen, candidate labels, source references, comparison groups and missing inputs. Use relevant same-chat history for follow-ups and distinguish historical observations from current ones. Prefer the current capture. Preserve text-only operation when vision is unavailable.
+- [ ] Validate the plan in Rust. The application owns game, patch, DLCs, credentials and endpoints. Allow only bounded game concepts from the approved vocabulary or validated game UI fields. Reject arbitrary text, embedded instructions, personal identifiers and unsupported conditions. Never forward screenshots, raw prompts, chat history, campaign state or build details to the host. If no safe concept survives, ask for the missing context or answer from visible evidence.
+- [ ] Select fast locally when the subject is clear. Reuse confirmed same-chat context unless superseded by a new capture. Otherwise request a compact structured plan without prose. Group the eight Atlas options together. Skip planning when retrieval is disabled.
+
+## C3
+
+**Run bounded tool calls**
+
+Requires — [C2](#c2), [H3](https://github.com/luccazii/coplayer-content-host/blob/HEAD/docs-ai/09-content-host.md#h3)
+
+Deliverable — One answer per turn with bounded lookups
+
+- [ ] Extract one read-only rules service for desktop chat and MCP. Reuse `search_game_rules` semantics. Implement a provider adapter for constrained tool calls where supported and a structured plan → Rust lookup → answer path otherwise. Verify capabilities separately for Codex and OpenCode. Keep general tools disabled. External MCP clients supply their own question or extracted labels and decide when to invoke the tool.
+- [ ] For grounded choice requests with usable candidates, run the lookup before final generation. Only the deep path permits a second batch for missing effects or linked entities. For example, discover the Atlas choice first, then retrieve the associated essence effects. Cap at two batches per turn, bound evidence size, stop repeated queries and share a deadline. Respect cancellation, chat identity, provider changes and disabled settings throughout. Deliver a single final response on timeout or partial success.
+- [ ] Enforce the table limits in Rust. Batch independent terms in one request. Escalate contextual to deep only for a specific unresolved rule that could change the answer. Carry forward elapsed time and calls. Reserve generation time using C0 measurements, cancel slow lookups and answer with available evidence. Skip optional work when the remaining budget is insufficient.
+
+## C4
+
+**Explain recommendations**
+
+Requires — [C3](#c3), [H4](https://github.com/luccazii/coplayer-content-host/blob/HEAD/docs-ai/09-content-host.md#h4) (contract)
+
+Deliverable — Verified citations and PT-BR status
+
+- [ ] Combine approved rules with local campaign goals, build and current observations. Compare only supported alternatives, explain trade-offs, and distinguish observed text, sourced facts and inference. Avoid market rankings without dated economy evidence. For missing goals, ask whether the player wants crafting materials or sale value when that distinction changes the answer.
+- [ ] Show PT-BR status and expandable sources per message. Distinguish “Base consultada, sem resultados”, “Base indisponível” and “Resposta com fontes”. Verify cited IDs against attached evidence. Record retrieval and citation independently. Never infer model use solely from attachment.
+- [ ] Stream final answer text as soon as supported, preserving structured output validation. Buffer incomplete citations and never expose raw JSON or planner output. If streaming is unavailable, record the first actual rendered answer. Progress indicators do not qualify.
+
+## C5
+
+**Evaluate answers and roll out**
+
+Requires — [C4](#c4), [H5](https://github.com/luccazii/coplayer-content-host/blob/HEAD/docs-ai/09-content-host.md#h5) (contract)
+
+Deliverable — Pilot report and rollback rehearsal
+
+- [ ] Compare generated answers with retrieval off, legacy lookup and contextual lookup using the same provider, image and campaign fixture. Score supported recommendations, incorrect claims, unnecessary questions, citation validity, provider calls, time to first useful answer and gameplay impact. Compare with the proposed targets and derive cost budgets from C0 before rollout.
+- [ ] Report sample counts, p50/p95 and target misses by path, provider and cache state. Separate fallbacks, cancellations and escalations. Test exact questions, the Atlas screenshot, repeated follow-ups and a dependent comparison. Simulate slow host responses and verify the limits without counting degraded replies as grounded successes.
