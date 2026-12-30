@@ -32,7 +32,7 @@ impl TokenBudget {
 
         Self {
             total_tokens,
-            reserved_instructions_tokens: 2_800,
+            reserved_instructions_tokens: 4_200,
             reserved_output_tokens,
             reserved_campaign_context_tokens: 6_000,
         }

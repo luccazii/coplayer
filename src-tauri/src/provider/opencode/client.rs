@@ -19,7 +19,7 @@ use std::time::Duration;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
-fn structured_json_output_appendix(locale: crate::i18n::Locale) -> String {
+pub(crate) fn structured_json_output_appendix(locale: crate::i18n::Locale) -> String {
     let reply_language = locale.ai_reply_language();
 
     format!(
@@ -28,7 +28,7 @@ Output format requirement (mandatory):
 Return ONLY a single raw JSON object without markdown code fences or prose outside the JSON.
 The JSON object must have exactly these top-level keys, emitted in this exact order (\"schemaVersion\", then \"reply\", then \"proposals\") so \"reply\" streams as early as possible:
 - \"schemaVersion\": 1
-- \"reply\": string (your full {reply_language} advisory response in Markdown)
+- \"reply\": string (your {reply_language} Markdown response: concise direct answer first, with any extended context or explanation inside closed <details><summary>...</summary>...</details> blocks)
 - \"proposals\": array of campaign memory proposal objects (may be empty []).
 Each proposal object in \"proposals\" must include:
 \"concept\" (\"country\"|\"in_game_date\"|\"objective\"|\"priority_order\"|\"goal_target\"|\"decision\"|\"open_question\"|\"indicator\"), \

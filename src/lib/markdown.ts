@@ -45,8 +45,14 @@ const BLOCKQUOTE_RE = /^[ ]{0,3}> ?(.*)$/;
 const LIST_ITEM_RE = /^([ ]*)([-*+]|(\d{1,9})[.)])[ \t]+(.*)$/;
 const TASK_PREFIX_RE = /^\[([ xX])\][ \t]+(.*)$/;
 const DETAILS_OPEN_RE = /^[ ]{0,3}<details(?:\s([^>]*))?>[ \t]*(.*)$/i;
+const STREAMING_DETAILS_OPEN_PREFIX_RE =
+  /^[ ]{0,3}<de(?:t(?:a(?:i(?:l(?:s(?:\s[^>]*)?)?)?)?)?)?$/i;
 const SUMMARY_BLOCK_RE = /^\s*<summary(?:\s[^>]*)?>([\s\S]*?)<\/summary>[ \t]*\n?/i;
-const SUMMARY_PARTIAL_RE = /^\s*<summary(?:\s[^>]*)?>(.*)$/i;
+const SUMMARY_PARTIAL_RE = /^\s*<summary(?:\s[^>]*)?>([\s\S]*)$/i;
+const SUMMARY_OPEN_PREFIX_RE = /^\s*<s(?:u(?:m(?:m(?:a(?:r(?:y(?:\s[^>]*)?)?)?)?)?)?)?$/i;
+const TRAILING_SUMMARY_CLOSE_PREFIX_RE = /<\/(?:s(?:u(?:m(?:m(?:a(?:r(?:y\s*)?)?)?)?)?)?)?$/i;
+const TRAILING_DETAILS_CLOSE_PREFIX_RE = /<\/d(?:e(?:t(?:a(?:i(?:l(?:s\s*)?)?)?)?)?)?$/i;
+const TRAILING_BARE_CLOSE_LINE_RE = /(?:^|\n)[ \t]*<\/$/;
 const INLINE_BR_RE = /^<br\s*\/?>/i;
 
 export function parseMarkdown(source: string): MarkdownBlock[] {
@@ -92,6 +98,11 @@ function parseBlocks(lines: string[], depth: number): MarkdownBlock[] {
     }
 
     // 2. Collapsible <details> block (safe structured disclosure, no raw HTML rendering)
+    if (i === lines.length - 1 && STREAMING_DETAILS_OPEN_PREFIX_RE.test(line)) {
+      i += 1;
+      continue;
+    }
+
     const detailsMatch = line.match(DETAILS_OPEN_RE);
     if (detailsMatch) {
       const parsed = parseDetails(lines, i, detailsMatch, depth);
@@ -180,6 +191,7 @@ function parseBlocks(lines: string[], depth: number): MarkdownBlock[] {
       const next = lines[i];
       if (!next.trim()) break;
       if (isOtherBlockStart(next)) break;
+      if (i === lines.length - 1 && STREAMING_DETAILS_OPEN_PREFIX_RE.test(next)) break;
       if (i + 1 < lines.length && isTableStart(next, lines[i + 1])) break;
       paragraphLines.push(next);
       i += 1;
@@ -248,21 +260,7 @@ function parseDetails(
     i += 1;
   }
 
-  let bodyText = innerLines.join("\n").trim();
-  let summaryText = "Detalhes";
-
-  const summaryMatch = bodyText.match(SUMMARY_BLOCK_RE);
-  if (summaryMatch) {
-    summaryText = summaryMatch[1].replace(/\s+/g, " ").trim() || "Detalhes";
-    bodyText = bodyText.slice(summaryMatch[0].length);
-  } else {
-    const partialMatch = bodyText.match(SUMMARY_PARTIAL_RE);
-    if (partialMatch && !bodyText.includes("\n")) {
-      summaryText = partialMatch[1].trim() || "Detalhes";
-      bodyText = "";
-    }
-  }
-
+  const { summaryText, bodyText } = extractDetailsSummaryAndBody(innerLines.join("\n"), closed);
   const trimmedBody = bodyText.trim();
   const blocks =
     trimmedBody && depth < MAX_BLOCK_DEPTH
@@ -280,6 +278,44 @@ function parseDetails(
     },
     nextIndex: i,
   };
+}
+
+function extractDetailsSummaryAndBody(
+  rawInner: string,
+  closed: boolean,
+): { summaryText: string; bodyText: string } {
+  let bodyText = rawInner.trim();
+  if (!closed) {
+    bodyText = bodyText
+      .replace(TRAILING_DETAILS_CLOSE_PREFIX_RE, "")
+      .replace(TRAILING_BARE_CLOSE_LINE_RE, "")
+      .trimEnd();
+  }
+
+  const summaryMatch = bodyText.match(SUMMARY_BLOCK_RE);
+  if (summaryMatch) {
+    const summaryText = summaryMatch[1].replace(/\s+/g, " ").trim() || "Detalhes";
+
+    return { summaryText, bodyText: bodyText.slice(summaryMatch[0].length) };
+  }
+
+  if (!closed) {
+    const partialMatch = bodyText.match(SUMMARY_PARTIAL_RE);
+    if (partialMatch) {
+      const cleaned = partialMatch[1]
+        .replace(TRAILING_SUMMARY_CLOSE_PREFIX_RE, "")
+        .replace(/\s+/g, " ")
+        .trim();
+
+      return { summaryText: cleaned || "Detalhes", bodyText: "" };
+    }
+
+    if (SUMMARY_OPEN_PREFIX_RE.test(bodyText)) {
+      return { summaryText: "Detalhes", bodyText: "" };
+    }
+  }
+
+  return { summaryText: "Detalhes", bodyText };
 }
 
 function parseList(
