@@ -5,29 +5,28 @@ import { getAppInfo, isDesktop, type AppInfo } from "./lib/desktop";
 import CompactOverlay from "./components/overlay/CompactOverlay.vue";
 import FloatingIcon from "./components/overlay/FloatingIcon.vue";
 
-const iconSurface = new URLSearchParams(window.location.search).get("surface") === "icon";
+const surface = new URLSearchParams(window.location.search).get("surface");
+const iconSurface = surface === "icon";
 const desktop = isDesktop();
 const info = ref<AppInfo | null>(null);
 let stopLocaleListener = () => {};
 
-onMounted(async () => {
-  stopLocaleListener = await initLocale(desktop);
+if (iconSurface || (desktop && surface === "overlay")) {
+  document.documentElement.classList.add("native-overlay");
+}
 
-  if (iconSurface) {
-    document.documentElement.classList.add("native-overlay");
-    return;
-  }
-
-  if (!desktop) return;
-
+async function loadAppInfo() {
   try {
     info.value = await getAppInfo();
-    if (info.value.overlayTransparent) {
-      document.documentElement.classList.add("native-overlay");
-    }
   } catch {
     // Non-fatal: CompactOverlay surfaces connection/IPC errors on user actions.
   }
+}
+
+onMounted(async () => {
+  if (desktop && !iconSurface) void loadAppInfo();
+
+  stopLocaleListener = await initLocale(desktop);
 });
 
 onUnmounted(() => {
@@ -45,7 +44,10 @@ onUnmounted(() => {
 :root {
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
   color: #f1f5f7;
-  background: #0b1114;
+  background:
+    radial-gradient(circle at 20% 25%, rgba(28, 56, 74, 0.35), transparent 52%),
+    radial-gradient(circle at 80% 70%, rgba(20, 44, 54, 0.38), transparent 55%),
+    #0b1114;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;

@@ -443,7 +443,7 @@ pub(super) fn create_windows(app: &AppHandle) -> Result<(), Box<dyn std::error::
         let panel = tauri::WebviewWindowBuilder::new(
             app,
             "main",
-            tauri::WebviewUrl::App("index.html".into()),
+            tauri::WebviewUrl::App("index.html?surface=overlay".into()),
         )
         .title("Coplayer")
         .position(bounds.x, bounds.y)
