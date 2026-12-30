@@ -36,6 +36,8 @@ pub(super) struct LookupTrace {
     pub primary: SearchAttempts,
     pub wiki: SearchAttempts,
     pub cache: &'static str,
+    pub planning_us: Option<u128>,
+    pub planned: bool,
     pub terms: usize,
     pub evidence: u32,
 }
@@ -49,6 +51,8 @@ impl LookupTrace {
             primary: SearchAttempts::default(),
             wiki: SearchAttempts::default(),
             cache: "absent",
+            planning_us: None,
+            planned: false,
             terms: 0,
             evidence: 0,
         }
@@ -73,8 +77,15 @@ impl Drop for LookupTrace {
         }
 
         eprintln!(
-            "coplayer_lookup entry={} initial_path=legacy final_path=legacy planning_us=0 evidence_cache={} lookup_us={} status={:?} terms={} requests={} wiki_requests={} attached={} cited=unknown",
+            "coplayer_lookup entry={} initial_path={} final_path={} planning_us={} evidence_cache={} lookup_us={} status={:?} terms={} requests={} wiki_requests={} attached={} cited=unknown",
             self.entry,
+            if self.planning_us.is_some() {
+                "contextual"
+            } else {
+                "fast"
+            },
+            if self.planned { "contextual" } else { "fast" },
+            self.planning_us.unwrap_or_default(),
             self.cache,
             self.started.elapsed().as_micros(),
             self.status,

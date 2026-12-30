@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 
 use super::{
     LookupStatus, LookupTrace, RetrievalOutcome, RetrievalPlan, SearchHost, SearchRequest,
-    WireSearchResponse, decode_response, post_search, search_wire, validate_and_filter_response,
+    WireSearchResponse, post_search, search_wire, validate_and_filter_response,
 };
 
 #[derive(Serialize)]
@@ -239,7 +239,9 @@ async fn request(
             )
             .into());
         }
-        StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => {
+        StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED
+            if search.comparison_groups.is_none() =>
+        {
             trace.cache = "legacy";
             search_wire(
                 host.client,
@@ -252,7 +254,20 @@ async fn request(
             .await?
         }
         StatusCode::OK => {
-            let reply: DiscoveryResponse = decode_response(response, &mut trace.primary).await?;
+            let mut response = response;
+            let mut bytes = Vec::new();
+            while let Some(chunk) = response.chunk().await.map_err(|error| {
+                if error.is_timeout() {
+                    trace.primary.status = LookupStatus::Timeout;
+                }
+                invalid()
+            })? {
+                if bytes.len() + chunk.len() > 256 * 1024 {
+                    return Err(invalid());
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            let reply = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
             validated_evidence(reply, search, &mut trace.primary.status)?
         }
         _ => return Err(invalid()),
@@ -263,8 +278,13 @@ async fn request(
         return Err(invalid());
     }
 
-    let outcome =
-        validate_and_filter_response(&search.game_id, &plan.game_version, wire, &mut trace.status);
+    let outcome = validate_and_filter_response(
+        &search.game_id,
+        &plan.game_version,
+        wire,
+        &mut trace.status,
+        search,
+    );
     if trace.cache != "legacy" {
         CACHE
             .lock()
@@ -299,6 +319,18 @@ fn validated_evidence(
             .any(|(result, term)| !result.matches(term))
     {
         return Err(invalid());
+    }
+
+    if search.comparison_groups.is_some() {
+        let mut keys = HashSet::new();
+        for result in &results {
+            if result.status != Resolution::Matched
+                || matches!(result.candidates[0]._match_kind, MatchKind::Token)
+                || !keys.insert(&result.candidates[0].entity_key)
+            {
+                return Err(invalid());
+            }
+        }
     }
 
     if !results
@@ -374,6 +406,8 @@ mod tests {
         let plan = RetrievalPlan {
             campaign_id: "discovery-test".into(),
             expected_snapshot_id: None,
+            planning_us: None,
+            planned: None,
             game_id: Some("poe2".into()),
             game_version: std::env::var("COPLAYER_DISCOVERY_VERSION").unwrap(),
             active_dlcs: vec![],
@@ -402,7 +436,9 @@ mod tests {
         let response = post_search(&host, "discover", &search, &mut trace.primary)
             .await
             .unwrap();
-        let reply: DiscoveryResponse = decode_response(response, &mut trace.primary).await.unwrap();
+        let reply: DiscoveryResponse = super::super::decode_response(response, &mut trace.primary)
+            .await
+            .unwrap();
         assert_eq!(reply.results.len(), 2);
         assert!(reply.results[0].status == Resolution::Matched);
         assert!(reply.results[1].status == Resolution::Unmatched);
@@ -424,7 +460,50 @@ mod tests {
             println!("Validated snapshot {snapshot_id}, cache {expected}");
         }
 
+        if let Ok(path) = std::env::var("COPLAYER_PLANNER_CASES") {
+            replay_planner(&path, plan.clone(), &token).await;
+        }
         benchmark_question(plan, &token).await;
+    }
+
+    async fn replay_planner(path: &str, mut plan: RetrievalPlan, token: &str) {
+        let fixture: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let topics: serde_json::Value =
+            serde_json::from_str(include_str!("../games/poe2-planner.json")).unwrap();
+        assert_eq!(fixture["topics"], topics);
+        let case = &fixture["cases"][0];
+        assert_eq!(case["case_id"], "atlas-choice");
+        plan.player_text = case["question_pt_br"].as_str().unwrap().into();
+        let output = serde_json::json!({"intent":"compare","screen":"atlas","source":"current_image",
+            "missing":"goal","topics":[3,4,5,6,7,8,9,10],"comparison_groups":case["comparison_groups"]});
+        plan.planned = Some(
+            crate::knowledge::planner::validate(&output.to_string(), &["current_image"]).unwrap(),
+        );
+        let request = super::super::prepare_request(&plan, "poe2", true).unwrap();
+        assert_eq!(serde_json::json!(request.terms), case["terms"]);
+        assert!(
+            !serde_json::to_string(&request)
+                .unwrap()
+                .contains(&plan.player_text)
+        );
+        for expected in ["miss", "hit"] {
+            let mut trace = LookupTrace::new("planner");
+            let response =
+                super::super::run_lookup(&plan, Some(token), Duration::from_secs(6), &mut trace)
+                    .await;
+            let RetrievalOutcome::Attached { evidence, .. } = response else {
+                panic!("{response:?}")
+            };
+            let notes = evidence.versioned.unwrap().notes;
+            assert_eq!(notes.len(), 8);
+            for label in &request.terms {
+                assert!(notes.iter().any(|note| note.body.contains(label)));
+            }
+            assert_eq!(trace.cache, expected);
+            assert_eq!(trace.primary.requests, 1);
+            println!("C2: eight Atlas groups validated, cache {expected}");
+        }
     }
 
     async fn benchmark_question(mut contextual: RetrievalPlan, token: &str) {

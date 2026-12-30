@@ -63,6 +63,8 @@ struct WireReleaseSummary {
 pub(super) struct SearchRequest {
     #[serde(skip)]
     discover: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    comparison_groups: Option<Vec<Vec<usize>>>,
     pub game_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
@@ -564,6 +566,7 @@ fn prepare_request(
     }
 
     let (terms, discover) = match game_id {
+        "poe2" if let Some(selected) = &plan.planned => (selected.terms.clone(), true),
         "poe2" if contextual => games::poe2::lookup_terms(version, &plan.player_text)?,
         "poe2" => (games::poe2::resolve(version, &plan.player_text)?, false),
         _ => (
@@ -593,7 +596,9 @@ fn prepare_request(
         (!version.is_empty()).then(|| version.to_string())
     };
 
+    let planned = plan.planned.as_ref();
     Ok(SearchRequest {
+        comparison_groups: planned.map(|p| p.groups.clone()),
         discover,
         game_id: game_id.to_string(),
         version: request_version,
@@ -603,8 +608,16 @@ fn prepare_request(
         confirmed_entities: Vec::new(),
         confirmed_conditions: Vec::new(),
         mode: "sql",
-        limit: MAX_EVIDENCE_ITEMS as i64,
-        context_bytes: MAX_EVIDENCE_BYTES,
+        limit: if planned.is_some() {
+            20
+        } else {
+            MAX_EVIDENCE_ITEMS as i64
+        },
+        context_bytes: if planned.is_some() {
+            32768
+        } else {
+            MAX_EVIDENCE_BYTES
+        },
     })
 }
 
@@ -627,6 +640,8 @@ pub(super) async fn run_lookup(
     timeout: Duration,
     trace: &mut LookupTrace,
 ) -> RetrievalOutcome {
+    trace.planning_us = plan.planning_us;
+    trace.planned = plan.planned.is_some();
     if !plan.settings.enabled || plan.settings.api_url.trim().is_empty() {
         return RetrievalOutcome::Disabled;
     }
@@ -800,9 +815,13 @@ pub(super) async fn run_lookup(
                 .into(),
             }
         }
-        Ok(wire) => {
-            validate_and_filter_response(game_id, &plan.game_version, wire, &mut trace.status)
-        }
+        Ok(wire) => validate_and_filter_response(
+            game_id,
+            &plan.game_version,
+            wire,
+            &mut trace.status,
+            &request_body,
+        ),
         Err(reason) => {
             trace.status = trace.primary.status;
             RetrievalOutcome::Fallback { reason }
@@ -818,6 +837,7 @@ pub(super) async fn run_lookup(
 fn build_wiki_request(versioned: &SearchRequest) -> SearchRequest {
     SearchRequest {
         discover: false,
+        comparison_groups: None,
         game_id: versioned.game_id.clone(),
         version: Some(WIKI_REFERENCE_VERSION.into()),
         version_policy: "exact",
@@ -1087,6 +1107,7 @@ fn validate_and_filter_response(
     requested_version: &str,
     wire: WireSearchResponse,
     status: &mut LookupStatus,
+    request: &SearchRequest,
 ) -> RetrievalOutcome {
     *status = LookupStatus::IncompatibleGame;
     if wire.game_id != expected_game_id {
@@ -1281,8 +1302,8 @@ fn validate_and_filter_response(
         safe_notices,
         safe_facts,
         safe_notes,
-        MAX_EVIDENCE_ITEMS,
-        MAX_EVIDENCE_BYTES,
+        request.limit as usize,
+        request.context_bytes,
     );
     let evidence_count = (removal_notices.len() + facts.len() + notes.len()) as u32;
 

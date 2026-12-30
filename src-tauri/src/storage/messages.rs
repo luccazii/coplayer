@@ -610,6 +610,8 @@ impl Store {
         let retrieval = RetrievalPlan {
             campaign_id: campaign_id.to_owned(),
             expected_snapshot_id: None,
+            planning_us: None,
+            planned: None,
             game_id: resolve_knowledge_game_id(&game),
             game_version: configuration.game_version.clone(),
             active_dlcs: configuration.active_dlcs.clone(),

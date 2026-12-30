@@ -567,6 +567,31 @@ async fn cancel_and_finish(state: &ProviderState, epoch: u64, message: &str) {
     inner.finish_analysis();
 }
 
+pub(super) mod planner;
+
+fn inference_request(
+    client: &reqwest::Client,
+    model: &OpenCodeModelSpec,
+    api_key: &str,
+    chat_id: &str,
+    body: &Value,
+) -> reqwest::RequestBuilder {
+    let mut req = client
+        .post(&model.endpoint_url)
+        .bearer_auth(api_key)
+        .header("Accept", "text/event-stream")
+        .header("x-opencode-session", format!("ses_{chat_id}"))
+        .json(body);
+
+    if model.protocol == OpenCodeProtocol::Anthropic {
+        req = req.header("anthropic-version", "2023-06-01");
+    } else if model.protocol == OpenCodeProtocol::Google {
+        req = req.header("x-goog-api-key", api_key);
+    }
+
+    req
+}
+
 pub(crate) async fn analyze_opencode_inner(
     state: &ProviderState,
     epoch: u64,
@@ -579,6 +604,33 @@ pub(crate) async fn analyze_opencode_inner(
         fail_and_finish(state, epoch, "Endpoint do OpenCode Go não confiável.").await;
         return Ok(());
     }
+
+    let client = match reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(CONNECT_TIMEOUT)
+        .user_agent(user_agent())
+        .build()
+    {
+        Ok(client) => client,
+        Err(_) => {
+            fail_and_finish(
+                state,
+                epoch,
+                "Falha ao inicializar cliente HTTPS para o OpenCode Go.",
+            )
+            .await;
+            return Ok(());
+        }
+    };
+
+    let chat = match &job.input {
+        AnalysisInput::Structured { request, .. } => request.chat_id.clone(),
+        _ => String::new(),
+    };
+    crate::provider::planning::prepare(state, epoch, job, async |input| {
+        planner::infer(&client, model, api_key, &chat, input).await
+    })
+    .await;
 
     let Some(retrieved_evidence) = resolve_retrieval_with_token(state, epoch, job, None).await?
     else {
@@ -595,7 +647,6 @@ pub(crate) async fn analyze_opencode_inner(
         return Ok(());
     };
 
-    let chat_id = request.chat_id.clone();
     let appendix = structured_json_output_appendix(crate::i18n::current());
     let system_instructions = format!("{}\n\n{appendix}", job.instructions);
 
@@ -650,36 +701,7 @@ pub(crate) async fn analyze_opencode_inner(
         analysis.message = "Análise em andamento pela assinatura OpenCode Go.".into();
     }
 
-    let client = match reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(CONNECT_TIMEOUT)
-        .user_agent(user_agent())
-        .build()
-    {
-        Ok(client) => client,
-        Err(_) => {
-            fail_and_finish(
-                state,
-                epoch,
-                "Falha ao inicializar cliente HTTPS para o OpenCode Go.",
-            )
-            .await;
-            return Ok(());
-        }
-    };
-
-    let mut req = client
-        .post(&model.endpoint_url)
-        .bearer_auth(api_key)
-        .header("Accept", "text/event-stream")
-        .header("x-opencode-session", format!("ses_{chat_id}"))
-        .json(&body);
-
-    if model.protocol == OpenCodeProtocol::Anthropic {
-        req = req.header("anthropic-version", "2023-06-01");
-    } else if model.protocol == OpenCodeProtocol::Google {
-        req = req.header("x-goog-api-key", api_key);
-    }
+    let req = inference_request(&client, model, api_key, &chat, &body);
 
     let mut response = tokio::select! {
         biased;

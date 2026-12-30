@@ -347,11 +347,15 @@ pub(crate) fn resolve(version: &str, text: &str) -> Result<Vec<String>, LookupSt
     vocabulary(version, &question)?.try_matches(&question)
 }
 
-fn vocabulary(version: &str, question: &str) -> Result<Arc<Vocabulary>, LookupStatus> {
-    if ["poe i", "poe1", "path of exile i"]
+pub(crate) fn mentions_poe1(text: &str) -> bool {
+    let question = normalize(text);
+    ["poe i", "poe1", "path of exile i"]
         .iter()
-        .any(|pattern| contains_phrase(question, pattern))
-    {
+        .any(|pattern| contains_phrase(&question, pattern))
+}
+
+fn vocabulary(version: &str, question: &str) -> Result<Arc<Vocabulary>, LookupStatus> {
+    if mentions_poe1(question) {
         return Err(LookupStatus::Unmapped);
     }
 

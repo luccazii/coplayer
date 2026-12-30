@@ -497,6 +497,11 @@ async fn analyze_inner(
         }
     }
 
+    super::planning::prepare(state, epoch, job, async |input| {
+        super::planning::codex(rpc, model, root(app).ok()?.join("workspace"), input).await
+    })
+    .await;
+
     let Some(retrieved_evidence) = resolve_retrieval(state, epoch, job).await? else {
         return Ok(());
     };
