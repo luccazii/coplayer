@@ -4,6 +4,7 @@ use serde::Serialize;
 
 mod poe2;
 
+pub(crate) use poe2::list_local_versions as poe2_list_local_versions;
 pub(crate) use poe2::patch_supported as poe2_patch_supported;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -478,8 +479,11 @@ pub fn known_games() -> Vec<KnownGame> {
     ]
 }
 
-pub fn resolve_knowledge_game_id(game: &crate::game::ResolvedGame) -> Option<String> {
-    if let Some(id) = game.view.game_id {
+pub fn resolve_knowledge_game_id_from_parts(
+    game_id: Option<&str>,
+    custom_name: Option<&str>,
+) -> Option<String> {
+    if let Some(id) = game_id.map(str::trim).filter(|id| !id.is_empty()) {
         if id == "victoria3" {
             return Some("victoria_3".into());
         }
@@ -487,12 +491,20 @@ pub fn resolve_knowledge_game_id(game: &crate::game::ResolvedGame) -> Option<Str
         return Some(id.to_string());
     }
 
-    let custom = game.view.display_name.trim().to_lowercase();
+    let custom = custom_name
+        .map(str::trim)
+        .unwrap_or_default()
+        .to_lowercase();
+
     if custom == "frontier_ledger" || custom == "frontier ledger" {
         return Some("frontier_ledger".into());
     }
 
     None
+}
+
+pub fn resolve_knowledge_game_id(game: &crate::game::ResolvedGame) -> Option<String> {
+    resolve_knowledge_game_id_from_parts(game.view.game_id, Some(&game.view.display_name))
 }
 
 #[cfg(test)]

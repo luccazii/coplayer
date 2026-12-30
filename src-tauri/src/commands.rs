@@ -99,6 +99,73 @@ pub fn game_catalog() -> Vec<crate::game::GameCatalogEntry> {
 }
 
 #[tauri::command]
+pub async fn game_available_versions(
+    storage: State<'_, StorageState>,
+    game_id: Option<String>,
+    custom_name: Option<String>,
+) -> Result<crate::game::versions::AvailableVersionsResponse, String> {
+    let (settings, campaign_history) = {
+        let store = storage.0.lock().map_err(|e| e.to_string())?;
+        let settings = store.knowledge_settings()?;
+        let history = store.distinct_game_versions(game_id.as_deref(), custom_name.as_deref())?;
+
+        (settings, history)
+    };
+
+    let local_catalog = if game_id.as_deref().map(str::trim) == Some("poe2") {
+        knowledge::games::poe2_list_local_versions()
+    } else {
+        Vec::new()
+    };
+
+    let kb_game_id = knowledge::games::resolve_knowledge_game_id_from_parts(
+        game_id.as_deref(),
+        custom_name.as_deref(),
+    );
+
+    let mut remote = Vec::new();
+    let mut knowledge_base_checked = false;
+    let mut knowledge_base_error = None;
+
+    if settings.enabled
+        && !settings.api_url.trim().is_empty()
+        && let Some(target_game_id) = kb_game_id
+    {
+        knowledge_base_checked = true;
+
+        match knowledge::client::fetch_games_authenticated(&settings.api_url).await {
+            Ok(games) => {
+                if let Some(entry) = games
+                    .into_iter()
+                    .find(|item| item.game_id == target_game_id)
+                {
+                    remote = entry
+                        .releases
+                        .into_iter()
+                        .map(|release| crate::game::versions::RemoteVersionEntry {
+                            version: release.version,
+                            build: release.build,
+                        })
+                        .collect();
+                }
+            }
+            Err(err) => {
+                knowledge_base_error = Some(err);
+            }
+        }
+    }
+
+    let versions =
+        crate::game::versions::merge_and_sort_versions(remote, local_catalog, campaign_history);
+
+    Ok(crate::game::versions::AvailableVersionsResponse {
+        versions,
+        knowledge_base_checked,
+        knowledge_base_error,
+    })
+}
+
+#[tauri::command]
 pub fn campaign_workspace(state: State<'_, StorageState>) -> Result<Workspace, String> {
     state.0.lock().map_err(|e| e.to_string())?.workspace()
 }

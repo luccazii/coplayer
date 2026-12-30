@@ -1,9 +1,15 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { useI18n } from "../../i18n";
 import type { NewCampaign } from "../../lib/campaigns";
-import type { GameCatalogEntry, GameSelection } from "../../lib/games";
+import {
+  isAlwaysLatestGame,
+  LATEST_GAME_VERSION,
+  type GameCatalogEntry,
+  type GameSelection,
+} from "../../lib/games";
 import CampaignDlcs from "../campaigns/CampaignDlcs.vue";
+import GameVersionCombobox from "../campaigns/GameVersionCombobox.vue";
 import OverlayIcons from "../overlay/OverlayIcons.vue";
 
 interface Props {
@@ -15,9 +21,13 @@ const props = defineProps<Props>();
 const emit = defineEmits<{ back: [] }>();
 const { t } = useI18n();
 
+function defaultVersionFor(entry: GameCatalogEntry | null | undefined): string {
+  return isAlwaysLatestGame(entry) || entry?.versionRequired ? LATEST_GAME_VERSION : "";
+}
+
 const selectedIndex = ref(0);
 const name = ref("");
-const version = ref("");
+const version = ref(defaultVersionFor(props.catalog[0]));
 const customName = ref("");
 const processHint = ref("");
 const activeDlcs = ref<string[]>([]);
@@ -27,6 +37,16 @@ const busy = ref(false);
 const error = ref("");
 
 const selectedGame = computed(() => props.catalog[selectedIndex.value] ?? null);
+
+watch(
+  selectedGame,
+  (entry, previous) => {
+    if (!previous && !version.value && entry) {
+      version.value = defaultVersionFor(entry);
+    }
+  },
+  { immediate: true },
+);
 
 function gameCardSubtitle(entry: GameCatalogEntry): string {
   if (entry.kind === "custom") {
@@ -40,7 +60,7 @@ function selectGame(index: number) {
   if (index === selectedIndex.value) return;
 
   selectedIndex.value = index;
-  version.value = "";
+  version.value = defaultVersionFor(props.catalog[index]);
   activeDlcs.value = [];
   confirmed.value = false;
   noDlcs.value = false;
@@ -66,7 +86,7 @@ async function submit() {
     await props.create({
       game: buildSelection(entry),
       name: name.value,
-      gameVersion: version.value,
+      gameVersion: isAlwaysLatestGame(entry) ? LATEST_GAME_VERSION : version.value,
       activeDlcs: [...activeDlcs.value],
       dlcsConfirmed: confirmed.value,
       noDlcsConfirmed: noDlcs.value,
@@ -135,7 +155,7 @@ async function submit() {
           </div>
         </template>
 
-        <div class="field-row">
+        <div class="field-row" :class="{ 'single-field': isAlwaysLatestGame(selectedGame) }">
           <div class="field-group">
             <label for="ob-campaign-name">{{ t("campaigns.field.campaignName") }}</label>
             <input
@@ -147,17 +167,18 @@ async function submit() {
               :placeholder="selectedGame.campaignPlaceholder"
             />
           </div>
-          <div class="field-group">
+          <div v-if="!isAlwaysLatestGame(selectedGame)" class="field-group">
             <label for="ob-game-version">
               {{ t("campaigns.field.gameVersion") }}<span v-if="!selectedGame.versionRequired"> ({{ t("common.optional") }})</span>
             </label>
-            <input
-              id="ob-game-version"
+            <GameVersionCombobox
               v-model="version"
-              maxlength="80"
+              input-id="ob-game-version"
+              :game-id="selectedGame.gameId"
+              :custom-name="selectedGame.kind === 'custom' ? customName : null"
               :required="selectedGame.versionRequired"
-              autocomplete="off"
               :placeholder="selectedGame.versionPlaceholder"
+              :disabled="busy"
             />
           </div>
         </div>
@@ -304,6 +325,10 @@ h1 {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
   margin-bottom: 10px;
+}
+
+.field-row.single-field {
+  grid-template-columns: 1fr;
 }
 
 .field-group {

@@ -71,6 +71,7 @@ pub fn run() {
             commands::app_get_locale,
             commands::app_set_locale,
             commands::game_catalog,
+            commands::game_available_versions,
             commands::knowledge_status,
             commands::knowledge_save_settings,
             commands::knowledge_save_token,

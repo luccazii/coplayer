@@ -8,6 +8,7 @@ pub mod poe2_campaign;
 pub mod poe2_comparison;
 pub mod poe2_encounters;
 pub mod poe2_endgame;
+pub mod versions;
 pub mod victoria3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -15,6 +16,7 @@ pub mod victoria3;
 pub enum VersionRequirement {
     Required,
     Optional,
+    AlwaysLatest,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -156,6 +158,7 @@ pub struct CampaignGameView {
     pub display_name: String,
     pub process_hint: Option<String>,
     pub version_required: bool,
+    pub version_policy: VersionRequirement,
     pub dlc_policy: DlcPolicy,
     #[serde(flatten)]
     pub ui: GameUiTerms,
@@ -265,6 +268,7 @@ impl GamePreset {
                 display_name: name.into(),
                 process_hint,
                 version_required: self.policy.version == VersionRequirement::Required,
+                version_policy: self.policy.version,
                 dlc_policy: self.policy.dlcs,
                 ui: self.ui.for_locale(locale),
             },
@@ -272,16 +276,24 @@ impl GamePreset {
     }
 
     pub fn validate_configuration(&self, input: &mut NewCampaign) -> Result<(), String> {
-        input.game_version = input.game_version.trim().to_owned();
-        if self.policy.version == VersionRequirement::Required || !input.game_version.is_empty() {
-            input.game_version = bounded_text(
-                &input.game_version,
-                80,
-                pick(
-                    "Enter the game version (up to 80 bytes).",
-                    "Informe a versão do jogo (até 80 bytes).",
-                ),
-            )?;
+        if self.policy.version == VersionRequirement::AlwaysLatest {
+            input.game_version = versions::LATEST_VERSION.to_owned();
+        } else {
+            input.game_version = input.game_version.trim().to_owned();
+            if versions::is_latest_version(&input.game_version) {
+                input.game_version = versions::LATEST_VERSION.to_owned();
+            }
+            if self.policy.version == VersionRequirement::Required || !input.game_version.is_empty()
+            {
+                input.game_version = bounded_text(
+                    &input.game_version,
+                    80,
+                    pick(
+                        "Enter the game version (up to 80 bytes).",
+                        "Informe a versão do jogo (até 80 bytes).",
+                    ),
+                )?;
+            }
         }
 
         if self.policy.dlcs == DlcPolicy::Unsupported && !input.active_dlcs.is_empty() {
@@ -385,10 +397,13 @@ mod tests {
         let entries = serde_json::to_value(catalog()).unwrap();
         assert_eq!(entries[0]["gameId"], "victoria3");
         assert_eq!(entries[0]["versionRequired"], true);
+        assert_eq!(entries[0]["versionPolicy"], "required");
         assert_eq!(entries[0]["knownDlcs"].as_array().unwrap().len(), 7);
         assert_eq!(entries[1]["gameId"], "poe2");
-        assert_eq!(entries[1]["versionRequired"], true);
+        assert_eq!(entries[1]["versionRequired"], false);
+        assert_eq!(entries[1]["versionPolicy"], "always_latest");
         assert_eq!(entries[1]["dlcPolicy"], "unsupported");
+        assert_eq!(entries[2]["versionPolicy"], "optional");
         assert_eq!(entries[2]["dlcPolicy"], "optional_list");
         assert!(
             GameSelection::Builtin {
