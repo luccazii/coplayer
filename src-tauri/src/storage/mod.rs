@@ -73,6 +73,22 @@ pub struct PendingAttachment {
     pub name: String,
     pub data: Vec<u8>,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdaterPreferences {
+    pub auto_check: bool,
+    pub include_prereleases: bool,
+}
+
+impl Default for UpdaterPreferences {
+    fn default() -> Self {
+        Self {
+            auto_check: true,
+            include_prereleases: true,
+        }
+    }
+}
+
 pub struct StorageState(pub Mutex<Store>);
 pub struct Store {
     connection: Connection,
@@ -226,7 +242,7 @@ impl Store {
         let version: u32 = connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .map_err(failure)?;
-        if version > 17 {
+        if version > 18 {
             return Err(pick(
                 "This database was created by a newer version of Coplayer.",
                 "Este banco foi criado por uma versão mais recente do Coplayer.",
@@ -375,6 +391,13 @@ impl Store {
             tx.commit().map_err(failure)?;
         }
 
+        if version < 18 {
+            let tx = connection.transaction().map_err(failure)?;
+            tx.execute_batch(include_str!("updater.sql"))
+                .map_err(failure)?;
+            tx.commit().map_err(failure)?;
+        }
+
         let store = Self {
             connection,
             root: root.to_path_buf(),
@@ -442,6 +465,48 @@ impl Store {
             .map_err(failure)?;
 
         Ok(())
+    }
+
+    pub fn updater_preferences(&self) -> Result<UpdaterPreferences, String> {
+        let row: Option<(i64, i64)> = self
+            .connection
+            .query_row(
+                "SELECT auto_check_updates, include_prereleases FROM app_settings WHERE singleton = 1",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(failure)?;
+
+        let Some((auto_check, include_prereleases)) = row else {
+            return Ok(UpdaterPreferences::default());
+        };
+
+        Ok(UpdaterPreferences {
+            auto_check: auto_check != 0,
+            include_prereleases: include_prereleases != 0,
+        })
+    }
+
+    pub fn set_updater_preferences(
+        &mut self,
+        preferences: UpdaterPreferences,
+    ) -> Result<UpdaterPreferences, String> {
+        let auto_check = i64::from(preferences.auto_check);
+        let include_prereleases = i64::from(preferences.include_prereleases);
+
+        self.connection
+            .execute(
+                "INSERT INTO app_settings (singleton, auto_check_updates, include_prereleases)
+                 VALUES (1, ?1, ?2)
+                 ON CONFLICT(singleton) DO UPDATE SET
+                   auto_check_updates = excluded.auto_check_updates,
+                   include_prereleases = excluded.include_prereleases",
+                params![auto_check, include_prereleases],
+            )
+            .map_err(failure)?;
+
+        self.updater_preferences()
     }
 
     fn path(&self, id: &str, mime: &str) -> Result<PathBuf, String> {

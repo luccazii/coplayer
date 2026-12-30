@@ -493,7 +493,7 @@ fn v1_migration_preserves_attachment_files_and_is_atomic() {
             .connection
             .pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))
             .unwrap(),
-        17
+        18
     );
 }
 
@@ -2182,7 +2182,7 @@ fn v8_capture_shortcut_setting_persists_and_migration_preserves_v7_data() {
             .connection
             .pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))
             .unwrap(),
-        17
+        18
     );
     drop(store);
 
@@ -2249,7 +2249,7 @@ fn sqlite_v8_to_v9_migration_defaults_existing_analyses_and_persists_provider_se
             .connection
             .pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))
             .unwrap(),
-        17
+        18
     );
     let migrated = store.chat_analysis("camp-1", "chat-1", "msg-1").unwrap();
     assert_eq!(migrated.provider, "chatgpt");
@@ -2443,7 +2443,7 @@ fn locale_migration_v16_to_v17_preserves_settings_and_validates_values() {
         .connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 17);
+    assert_eq!(version, 18);
 }
 
 #[test]
@@ -2532,5 +2532,55 @@ fn distinct_game_versions_returns_recency_ordered_versions_for_builtin_and_custo
             .distinct_game_versions(None, Some("FRONTIER LEDGER"))
             .unwrap(),
         vec!["1.4", "1.2"]
+    );
+}
+
+#[test]
+fn v18_migration_preserves_app_settings_and_persists_updater_preferences() {
+    let directory = TestDirectory::new();
+    let mut store = directory.open();
+    store.set_locale(crate::i18n::Locale::En).unwrap();
+    store
+        .connection
+        .execute_batch(
+            "ALTER TABLE app_settings DROP COLUMN include_prereleases;
+             ALTER TABLE app_settings DROP COLUMN auto_check_updates;
+             PRAGMA user_version = 17;",
+        )
+        .unwrap();
+    drop(store);
+
+    let mut store = directory.open();
+    assert_eq!(store.locale().unwrap(), Some(crate::i18n::Locale::En));
+    assert_eq!(
+        store.updater_preferences().unwrap(),
+        UpdaterPreferences {
+            auto_check: true,
+            include_prereleases: true,
+        }
+    );
+
+    let saved = store
+        .set_updater_preferences(UpdaterPreferences {
+            auto_check: false,
+            include_prereleases: false,
+        })
+        .unwrap();
+    assert_eq!(
+        saved,
+        UpdaterPreferences {
+            auto_check: false,
+            include_prereleases: false,
+        }
+    );
+    drop(store);
+
+    let reopened = directory.open();
+    assert_eq!(
+        reopened.updater_preferences().unwrap(),
+        UpdaterPreferences {
+            auto_check: false,
+            include_prereleases: false,
+        }
     );
 }

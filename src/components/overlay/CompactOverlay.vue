@@ -36,6 +36,7 @@ import { useCampaignWorkspace } from "../../composables/useCampaignWorkspace";
 import { useOverlayNavigation } from "../../composables/useOverlayNavigation";
 import { useOverlayProvider } from "../../composables/useOverlayProvider";
 import { useOverlayCapture } from "../../composables/useOverlayCapture";
+import { useAppUpdater } from "../../composables/useAppUpdater";
 import type { AppInfo } from "../../lib/desktop";
 import { gameCatalog, type GameCatalogEntry } from "../../lib/games";
 import { knowledgeStatus, type KnowledgeStatus } from "../../lib/knowledge";
@@ -52,6 +53,7 @@ import ResponseCard from "./ResponseCard.vue";
 import Poe2CompareCard from "./Poe2CompareCard.vue";
 import MessageComposer from "./MessageComposer.vue";
 import AttachmentPreview from "./AttachmentPreview.vue";
+import UpdateBanner from "./UpdateBanner.vue";
 
 const props = defineProps<{ info: AppInfo | null; desktop: boolean }>();
 const { t } = useI18n();
@@ -85,6 +87,12 @@ const {
   canSend, activeModelName, activeAnalysisMessage,
   featuredAnalysisMessage, refreshProvider, listenForProviderEvents, releaseProviderSubscriptions,
 } = useOverlayProvider(props, workspace, applyWorkspace);
+
+const {
+  updaterStatus, updaterProgress, showBanner: showUpdateBanner,
+  refreshUpdater, checkForUpdates, installUpdate, saveUpdaterPreferences,
+  dismissBanner: dismissUpdateBanner, listenForUpdaterEvents, releaseUpdaterSubscriptions,
+} = useAppUpdater(props);
 
 const analysisStartedAt = computed(() => {
   const submission = submittedAnalysis.value;
@@ -507,6 +515,9 @@ async function initializeOverlay() {
     await listenForProviderEvents();
     if (disposed) return;
 
+    await listenForUpdaterEvents();
+    if (disposed) return;
+
     const [loadedPolicy, loadedWorkspace, loadedCatalog, loadedKnowledge] = await Promise.all([
       attachmentPolicy(),
       campaignWorkspace(),
@@ -522,10 +533,12 @@ async function initializeOverlay() {
     applyWorkspace(loadedWorkspace);
     workspaceReady.value = true;
     void refreshProvider();
+    void refreshUpdater();
   } catch (cause) {
     if (!disposed) workspaceReady.value = true;
     releaseSubscriptions();
     releaseProviderSubscriptions();
+    releaseUpdaterSubscriptions();
     throw cause;
   }
 }
@@ -641,6 +654,13 @@ onUnmounted(() => {
           @ask-comparison="askCompareInChat"
         />
 
+        <UpdateBanner
+          v-if="showUpdateBanner && updaterStatus?.available"
+          :version="updaterStatus.available.version"
+          @update="settingsDialog?.open('updates')"
+          @dismiss="dismissUpdateBanner"
+        />
+
         <MessageComposer
           ref="composer"
           v-model:draft="draft"
@@ -716,11 +736,16 @@ onUnmounted(() => {
       :provider-busy="providerBusy"
       :platform="platform"
       :knowledge="knowledge"
+      :updater-status="updaterStatus"
+      :updater-progress="updaterProgress"
       :model="model"
       @update:model="(value) => run(() => selectModel(value))"
       @refresh-platform="refreshPlatform"
       @refresh-provider="refreshProvider"
       @refresh-knowledge="refreshKnowledge"
+      @check-updates="void checkForUpdates()"
+      @install-update="void installUpdate()"
+      @save-updater-preferences="(prefs) => void saveUpdaterPreferences(prefs)"
       @locale-changed="handleLocaleChanged"
     />
 

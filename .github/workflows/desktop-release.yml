@@ -71,9 +71,11 @@ jobs:
       matrix:
         platform: ${{ fromJSON(needs.plan.outputs.platforms) }}
     uses: ./.github/workflows/desktop-command.yml
+    secrets: inherit
     with:
       platform: ${{ matrix.platform }}
       command: release
+      release_tag: ${{ inputs.tag }}
 
   publish:
     needs: [plan, build]
@@ -84,6 +86,13 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
       - uses: actions/download-artifact@v4
         with:
           pattern: coplayer-release-*
@@ -122,8 +131,18 @@ jobs:
             esac
 
             (cd "$directory" && sha256sum --check -- "$checksum")
-            assets+=("$directory"/*)
+            for file in "$directory"/*; do
+              if [[ "$file" == *.sig ]]; then
+                continue
+              fi
+              assets+=("$file")
+            done
           done <<< "$platforms"
+
+          RELEASE_NOTES="$notes" node scripts/generate-updater-manifest.mjs
+          if [[ -f release-assets/latest.json ]]; then
+            assets+=("release-assets/latest.json")
+          fi
 
           tag_ref="refs/tags/$RELEASE_TAG"
           refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$RELEASE_TAG" --jq '.[].ref')
