@@ -52,9 +52,11 @@ impl Store {
             ).map_err(failure)?;
             tx.execute(
                 "INSERT INTO chat_analyses (message_id, provider, model, status, response, detail,
-                    retrieval_status, retrieval_detail, retrieval_snapshot_id, retrieval_evidence_count)
+                    retrieval_status, retrieval_outcome, citation_status, retrieval_detail,
+                    retrieval_snapshot_id, retrieval_evidence_count, retrieval_sources_json, cited_sources_json)
                  SELECT ?1, provider, model, status, response, detail,
-                    retrieval_status, retrieval_detail, retrieval_snapshot_id, retrieval_evidence_count
+                    retrieval_status, retrieval_outcome, citation_status, retrieval_detail,
+                    retrieval_snapshot_id, retrieval_evidence_count, retrieval_sources_json, cited_sources_json
                  FROM chat_analyses WHERE message_id=?2 AND status!='pending'",
                 params![message, source],
             ).map_err(failure)?;

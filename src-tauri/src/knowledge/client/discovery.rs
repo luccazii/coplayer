@@ -7,8 +7,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{
-    ApprovedComparisonGroup, ComparisonGroupStatus, LookupStatus, LookupTrace, RetrievalOutcome,
-    RetrievalPlan, SearchHost, SearchRequest, WireSearchResponse, post_search, search_wire,
+    ApprovedComparisonGroup, ComparisonGroupMissingReason, ComparisonGroupStatus, LookupStatus,
+    LookupTrace, RetrievalOutcome, RetrievalPlan, SearchHost, SearchRequest, WireSearchResponse,
+    clean_optional_label, post_search, sanitize_limitations, search_wire,
     validate_and_filter_response,
 };
 use std::time::Duration;
@@ -42,11 +43,21 @@ struct WireComparisonGroup {
     entity_keys: Vec<String>,
     status: ComparisonGroupStatus,
     #[serde(default)]
+    missing_reason: Option<ComparisonGroupMissingReason>,
+    #[serde(default)]
+    patch: Option<String>,
+    #[serde(default)]
     fact_ids: Vec<i64>,
     #[serde(default)]
     note_ids: Vec<i64>,
     #[serde(default)]
     removal_notice_ids: Vec<i64>,
+    #[serde(default)]
+    provenance_ids: Vec<String>,
+    #[serde(default)]
+    source_labels: Vec<String>,
+    #[serde(default)]
+    limitations: Vec<String>,
     #[serde(default)]
     missing_terms: Vec<String>,
 }
@@ -358,6 +369,12 @@ fn filter_approved_groups(
     let fact_ids: HashSet<i64> = facts.iter().map(|f| f.id).collect();
     let note_ids: HashSet<i64> = notes.iter().map(|n| n.id).collect();
     let notice_ids: HashSet<i64> = notices.iter().map(|n| n.id).collect();
+    let approved_provenances: HashSet<&str> = notices
+        .iter()
+        .map(|n| n.provenance_id.as_str())
+        .chain(facts.iter().map(|f| f.provenance_id.as_str()))
+        .chain(notes.iter().map(|n| n.provenance_id.as_str()))
+        .collect();
 
     groups
         .into_iter()
@@ -377,8 +394,17 @@ fn filter_approved_groups(
                 .into_iter()
                 .filter(|id| notice_ids.contains(id))
                 .collect();
+            let kept_provenances: Vec<String> = group
+                .provenance_ids
+                .into_iter()
+                .filter(|id| approved_provenances.contains(id.as_str()))
+                .collect();
+            let kept_source_labels = sanitize_limitations(group.source_labels);
+            let kept_limitations = sanitize_limitations(group.limitations);
+            let kept_patch = clean_optional_label(group.patch);
 
-            let (status, missing_terms) = if group.status == ComparisonGroupStatus::Complete
+            let (status, missing_reason, missing_terms) = if group.status
+                == ComparisonGroupStatus::Complete
                 && kept_facts.is_empty()
                 && kept_notes.is_empty()
                 && kept_notices.is_empty()
@@ -388,9 +414,13 @@ fn filter_approved_groups(
                     .iter()
                     .filter_map(|&idx| terms.get(idx).cloned())
                     .collect();
-                (ComparisonGroupStatus::Missing, missing)
+                (
+                    ComparisonGroupStatus::Missing,
+                    Some(ComparisonGroupMissingReason::BudgetTruncated),
+                    missing,
+                )
             } else {
-                (group.status, group.missing_terms)
+                (group.status, group.missing_reason, group.missing_terms)
             };
 
             ApprovedComparisonGroup {
@@ -398,9 +428,14 @@ fn filter_approved_groups(
                 term_indices: group.term_indices,
                 entity_keys: group.entity_keys,
                 status,
+                missing_reason,
+                patch: kept_patch,
                 fact_ids: kept_facts,
                 note_ids: kept_notes,
                 removal_notice_ids: kept_notices,
+                provenance_ids: kept_provenances,
+                source_labels: kept_source_labels,
+                limitations: kept_limitations,
                 missing_terms,
             }
         })
@@ -623,12 +658,15 @@ mod tests {
                 dlc_status: DlcStatus::Confirmed,
                 facts: vec![],
                 notes: vec![ApprovedNote {
+                    citation_id: "note:1".into(),
                     id: 1,
                     topic: "atlas".into(),
                     body: "Body note".into(),
                     provenance_id: "p1".into(),
                     verified_version: Some("1.0.1.2.2".into()),
                     stale_dependencies: false,
+                    source_label: None,
+                    limitations: Vec::new(),
                 }],
                 removal_notices: vec![],
                 comparison_groups: vec![],
@@ -650,20 +688,26 @@ mod tests {
                 facts: vec![],
                 notes: vec![
                     ApprovedNote {
+                        citation_id: "note:1".into(),
                         id: 1,
                         topic: "atlas".into(),
                         body: "Duplicate".into(),
                         provenance_id: "p1".into(),
                         verified_version: Some("1.0.1.2.2".into()),
                         stale_dependencies: false,
+                        source_label: None,
+                        limitations: Vec::new(),
                     },
                     ApprovedNote {
+                        citation_id: "note:2".into(),
                         id: 2,
                         topic: "essence".into(),
                         body: "Greater Essence of the Body".into(),
                         provenance_id: "p2".into(),
                         verified_version: Some("1.0.1.2.2".into()),
                         stale_dependencies: false,
+                        source_label: None,
+                        limitations: Vec::new(),
                     },
                 ],
                 removal_notices: vec![],

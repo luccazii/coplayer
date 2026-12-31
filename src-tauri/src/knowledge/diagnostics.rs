@@ -23,6 +23,27 @@ pub(crate) enum LookupStatus {
     Attached,
 }
 
+impl LookupStatus {
+    pub(crate) fn retrieval_outcome_kind(self) -> &'static str {
+        match self {
+            Self::Attached => "attached",
+            Self::Disabled => "disabled",
+            Self::Empty | Self::Unmapped | Self::Ambiguous => "no_results",
+            Self::InvalidUrl
+            | Self::UnsupportedGame
+            | Self::IncompatibleVersion
+            | Self::MissingVocabulary
+            | Self::Authorization
+            | Self::Unavailable
+            | Self::Timeout
+            | Self::InvalidResponse
+            | Self::IncompatibleGame
+            | Self::UnmappedDlc
+            | Self::Interrupted => "unavailable",
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct SearchAttempts {
     pub requests: usize,
@@ -108,8 +129,14 @@ impl Drop for LookupTrace {
             "fast"
         };
 
+        let cited = if self.status == LookupStatus::Attached {
+            "pending"
+        } else {
+            "none"
+        };
+
         eprintln!(
-            "coplayer_lookup entry={} initial_path={} final_path={} batches={} incomplete={} timeout_stage={} planning_us={} evidence_cache={} lookup_us={} status={:?} terms={} requests={} wiki_requests={} attached={} cited=unknown",
+            "coplayer_lookup entry={} initial_path={} final_path={} batches={} incomplete={} timeout_stage={} planning_us={} evidence_cache={} lookup_us={} status={:?} terms={} requests={} wiki_requests={} attached={} cited={cited}",
             self.entry,
             initial_path,
             final_path,
@@ -126,4 +153,21 @@ impl Drop for LookupTrace {
             self.evidence,
         );
     }
+}
+
+pub(crate) fn trace_citations(
+    entry: &'static str,
+    retrieval_outcome: &str,
+    citation_status: &str,
+    attached: usize,
+    verified_cited: usize,
+    rejected_cited: usize,
+) {
+    if std::env::var("COPLAYER_TRACE_LOOKUPS").as_deref() != Ok("1") {
+        return;
+    }
+
+    eprintln!(
+        "coplayer_citations entry={entry} retrieval_outcome={retrieval_outcome} citation_status={citation_status} attached={attached} cited={verified_cited} rejected={rejected_cited}"
+    );
 }

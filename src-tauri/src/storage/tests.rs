@@ -493,7 +493,7 @@ fn v1_migration_preserves_attachment_files_and_is_atomic() {
             .connection
             .pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))
             .unwrap(),
-        18
+        19
     );
 }
 
@@ -2070,9 +2070,11 @@ fn v7_knowledge_settings_and_retrieval_records_persist_and_map_games() {
 
         let record = crate::knowledge::RetrievalRecord {
             status: "attached".into(),
+            outcome: "attached".into(),
             detail: "1 evidência(s) da base (snapshot #3, v1.15.0) enviadas ao ChatGPT.".into(),
             snapshot_id: Some(3),
             evidence_count: 1,
+            sources: Vec::new(),
         };
         store
             .record_retrieval(&prepared.request.message_id, &record)
@@ -2182,7 +2184,7 @@ fn v8_capture_shortcut_setting_persists_and_migration_preserves_v7_data() {
             .connection
             .pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))
             .unwrap(),
-        18
+        19
     );
     drop(store);
 
@@ -2249,7 +2251,7 @@ fn sqlite_v8_to_v9_migration_defaults_existing_analyses_and_persists_provider_se
             .connection
             .pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))
             .unwrap(),
-        18
+        19
     );
     let migrated = store.chat_analysis("camp-1", "chat-1", "msg-1").unwrap();
     assert_eq!(migrated.provider, "chatgpt");
@@ -2443,7 +2445,7 @@ fn locale_migration_v16_to_v17_preserves_settings_and_validates_values() {
         .connection
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(version, 18);
+    assert_eq!(version, 19);
 }
 
 #[test]
@@ -2669,6 +2671,10 @@ fn v18_migration_preserves_app_settings_and_persists_updater_preferences() {
         .execute_batch(
             "ALTER TABLE app_settings DROP COLUMN include_prereleases;
              ALTER TABLE app_settings DROP COLUMN auto_check_updates;
+             ALTER TABLE chat_analyses DROP COLUMN cited_sources_json;
+             ALTER TABLE chat_analyses DROP COLUMN retrieval_sources_json;
+             ALTER TABLE chat_analyses DROP COLUMN citation_status;
+             ALTER TABLE chat_analyses DROP COLUMN retrieval_outcome;
              PRAGMA user_version = 17;",
         )
         .unwrap();
@@ -2707,4 +2713,123 @@ fn v18_migration_preserves_app_settings_and_persists_updater_preferences() {
             include_prereleases: false,
         }
     );
+}
+
+#[test]
+fn v19_migration_and_independent_retrieval_citation_persistence() {
+    use crate::knowledge::citations::KnowledgeSourceView;
+
+    let directory = TestDirectory::new();
+    let store = directory.open();
+    store
+        .connection
+        .execute_batch(
+            "ALTER TABLE chat_analyses DROP COLUMN cited_sources_json;
+             ALTER TABLE chat_analyses DROP COLUMN retrieval_sources_json;
+             ALTER TABLE chat_analyses DROP COLUMN citation_status;
+             ALTER TABLE chat_analyses DROP COLUMN retrieval_outcome;
+             PRAGMA user_version = 18;",
+        )
+        .unwrap();
+    drop(store);
+
+    let mut store = directory.open();
+    let version: u32 = store
+        .connection
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, 19);
+
+    store.create_campaign(campaign_input("PoE2")).unwrap();
+    let target = store.selected_draft().unwrap();
+    let campaign_id = target.campaign_id.clone();
+    let chat_id = target.chat_id.clone();
+
+    let attached_source = KnowledgeSourceView {
+        citation_id: "note:42".into(),
+        kind: "note".into(),
+        label: "Essence Dowsing: Electricity".into(),
+        source_label: "RePoE export".into(),
+        provenance_id: "prov:atlas:42".into(),
+        patch: Some("1.0.1.2.2".into()),
+        limitations: vec!["partial_export_only".into()],
+        stale_dependencies: false,
+    };
+    let prepared = store
+        .prepare_chat_analysis(submission(&target, 0, "Qual foco?", &[]), "gpt-5")
+        .unwrap()
+        .unwrap();
+    let record = crate::knowledge::RetrievalRecord {
+        status: "attached".into(),
+        outcome: "attached".into(),
+        detail: "1 evidência(s) da base.".into(),
+        snapshot_id: Some(12),
+        evidence_count: 1,
+        sources: vec![attached_source.clone()],
+    };
+    store
+        .record_retrieval(&prepared.request.message_id, &record)
+        .unwrap();
+    let pending = store
+        .chat_analysis(&campaign_id, &chat_id, &prepared.request.message_id)
+        .unwrap();
+    assert_eq!(pending.retrieval_outcome, "attached");
+    assert_eq!(pending.citation_status, "pending");
+    assert_eq!(pending.retrieval_sources.len(), 1);
+    assert!(pending.cited_sources.is_empty());
+
+    store
+        .finish_chat_analysis_with_citations(
+            &prepared.request.message_id,
+            "completed",
+            "Compare conforme seu objetivo.",
+            "Concluída",
+            "none_cited",
+            &[],
+        )
+        .unwrap();
+    let uncited = store
+        .chat_analysis(&campaign_id, &chat_id, &prepared.request.message_id)
+        .unwrap();
+    assert_eq!(uncited.retrieval_outcome, "attached");
+    assert_eq!(uncited.citation_status, "none_cited");
+    assert_eq!(uncited.retrieval_sources, vec![attached_source.clone()]);
+    assert!(uncited.cited_sources.is_empty());
+
+    let target2 = store.selected_draft().unwrap();
+    let prepared2 = store
+        .prepare_chat_analysis(submission(&target2, 1, "E agora?", &[]), "gpt-5")
+        .unwrap()
+        .unwrap();
+    store
+        .record_retrieval(&prepared2.request.message_id, &record)
+        .unwrap();
+    store
+        .finish_chat_analysis_with_citations(
+            &prepared2.request.message_id,
+            "completed",
+            "Resposta verificada.",
+            "Concluída",
+            "verified",
+            std::slice::from_ref(&attached_source),
+        )
+        .unwrap();
+
+    let forked = store.fork_chat(&campaign_id, &chat_id).unwrap();
+    let forked_verified = forked
+        .messages
+        .iter()
+        .find_map(|msg| {
+            msg.analysis
+                .as_ref()
+                .filter(|a| a.text == "Resposta verificada.")
+        })
+        .unwrap();
+    assert_eq!(forked_verified.retrieval_outcome, "attached");
+    assert_eq!(forked_verified.citation_status, "verified");
+    assert_eq!(
+        forked_verified.retrieval_sources,
+        vec![attached_source.clone()]
+    );
+    assert_eq!(forked_verified.cited_sources, vec![attached_source]);
 }

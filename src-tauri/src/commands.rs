@@ -354,11 +354,13 @@ pub async fn chat_send(
                 completion: Some(Box::new(move |result| {
                     let state = storage_app.state::<StorageState>();
                     let mut store = state.0.lock().map_err(|e| e.to_string())?;
-                    store.finish_chat_analysis(
+                    store.finish_chat_analysis_with_citations(
                         &result.request_id,
                         &result.status,
                         &result.text,
                         &result.message,
+                        &result.citation_status,
+                        &result.cited_sources,
                     )?;
 
                     if result.status == "completed" {
@@ -482,9 +484,13 @@ pub async fn chat_analysis_status(
         result.text = progress.text;
         result.reasoning = progress.reasoning;
         result.retrieval_status = progress.retrieval_status;
+        result.retrieval_outcome = progress.retrieval_outcome;
+        result.citation_status = progress.citation_status;
         result.retrieval_detail = progress.retrieval_detail;
         result.retrieval_snapshot_id = progress.retrieval_snapshot_id;
         result.retrieval_evidence_count = progress.retrieval_evidence_count;
+        result.retrieval_sources = progress.retrieval_sources;
+        result.cited_sources = progress.cited_sources;
     }
 
     Ok(result)

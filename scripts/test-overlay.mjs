@@ -2721,3 +2721,113 @@ test("chat info requests support inline confirmation edit, open question reply, 
   assert.equal(savedEconomy.input.mode, "trade");
   assert.ok(sentPayload);
 });
+
+test("sources disclosure distinguishes no results, unavailable, verified sources, and uncited attachments", async (t) => {
+  const attachedSource = {
+    citationId: "note:12",
+    kind: "note",
+    label: "Essence Dowsing: Electricity",
+    sourceLabel: "RePoE export",
+    provenanceId: "prov:atlas:12",
+    patch: "1.0.1.2.2",
+    limitations: ["partial_export_only"],
+    staleDependencies: false,
+  };
+  const verifiedAnalysis = {
+    status: "completed",
+    text: "Compare as opções com base no seu objetivo.",
+    model: "test",
+    detail: "Concluída",
+    retrievalStatus: "attached",
+    retrievalOutcome: "attached",
+    citationStatus: "verified",
+    retrievalDetail: "1 evidência(s) da base.",
+    retrievalSnapshotId: 12,
+    retrievalEvidenceCount: 1,
+    retrievalSources: [attachedSource],
+    citedSources: [attachedSource],
+  };
+
+  const uiVerified = await overlay(t, {
+    campaign_workspace: () => workspace("a", "", verifiedAnalysis),
+  });
+  const cardDetails = uiVerified.get("details.knowledge-sources");
+  assert.equal(cardDetails.open, false);
+  assert.match(cardDetails.querySelector(".sources-status").textContent, /Resposta com fontes/);
+  assert.match(cardDetails.textContent, /RePoE export/);
+  assert.match(cardDetails.textContent, /Patch 1\.0\.1\.2\.2/);
+  assert.match(cardDetails.textContent, /Exportação parcial/);
+  assert.match(cardDetails.textContent, /prov:atlas:12/);
+  await uiVerified.click("details.knowledge-sources summary");
+  assert.equal(cardDetails.open, true);
+
+  await uiVerified.click(".history-btn");
+  assert.match(uiVerified.get(".retrieval-meta .sources-status").textContent, /Resposta com fontes/);
+
+  for (const [outcome, citationStatus, citedSources, expectedText] of [
+    ["no_results", "not_applicable", [], "Base consultada, sem resultados"],
+    ["unavailable", "not_applicable", [], "Base indisponível"],
+    ["attached", "none_cited", [], "Base consultada, sem fontes citadas"],
+    ["attached", "unverified", [], "Base consultada, citações não verificadas"],
+  ]) {
+    const sample = {
+      status: "completed",
+      text: "Resposta",
+      model: "test",
+      detail: "Concluída",
+      retrievalStatus: outcome === "attached" ? "attached" : "fallback",
+      retrievalOutcome: outcome,
+      citationStatus,
+      retrievalDetail: "",
+      retrievalSnapshotId: outcome === "attached" ? 12 : null,
+      retrievalEvidenceCount: outcome === "attached" ? 1 : 0,
+      retrievalSources: outcome === "attached" ? [attachedSource] : [],
+      citedSources,
+    };
+    const uiCase = await overlay(t, {
+      campaign_workspace: () => workspace("a", "", sample),
+    });
+    const statusText = uiCase.get(".sources-status").textContent.trim();
+    assert.equal(statusText, expectedText);
+    assert.equal(statusText.includes("Resposta com fontes"), false);
+  }
+});
+
+test("buffered completion records firstAnswer and completeAnswer together and ignores progress labels", async (t) => {
+  const measures = [];
+  let analysis = null;
+  const ui = await overlay(t, {
+    provider_status: () => connected,
+    chat_send: () => workspace("a", "", analysis),
+    chat_analysis_status: () => analysis,
+    campaign_workspace: () => workspace("a", "", analysis),
+  }, undefined, {
+    reducedMotion: true,
+    controlClock: true,
+    measure: (name, { start, end }) => measures.push([name, end - start]),
+  });
+
+  await ui.input(composer, "Em qual dessas opções devo focar?");
+  analysis = {
+    status: "starting",
+    model: "test",
+    text: "",
+    detail: "Consultando base de conhecimento…",
+    retrievalOutcome: "attached",
+    citationStatus: "pending",
+    retrievalSources: [],
+    citedSources: [],
+  };
+  await ui.click(".bar-send-btn");
+  await ui.advanceClock(220);
+  assert.deepEqual(measures, []);
+
+  analysis = {
+    ...analysis,
+    status: "completed",
+    text: "Prefira Electricity para crafting de raio.",
+    citationStatus: "none_cited",
+  };
+  await ui.tick();
+  assert.deepEqual(measures, [["coplayer.firstAnswer", 220], ["coplayer.completeAnswer", 220]]);
+});

@@ -242,7 +242,7 @@ impl Store {
         let version: u32 = connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
             .map_err(failure)?;
-        if version > 18 {
+        if version > 19 {
             return Err(pick(
                 "This database was created by a newer version of Coplayer.",
                 "Este banco foi criado por uma versão mais recente do Coplayer.",
@@ -398,6 +398,13 @@ impl Store {
             tx.commit().map_err(failure)?;
         }
 
+        if version < 19 {
+            let tx = connection.transaction().map_err(failure)?;
+            tx.execute_batch(include_str!("citations.sql"))
+                .map_err(failure)?;
+            tx.commit().map_err(failure)?;
+        }
+
         let store = Self {
             connection,
             root: root.to_path_buf(),
@@ -411,7 +418,11 @@ impl Store {
         store
             .connection
             .execute(
-                "UPDATE chat_analyses SET status='cancelled', detail=?1 WHERE status='pending'",
+                "UPDATE chat_analyses
+                 SET status='cancelled',
+                     detail=?1,
+                     citation_status=CASE WHEN citation_status='pending' THEN 'not_applicable' ELSE citation_status END
+                 WHERE status='pending'",
                 [pick(
                     "App closed before completion. The message was not resent.",
                     "Aplicativo encerrado antes da conclusão. A mensagem não foi reenviada.",

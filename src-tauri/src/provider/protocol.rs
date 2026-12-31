@@ -1,4 +1,6 @@
 use super::structured::{StructuredParseOutcome, extract_streaming_reply, parse_structured_output};
+use crate::knowledge::citations::{self, KnowledgeSourceView};
+use crate::knowledge::diagnostics;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -19,9 +21,13 @@ pub struct Analysis {
     pub image_count: usize,
     pub cancel_requested: bool,
     pub retrieval_status: String,
+    pub retrieval_outcome: String,
+    pub citation_status: String,
     pub retrieval_detail: String,
     pub retrieval_snapshot_id: Option<i64>,
     pub retrieval_evidence_count: u32,
+    pub retrieval_sources: Vec<KnowledgeSourceView>,
+    pub cited_sources: Vec<KnowledgeSourceView>,
     #[serde(skip)]
     pub backend: super::ActiveProviderKind,
     #[serde(skip)]
@@ -48,8 +54,35 @@ impl Analysis {
     }
 
     pub fn fail(&mut self, message: &str) {
+        self.clear_pending_citations();
         self.status = "failed".into();
         self.message = message.into();
+    }
+
+    pub fn finalize_citations(&mut self, raw_citations: &[String], citations_malformed: bool) {
+        let verified = citations::verify_citations(
+            &self.retrieval_sources,
+            raw_citations,
+            citations_malformed,
+        );
+        self.citation_status = verified.status.clone();
+        self.cited_sources = verified.cited_sources;
+
+        diagnostics::trace_citations(
+            self.backend.as_str(),
+            &self.retrieval_outcome,
+            &self.citation_status,
+            self.retrieval_sources.len(),
+            self.cited_sources.len(),
+            verified.rejected_count,
+        );
+    }
+
+    pub fn clear_pending_citations(&mut self) {
+        self.cited_sources.clear();
+        if self.citation_status == "pending" || self.citation_status.is_empty() {
+            self.citation_status = "not_applicable".into();
+        }
     }
 
     // Notifications are accepted only for the current thread and turn. A new
@@ -131,18 +164,36 @@ impl Analysis {
                     if self.structured {
                         let raw = self.final_text.as_deref().unwrap_or_default();
                         match parse_structured_output(raw) {
-                            StructuredParseOutcome::Valid { reply, proposals } => {
+                            StructuredParseOutcome::Valid {
+                                reply,
+                                citations,
+                                citations_malformed,
+                                proposals,
+                            } => {
                                 self.text = reply.clone();
-                                self.structured_outcome =
-                                    Some(StructuredParseOutcome::Valid { reply, proposals });
+                                self.finalize_citations(&citations, citations_malformed);
+                                self.structured_outcome = Some(StructuredParseOutcome::Valid {
+                                    reply,
+                                    citations,
+                                    citations_malformed,
+                                    proposals,
+                                });
                                 self.status = "completed".into();
                                 self.message = "Resposta concluída pela assinatura.".into();
                             }
-                            StructuredParseOutcome::MalformedProposals { reply, reason } => {
+                            StructuredParseOutcome::MalformedProposals {
+                                reply,
+                                citations,
+                                citations_malformed,
+                                reason,
+                            } => {
                                 self.text = reply.clone();
+                                self.finalize_citations(&citations, citations_malformed);
                                 self.structured_outcome =
                                     Some(StructuredParseOutcome::MalformedProposals {
                                         reply,
+                                        citations,
+                                        citations_malformed,
                                         reason,
                                     });
                                 self.status = "completed".into();
@@ -160,6 +211,7 @@ impl Analysis {
                 }
                 Some("interrupted") => {
                     self.structured_outcome = None;
+                    self.clear_pending_citations();
                     self.status = "cancelled".into();
                     self.message =
                         "Análise interrompida; conteúdo parcial não é uma conclusão.".into();
@@ -322,5 +374,53 @@ mod tests {
         assert_eq!(analysis.status, "cancelled");
         assert_eq!(analysis.text, "Resumo parcial do ferro");
         assert!(analysis.structured_outcome.is_none());
+    }
+
+    #[test]
+    fn structured_completion_verifies_citations_and_rejects_fabricated_ids() {
+        let attached = vec![KnowledgeSourceView {
+            citation_id: "note:7".into(),
+            kind: "note".into(),
+            label: "atlas".into(),
+            source_label: "RePoE export".into(),
+            provenance_id: "prov:atlas:7".into(),
+            patch: Some("1.0.1.2.2".into()),
+            limitations: vec!["partial_export_only".into()],
+            stale_dependencies: false,
+        }];
+
+        let mut cited_analysis = running();
+        cited_analysis.structured = true;
+        cited_analysis.retrieval_outcome = "attached".into();
+        cited_analysis.citation_status = "pending".into();
+        cited_analysis.retrieval_sources = attached.clone();
+        cited_analysis.final_text = Some(
+            r#"{"schemaVersion":1,"reply":"Use a opção com cautela.","citations":["note:7","fact:999"],"proposals":[]}"#.into(),
+        );
+        cited_analysis.apply(
+            "turn/completed",
+            &json!({"threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}}),
+        );
+        assert_eq!(cited_analysis.status, "completed");
+        assert_eq!(cited_analysis.citation_status, "verified");
+        assert_eq!(cited_analysis.cited_sources.len(), 1);
+        assert_eq!(cited_analysis.cited_sources[0].citation_id, "note:7");
+
+        let mut uncited_analysis = running();
+        uncited_analysis.structured = true;
+        uncited_analysis.retrieval_outcome = "attached".into();
+        uncited_analysis.citation_status = "pending".into();
+        uncited_analysis.retrieval_sources = attached;
+        uncited_analysis.final_text = Some(
+            r#"{"schemaVersion":1,"reply":"Sem citar a base.","citations":[],"proposals":[]}"#
+                .into(),
+        );
+        uncited_analysis.apply(
+            "turn/completed",
+            &json!({"threadId":"thread-1","turn":{"id":"turn-1","status":"completed"}}),
+        );
+        assert_eq!(uncited_analysis.status, "completed");
+        assert_eq!(uncited_analysis.citation_status, "none_cited");
+        assert!(uncited_analysis.cited_sources.is_empty());
     }
 }

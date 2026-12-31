@@ -151,7 +151,11 @@ pub struct ChatAnalysis {
     pub reasoning: String,
     pub detail: String,
     pub retrieval_status: String,
+    pub retrieval_outcome: String,
+    pub citation_status: String,
     pub retrieval_detail: String,
     pub retrieval_snapshot_id: Option<i64>,
     pub retrieval_evidence_count: u32,
+    pub retrieval_sources: Vec<crate::knowledge::citations::KnowledgeSourceView>,
+    pub cited_sources: Vec<crate::knowledge::citations::KnowledgeSourceView>,
 }

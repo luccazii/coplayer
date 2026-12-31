@@ -2,20 +2,27 @@ use crate::knowledge::client::ApprovedEvidence;
 use crate::memory::{AnalysisRequest, RawMemoryProposal, SCHEMA_VERSION};
 use serde_json::{Value, json};
 
+const MAX_CITATIONS: usize = 32;
+const MAX_CITATION_BYTES: usize = 64;
+
 #[derive(Clone, Debug)]
 pub enum StructuredParseOutcome {
     Valid {
         reply: String,
+        citations: Vec<String>,
+        citations_malformed: bool,
         proposals: Vec<RawMemoryProposal>,
     },
     MalformedProposals {
         reply: String,
+        citations: Vec<String>,
+        citations_malformed: bool,
         reason: String,
     },
     InvalidOutput(String),
 }
 
-/// Strict OpenAI-compatible JSON Schema for campaign chat analyses (M3).
+/// Strict OpenAI-compatible JSON Schema for campaign chat analyses (M3/C4).
 /// Structural types and enums only; all length/value bounds are validated in Rust.
 pub fn structured_analysis_schema() -> Value {
     json!({
@@ -28,6 +35,10 @@ pub fn structured_analysis_schema() -> Value {
             },
             "reply": {
                 "type": "string"
+            },
+            "citations": {
+                "type": "array",
+                "items": { "type": "string" }
             },
             "proposals": {
                 "type": "array",
@@ -111,7 +122,7 @@ pub fn structured_analysis_schema() -> Value {
                 }
             }
         },
-        "required": ["schemaVersion", "reply", "proposals"]
+        "required": ["schemaVersion", "reply", "citations", "proposals"]
     })
 }
 
@@ -342,7 +353,8 @@ pub fn extract_streaming_reply(raw_json_prefix: &str) -> String {
             }
             b'"' => {
                 if depth == 1 && expect_value_at_depth1 && current_key_is_reply {
-                    return decode_json_string_prefix(&src[i + 1..]);
+                    let (decoded, closed) = decode_json_string_prefix(&src[i + 1..]);
+                    return sanitize_streaming_reply(&decoded, closed);
                 }
 
                 let (decoded, next_idx) = scan_json_string(src, i);
@@ -398,12 +410,14 @@ fn scan_json_string(src: &str, quote_pos: usize) -> (Option<String>, Option<usiz
     (None, None)
 }
 
-fn decode_json_string_prefix(rest: &str) -> String {
+fn decode_json_string_prefix(rest: &str) -> (String, bool) {
     let mut out = String::new();
     let mut chars = rest.chars().peekable();
+    let mut closed = false;
 
     while let Some(ch) = chars.next() {
         if ch == '"' {
+            closed = true;
             break;
         }
 
@@ -456,7 +470,202 @@ fn decode_json_string_prefix(rest: &str) -> String {
         }
     }
 
-    out
+    (out, closed)
+}
+
+fn is_valid_citation_keyword_prefix(word: &str) -> bool {
+    const PREFIXES: [&str; 4] = ["fact", "note", "notice", "wiki"];
+    let lower = word.to_ascii_lowercase();
+
+    PREFIXES.iter().any(|prefix| prefix.starts_with(&lower))
+}
+
+fn is_valid_citation_keyword_exact(word: &str) -> bool {
+    matches!(
+        word.to_ascii_lowercase().as_str(),
+        "fact" | "note" | "notice" | "wiki"
+    )
+}
+
+/// Returns `Some(true)` for a complete citation list like `note:1, fact:2`,
+/// `Some(false)` for a valid incomplete prefix, or `None` if it cannot be a citation tag.
+fn classify_citation_list(inner: &str) -> Option<bool> {
+    if inner.len() > MAX_CITATION_BYTES {
+        return None;
+    }
+
+    let mut segments = inner.split(',');
+    let mut last_complete = false;
+    let mut count = 0usize;
+
+    while let Some(raw_segment) = segments.next() {
+        let is_last = segments.clone().next().is_none();
+        let segment = raw_segment.trim_start();
+        count += 1;
+        if count > 8 {
+            return None;
+        }
+
+        if segment.is_empty() {
+            if is_last && count > 1 {
+                return Some(false);
+            }
+            if is_last && count == 1 {
+                return Some(false);
+            }
+            return None;
+        }
+
+        let Some((kind, id_part)) = segment.split_once(':') else {
+            if !is_last || !is_valid_citation_keyword_prefix(segment) {
+                return None;
+            }
+            return Some(false);
+        };
+
+        if !is_valid_citation_keyword_exact(kind) {
+            return None;
+        }
+
+        let trimmed_id = if is_last { id_part } else { id_part.trim_end() };
+        if trimmed_id.is_empty() {
+            if !is_last {
+                return None;
+            }
+            return Some(false);
+        }
+
+        if !trimmed_id.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+
+        last_complete = true;
+    }
+
+    Some(last_complete)
+}
+
+fn push_citation_tokens(inner: &str, collected: &mut Vec<String>) {
+    for raw in inner.split(',') {
+        let token = raw.trim();
+        if token.is_empty() || token.len() > MAX_CITATION_BYTES {
+            continue;
+        }
+        if !collected.iter().any(|existing| existing == token) && collected.len() < MAX_CITATIONS {
+            collected.push(token.to_string());
+        }
+    }
+}
+
+fn scan_inline_citations(
+    decoded: &str,
+    buffer_incomplete: bool,
+    trim_space_before_tag: bool,
+) -> (String, Vec<String>) {
+    let mut out = String::with_capacity(decoded.len());
+    let mut collected = Vec::new();
+    let mut rest = decoded;
+
+    while let Some(open_pos) = rest.find('[') {
+        let prefix = &rest[..open_pos];
+        let after_open = &rest[open_pos + 1..];
+
+        let close_pos = after_open.find([']', '[', '\n']);
+        match close_pos {
+            Some(pos) if after_open.as_bytes()[pos] == b']' => {
+                let inner = &after_open[..pos];
+                if classify_citation_list(inner) == Some(true) {
+                    out.push_str(prefix);
+                    if trim_space_before_tag && (out.ends_with(' ') || out.ends_with('\t')) {
+                        out.pop();
+                    }
+                    push_citation_tokens(inner, &mut collected);
+                    rest = &after_open[pos + 1..];
+                    continue;
+                }
+
+                out.push_str(prefix);
+                out.push('[');
+                out.push_str(inner);
+                out.push(']');
+                rest = &after_open[pos + 1..];
+            }
+            Some(_) => {
+                out.push_str(prefix);
+                out.push('[');
+                rest = after_open;
+            }
+            None => {
+                if buffer_incomplete && classify_citation_list(after_open).is_some() {
+                    out.push_str(prefix);
+                    if trim_space_before_tag && (out.ends_with(' ') || out.ends_with('\t')) {
+                        out.pop();
+                    }
+                    return (out, collected);
+                }
+
+                out.push_str(prefix);
+                out.push('[');
+                rest = after_open;
+            }
+        }
+    }
+
+    out.push_str(rest);
+
+    (out, collected)
+}
+
+fn sanitize_streaming_reply(decoded: &str, reply_closed: bool) -> String {
+    let (cleaned, _) = scan_inline_citations(decoded, !reply_closed, false);
+
+    cleaned
+}
+
+fn extract_inline_citations_and_clean(reply: &str) -> (String, Vec<String>) {
+    let (cleaned, collected) = scan_inline_citations(reply, false, true);
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        return (reply.trim().to_string(), collected);
+    }
+
+    (trimmed.to_string(), collected)
+}
+
+fn parse_citations_field(obj: &serde_json::Map<String, Value>) -> (Vec<String>, bool) {
+    let Some(value) = obj.get("citations") else {
+        return (Vec::new(), false);
+    };
+
+    let Some(items) = value.as_array() else {
+        return (Vec::new(), true);
+    };
+
+    let mut citations = Vec::new();
+    let mut malformed = false;
+    for item in items {
+        let Some(raw) = item.as_str() else {
+            malformed = true;
+            continue;
+        };
+
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.len() > MAX_CITATION_BYTES {
+            malformed = true;
+            continue;
+        }
+
+        if citations.len() >= MAX_CITATIONS {
+            malformed = true;
+            break;
+        }
+
+        if !citations.iter().any(|existing| existing == trimmed) {
+            citations.push(trimmed.to_string());
+        }
+    }
+
+    (citations, malformed)
 }
 
 fn read_hex4(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Option<u16> {
@@ -510,21 +719,31 @@ pub fn parse_structured_output(raw: &str) -> StructuredParseOutcome {
         );
     };
 
-    let Some(reply) = obj
+    let Some(raw_reply) = obj
         .get("reply")
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(str::to_string)
     else {
         return StructuredParseOutcome::InvalidOutput(
             "O provedor não retornou texto legível na resposta estruturada.".into(),
         );
     };
 
+    let (reply, inline_citations) = extract_inline_citations_and_clean(raw_reply);
+    let (mut citations, citations_malformed) = parse_citations_field(obj);
+    for inline in inline_citations {
+        if !citations.iter().any(|existing| existing == &inline) && citations.len() < MAX_CITATIONS
+        {
+            citations.push(inline);
+        }
+    }
+
     if obj.get("schemaVersion").and_then(Value::as_u64) != Some(SCHEMA_VERSION as u64) {
         return StructuredParseOutcome::MalformedProposals {
             reply,
+            citations,
+            citations_malformed,
             reason: "Versão do esquema estruturado incompatível.".into(),
         };
     }
@@ -532,14 +751,23 @@ pub fn parse_structured_output(raw: &str) -> StructuredParseOutcome {
     let Some(proposals_val) = obj.get("proposals") else {
         return StructuredParseOutcome::MalformedProposals {
             reply,
+            citations,
+            citations_malformed,
             reason: "Lista de propostas ausente.".into(),
         };
     };
 
     match serde_json::from_value::<Vec<RawMemoryProposal>>(proposals_val.clone()) {
-        Ok(proposals) => StructuredParseOutcome::Valid { reply, proposals },
+        Ok(proposals) => StructuredParseOutcome::Valid {
+            reply,
+            citations,
+            citations_malformed,
+            proposals,
+        },
         Err(_) => StructuredParseOutcome::MalformedProposals {
             reply,
+            citations,
+            citations_malformed,
             reason: "Propostas estruturadas malformadas.".into(),
         },
     }
@@ -614,11 +842,17 @@ mod tests {
 
     #[test]
     fn parse_structured_output_accepts_optional_json_fences_and_rejects_prose() {
-        let fenced =
-            "```json\n{\"schemaVersion\":1,\"reply\":\"Texto limpo.\",\"proposals\":[]}\n```";
+        let fenced = "```json\n{\"schemaVersion\":1,\"reply\":\"Texto limpo.\",\"citations\":[\"note:1\"],\"proposals\":[]}\n```";
         match parse_structured_output(fenced) {
-            StructuredParseOutcome::Valid { reply, proposals } => {
+            StructuredParseOutcome::Valid {
+                reply,
+                citations,
+                citations_malformed,
+                proposals,
+            } => {
                 assert_eq!(reply, "Texto limpo.");
+                assert_eq!(citations, vec!["note:1"]);
+                assert!(!citations_malformed);
                 assert!(proposals.is_empty());
             }
             other => panic!("expected Valid, got {other:?}"),
@@ -629,6 +863,63 @@ mod tests {
             parse_structured_output(prose),
             StructuredParseOutcome::InvalidOutput(_)
         ));
+    }
+
+    #[test]
+    fn streaming_reply_buffers_incomplete_citations_and_flushes_plain_brackets() {
+        let with_citation = r#"{"schemaVersion":1,"reply":"Veja o efeito [note:12, fact:3]. Mais detalhes [nota].","citations":["note:12","fact:3"],"proposals":[]}"#;
+        let mut last = String::new();
+        for end in 1..=with_citation.len() {
+            if !with_citation.is_char_boundary(end) {
+                continue;
+            }
+            let extracted = extract_streaming_reply(&with_citation[..end]);
+            assert!(!extracted.contains("[note"));
+            assert!(!extracted.contains("[fact"));
+            assert!(!extracted.contains("citations"));
+            assert!(!extracted.contains("proposals"));
+            assert!(
+                extracted.starts_with(&last),
+                "non-monotonic stream: prev={last:?}, next={extracted:?}"
+            );
+            last = extracted;
+        }
+
+        assert_eq!(last, "Veja o efeito . Mais detalhes [nota].");
+
+        match parse_structured_output(with_citation) {
+            StructuredParseOutcome::Valid {
+                reply, citations, ..
+            } => {
+                assert_eq!(reply, "Veja o efeito. Mais detalhes [nota].");
+                assert_eq!(citations, vec!["note:12", "fact:3"]);
+            }
+            other => panic!("expected Valid, got {other:?}"),
+        }
+
+        let malformed_citations = r#"{"schemaVersion":1,"reply":"Texto útil [wiki:4].","citations":"invalid","proposals":[]}"#;
+        match parse_structured_output(malformed_citations) {
+            StructuredParseOutcome::Valid {
+                reply,
+                citations,
+                citations_malformed,
+                ..
+            } => {
+                assert_eq!(reply, "Texto útil.");
+                assert_eq!(citations, vec!["wiki:4"]);
+                assert!(citations_malformed);
+            }
+            other => panic!("expected Valid, got {other:?}"),
+        }
+
+        assert_eq!(
+            extract_streaming_reply(r#"{"schemaVersion":1,"reply":"Texto [no"#),
+            "Texto "
+        );
+        assert_eq!(
+            extract_streaming_reply(r#"{"schemaVersion":1,"reply":"Texto [nota]"#),
+            "Texto [nota]"
+        );
     }
 
     #[test]
@@ -785,14 +1076,18 @@ mod tests {
                 dlc_status: crate::knowledge::client::DlcStatus::Confirmed,
                 facts: Vec::new(),
                 notes: vec![crate::knowledge::client::ApprovedNote {
+                    citation_id: "note:1".into(),
                     id: 1,
                     topic: "guia".into(),
                     body: "Nota evergreen.".into(),
                     provenance_id: "prov:ev:1".into(),
                     verified_version: Some("1.10".into()),
                     stale_dependencies: true,
+                    source_label: None,
+                    limitations: Vec::new(),
                 }],
                 removal_notices: vec![crate::knowledge::client::ApprovedRemovalNotice {
+                    citation_id: "notice:2".into(),
                     id: 2,
                     entity_key: "canal".into(),
                     entity_type: "building".into(),
@@ -802,6 +1097,8 @@ mod tests {
                     replacement_entity_key: Some("rail".into()),
                     body: "Removido na 1.15.".into(),
                     provenance_id: "prov:rem:1".into(),
+                    source_label: None,
+                    limitations: Vec::new(),
                 }],
                 comparison_groups: Vec::new(),
                 incomplete: false,
@@ -812,12 +1109,15 @@ mod tests {
                 snapshot_id: 10,
                 untrusted_data_notice: "Wiki background without verified patch applicability.",
                 notes: vec![crate::knowledge::client::ApprovedNote {
+                    citation_id: "wiki:11".into(),
                     id: 11,
                     topic: "Market".into(),
                     body: "Wiki reference with attribution.".into(),
                     provenance_id: "prov:wiki:11".into(),
                     verified_version: None,
                     stale_dependencies: false,
+                    source_label: None,
+                    limitations: Vec::new(),
                 }],
             }),
         };
