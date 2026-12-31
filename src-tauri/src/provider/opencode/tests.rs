@@ -1369,3 +1369,428 @@ async fn contextual_routing_prefers_current_images_and_keeps_the_plan_private() 
     assert!(job.retrieval.unwrap().planned.is_none());
     assert!(job.instructions.contains("visible facts"));
 }
+
+#[tokio::test]
+async fn opencode_constrained_tool_call_and_422_fallback() {
+    use crate::provider::opencode::client::planner::infer_with_fallback;
+    use crate::provider::planning::PlannerInput;
+
+    let plan = r#"{"intent":"compare","screen":"atlas","source":"current_image","missing":"goal","topics":[3,4],"comparison_groups":[[0],[1]]}"#;
+    let sse = format!(
+        "data: {}\n\ndata: {}\n\n",
+        json!({"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"search_game_rules","arguments":plan}}]}}]}),
+        json!({"choices":[{"finish_reason":"tool_calls"}]})
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let sse_clone = sse.clone();
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let (headers, body) = read_http_request(&mut socket).await;
+        let reply = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            sse_clone.len(),
+            sse_clone
+        );
+        socket.write_all(reply.as_bytes()).await.unwrap();
+
+        (headers, serde_json::from_str::<Value>(&body).unwrap())
+    });
+    let model = OpenCodeModelSpec {
+        id: "test-model".into(),
+        name: "Test".into(),
+        protocol: OpenCodeProtocol::ChatCompletions,
+        endpoint_url: url,
+        context_limit: Some(128_000),
+        output_limit: Some(2048),
+    };
+    let input = PlannerInput {
+        instructions: "plan".into(),
+        text: "question".into(),
+        images: vec![],
+        schema: crate::knowledge::planner::schema(&["current_image"]),
+    };
+    let client = reqwest::Client::new();
+    let result = infer_with_fallback(&client, &model, "oc_sk_test", "chat-1", input).await;
+    let (_, body) = server.await.unwrap();
+
+    assert_eq!(result.as_deref(), Some(plan));
+    assert_eq!(
+        body["tools"].as_array().unwrap().len(),
+        1,
+        "only search_game_rules may be declared"
+    );
+    assert_eq!(body["tools"][0]["function"]["name"], "search_game_rules");
+    assert_eq!(body["tool_choice"]["function"]["name"], "search_game_rules");
+
+    // Verify HTTP 422 from constrained tool call falls back to structured JSON planner.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let fallback_server = tokio::spawn(async move {
+        use tokio::io::AsyncWriteExt;
+        for attempt in 0..2 {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = vec![0u8; 32768];
+            let _ = socket.read(&mut buf).await.unwrap();
+            let response = if attempt == 0 {
+                "HTTP/1.1 422 Unprocessable Entity\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}".to_string()
+            } else {
+                let body = format!(
+                    "data: {}\n\ndata: [DONE]\n\n",
+                    json!({"choices":[{"delta":{"content":plan}}]})
+                );
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                )
+            };
+            socket.write_all(response.as_bytes()).await.unwrap();
+        }
+    });
+    let fallback_model = OpenCodeModelSpec {
+        endpoint_url: format!("http://{addr}"),
+        ..model
+    };
+    let fallback_input = PlannerInput {
+        instructions: "plan".into(),
+        text: "question".into(),
+        images: vec![],
+        schema: crate::knowledge::planner::schema(&["current_image"]),
+    };
+    let fallback_result = infer_with_fallback(
+        &client,
+        &fallback_model,
+        "oc_sk_test",
+        "chat-1",
+        fallback_input,
+    )
+    .await;
+    fallback_server.await.unwrap();
+    assert_eq!(fallback_result.as_deref(), Some(plan));
+}
+
+#[tokio::test]
+async fn milestone_b_handles_cancellation_and_slow_host_timeout_cleanly() {
+    use crate::knowledge::{
+        KnowledgeSettings, RetrievalPlan,
+        rules_service::{ExecutionPath, TurnRulesBudget},
+    };
+    use crate::provider::planning::orchestrate_retrieval_with_budget;
+    use std::time::Duration;
+    use tokio::net::TcpListener;
+
+    let dir = TempDir::new("milestone-b-cancel-timeout");
+    let (mut request, _, _) = sample_request(&dir);
+    request.current.text = "Em qual dessas opções devo focar?".into();
+    request.configuration.game_version = "1.0.1.2.2".into();
+    request.configuration.active_dlcs.clear();
+
+    // 1. Cancellation mid-planning aborts before any host request.
+    let state = Arc::new(ProviderState::default());
+    state.inner.lock().await.status.analysis = Some(Analysis {
+        status: "starting".into(),
+        request_id: "msg-cancel".into(),
+        backend: crate::provider::ActiveProviderKind::OpencodeGo,
+        structured: true,
+        ..Analysis::default()
+    });
+    let plan = RetrievalPlan {
+        campaign_id: request.campaign_id.clone(),
+        game_id: Some("poe2".into()),
+        game_version: "1.0.1.2.2".into(),
+        player_text: request.current.text.clone(),
+        settings: KnowledgeSettings {
+            enabled: true,
+            api_url: "http://127.0.0.1:1".into(),
+        },
+        active_dlcs: vec![],
+        no_dlcs_confirmed: true,
+        expected_snapshot_id: None,
+        planning_us: None,
+        planned: None,
+    };
+    let mut job = AnalysisJob {
+        request_id: "msg-cancel".into(),
+        input: AnalysisInput::Structured {
+            request: Box::new(request.clone()),
+            output_schema: structured_analysis_schema(),
+            image_count: 1,
+        },
+        instructions: String::new(),
+        retrieval: Some(plan.clone()),
+        on_retrieval: None,
+        completion: None,
+    };
+    let cancel_state = Arc::clone(&state);
+    let cancel_task = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        let _ = cancel_state.cancel(None).await;
+    });
+    let cancelled = orchestrate_retrieval_with_budget(
+        &state,
+        0,
+        &mut job,
+        Some("test-token"),
+        true,
+        TurnRulesBudget::new(ExecutionPath::Contextual),
+        |_input| async {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            None
+        },
+    )
+    .await
+    .unwrap();
+    cancel_task.await.unwrap();
+    assert!(cancelled.is_none());
+    assert_eq!(
+        state
+            .inner
+            .lock()
+            .await
+            .status
+            .analysis
+            .as_ref()
+            .unwrap()
+            .status,
+        "cancelled"
+    );
+
+    // 2. Slow host times out cleanly within remaining budget and returns fallback so one final answer can proceed.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let slow_host = tokio::spawn(async move {
+        if let Ok((_socket, _)) = listener.accept().await {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+    });
+    let timeout_state = ProviderState::default();
+    timeout_state.inner.lock().await.status.analysis = Some(Analysis {
+        status: "starting".into(),
+        request_id: "msg-slow".into(),
+        structured: true,
+        ..Analysis::default()
+    });
+    let mut slow_plan = plan;
+    slow_plan.settings.api_url = format!("http://{addr}");
+    let mut slow_job = AnalysisJob {
+        request_id: "msg-slow".into(),
+        input: AnalysisInput::Structured {
+            request: Box::new(request),
+            output_schema: structured_analysis_schema(),
+            image_count: 1,
+        },
+        instructions: String::new(),
+        retrieval: Some(slow_plan),
+        on_retrieval: None,
+        completion: None,
+    };
+    let tight_budget = TurnRulesBudget::with_timings(
+        ExecutionPath::Contextual,
+        Duration::from_millis(900),
+        Duration::from_millis(1200),
+        Duration::from_millis(200),
+    );
+    let timed_out = orchestrate_retrieval_with_budget(
+        &timeout_state,
+        0,
+        &mut slow_job,
+        Some("test-token"),
+        true,
+        tight_budget,
+        |_input| async {
+            Some(
+                json!({
+                    "intent":"recommend","screen":"atlas","source":"current_image",
+                    "missing":"goal","topics":[9],"comparison_groups":[[0]]
+                })
+                .to_string(),
+            )
+        },
+    )
+    .await
+    .unwrap();
+    slow_host.abort();
+    assert_eq!(timed_out, Some(None));
+    assert_eq!(
+        timeout_state
+            .inner
+            .lock()
+            .await
+            .status
+            .analysis
+            .as_ref()
+            .unwrap()
+            .retrieval_status,
+        "fallback"
+    );
+}
+
+#[tokio::test]
+async fn milestone_b_orchestration_enforces_contextual_deep_and_timeout_bounds() {
+    use crate::knowledge::{
+        KnowledgeSettings, RetrievalPlan,
+        rules_service::{ExecutionPath, TurnRulesBudget},
+    };
+    use crate::provider::planning::orchestrate_retrieval_with_budget;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::AsyncWriteExt;
+    use tokio::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let host_requests = Arc::new(AtomicUsize::new(0));
+    let host_requests_clone = Arc::clone(&host_requests);
+
+    let server = tokio::spawn(async move {
+        for batch_num in 0..2 {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (_headers, body_str) = read_http_request(&mut socket).await;
+            let req_json: Value = serde_json::from_str(&body_str).unwrap();
+            host_requests_clone.fetch_add(1, Ordering::SeqCst);
+
+            let resp = if batch_num == 0 {
+                assert!(req_json.get("expected_snapshot_id").is_none());
+                assert!(req_json.get("timeout_ms").is_some());
+                json!({
+                    "results": [
+                        {"term":"Essence Dowsing: Electricity","status":"matched","candidates":[
+                            {"entity_key":"ed_elec","display_name":"Essence Dowsing: Electricity","match_kind":"exact"}
+                        ]}
+                    ],
+                    "evidence": {
+                        "game_id":"poe2","requested_version":"1.0.1.2.2","version":"1.0.1.2.2",
+                        "version_match":"exact","build":"","snapshot_id":42,"dlc_status":"confirmed",
+                        "facts":[],
+                        "notes":[{
+                            "id":10,"topic":"atlas",
+                            "body":"Essence Dowsing: Electricity. Associated essences: Greater Essence of Electricity, Perfect Essence of Grounding.",
+                            "provenance_id":"p10","verified_version":"1.0.1.2.2","stale_dependencies":false
+                        }],
+                        "removal_notices":[]
+                    },
+                    "groups": [{
+                        "group_index":0,"term_indices":[0],"entity_keys":["ed_elec"],
+                        "status":"complete","fact_ids":[],"note_ids":[10],"removal_notice_ids":[]
+                    }]
+                })
+            } else {
+                assert_eq!(req_json["expected_snapshot_id"], 42);
+                json!({
+                    "results": [
+                        {"term":"Greater Essence of Electricity","status":"matched","candidates":[
+                            {"entity_key":"ge_elec","display_name":"Greater Essence of Electricity","match_kind":"exact"}
+                        ]}
+                    ],
+                    "evidence": {
+                        "game_id":"poe2","requested_version":"1.0.1.2.2","version":"1.0.1.2.2",
+                        "version_match":"exact","build":"","snapshot_id":42,"dlc_status":"confirmed",
+                        "facts":[],
+                        "notes":[{
+                            "id":20,"topic":"essence",
+                            "body":"Greater Essence of Electricity upgrades a magic item.",
+                            "provenance_id":"p20","verified_version":"1.0.1.2.2","stale_dependencies":false
+                        }],
+                        "removal_notices":[]
+                    },
+                    "groups": [{
+                        "group_index":0,"term_indices":[0],"entity_keys":["ge_elec"],
+                        "status":"complete","fact_ids":[],"note_ids":[20],"removal_notice_ids":[]
+                    }]
+                })
+            };
+
+            let payload = resp.to_string();
+            let http = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                payload.len(),
+                payload
+            );
+            socket.write_all(http.as_bytes()).await.unwrap();
+        }
+    });
+
+    crate::knowledge::client::clear_rule_cache();
+    let dir = TempDir::new("milestone-b-deep");
+    let (mut request, _, _) = sample_request(&dir);
+    request.current.text = "Em qual dessas opções devo focar para craft?".into();
+    request.configuration.game_version = "1.0.1.2.2".into();
+    request.configuration.active_dlcs.clear();
+    let state = ProviderState::default();
+    state.inner.lock().await.status.analysis = Some(Analysis {
+        status: "starting".into(),
+        request_id: "msg-deep".into(),
+        structured: true,
+        ..Analysis::default()
+    });
+    let plan = RetrievalPlan {
+        campaign_id: request.campaign_id.clone(),
+        game_id: Some("poe2".into()),
+        game_version: "1.0.1.2.2".into(),
+        player_text: request.current.text.clone(),
+        settings: KnowledgeSettings {
+            enabled: true,
+            api_url: format!("http://{addr}"),
+        },
+        active_dlcs: vec![],
+        no_dlcs_confirmed: true,
+        expected_snapshot_id: None,
+        planning_us: None,
+        planned: None,
+    };
+    let mut job = AnalysisJob {
+        request_id: "msg-deep".into(),
+        input: AnalysisInput::Structured {
+            request: Box::new(request),
+            output_schema: structured_analysis_schema(),
+            image_count: 1,
+        },
+        instructions: String::new(),
+        retrieval: Some(plan),
+        on_retrieval: None,
+        completion: None,
+    };
+    let model_calls = Arc::new(AtomicUsize::new(0));
+    let model_calls_clone = Arc::clone(&model_calls);
+    let outcome = orchestrate_retrieval_with_budget(
+        &state,
+        0,
+        &mut job,
+        Some("test-token"),
+        true,
+        TurnRulesBudget::new(ExecutionPath::Fast),
+        move |_input| {
+            let call = model_calls_clone.fetch_add(1, Ordering::SeqCst);
+            async move {
+                if call == 0 {
+                    Some(
+                        json!({
+                            "intent":"compare","screen":"atlas","source":"current_image",
+                            "missing":"none","topics":[9],"comparison_groups":[[0]]
+                        })
+                        .to_string(),
+                    )
+                } else {
+                    Some(
+                        json!({
+                            "escalate":true,"topics":[27],"comparison_groups":[[0]]
+                        })
+                        .to_string(),
+                    )
+                }
+            }
+        },
+    )
+    .await
+    .unwrap()
+    .unwrap()
+    .unwrap();
+
+    server.await.unwrap();
+    let versioned = outcome.versioned.unwrap();
+    assert_eq!(model_calls.load(Ordering::SeqCst), 2);
+    assert_eq!(host_requests.load(Ordering::SeqCst), 2);
+    assert_eq!(versioned.snapshot_id, 42);
+    assert_eq!(versioned.notes.len(), 2);
+    assert_eq!(versioned.comparison_groups.len(), 2);
+}

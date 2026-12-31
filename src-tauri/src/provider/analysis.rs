@@ -9,9 +9,9 @@ use super::{
     session,
     structured::encode_analysis_input_with_evidence,
 };
-use crate::knowledge::{
-    self, RetrievalOutcome, RetrievalPlan, RetrievalRecord, client::ApprovedEvidence,
-};
+#[cfg(test)]
+use crate::knowledge::{self, RetrievalOutcome, client::ApprovedEvidence};
+use crate::knowledge::{RetrievalPlan, RetrievalRecord};
 use crate::memory::{AnalysisRequest, TokenBudget};
 use crate::storage::{Source, StorageState};
 use serde_json::{Value, json};
@@ -497,12 +497,21 @@ async fn analyze_inner(
         }
     }
 
-    super::planning::prepare(state, epoch, job, async |input| {
-        super::planning::codex(rpc, model, root(app).ok()?.join("workspace"), input).await
-    })
-    .await;
-
-    let Some(retrieved_evidence) = resolve_retrieval(state, epoch, job).await? else {
+    let workspace = root(app).ok().map(|dir| dir.join("workspace"));
+    let rpc_for_plan = Arc::clone(rpc);
+    let model_for_plan = model.clone();
+    let Some(retrieved_evidence) =
+        super::planning::orchestrate_retrieval(state, epoch, job, None, move |input| {
+            let rpc = Arc::clone(&rpc_for_plan);
+            let model = model_for_plan.clone();
+            let workspace = workspace.clone();
+            async move {
+                let cwd = workspace?;
+                super::planning::codex(&rpc, &model, cwd, input).await
+            }
+        })
+        .await?
+    else {
         return Ok(());
     };
 
@@ -627,14 +636,7 @@ pub(super) fn trace_model_dispatch(provider: super::ActiveProviderKind) {
     }
 }
 
-async fn resolve_retrieval(
-    state: &ProviderState,
-    epoch: u64,
-    job: &mut AnalysisJob,
-) -> Result<Option<Option<ApprovedEvidence>>, String> {
-    resolve_retrieval_with_token(state, epoch, job, None).await
-}
-
+#[cfg(test)]
 pub(super) async fn resolve_retrieval_with_token(
     state: &ProviderState,
     epoch: u64,

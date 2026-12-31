@@ -12,6 +12,8 @@ use super::{RetrievalOutcome, RetrievalPlan, TokenSource, auth, games};
 
 pub const MAX_EVIDENCE_BYTES: usize = 6144;
 pub const MAX_EVIDENCE_ITEMS: usize = 5;
+const MAX_DEEP_EVIDENCE_BYTES: usize = 48 * 1024;
+const MAX_DEEP_EVIDENCE_ITEMS: usize = 32;
 const WIKI_REFERENCE_VERSION: &str = "wiki-reference";
 const WIKI_REFERENCE_ITEMS: usize = 2;
 const WIKI_REFERENCE_BYTES: usize = MAX_EVIDENCE_BYTES / 2;
@@ -209,6 +211,29 @@ pub struct ApprovedRemovalNotice {
     pub provenance_id: String,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ComparisonGroupStatus {
+    Complete,
+    Missing,
+    TimedOut,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ApprovedComparisonGroup {
+    pub group_index: usize,
+    pub term_indices: Vec<usize>,
+    pub entity_keys: Vec<String>,
+    pub status: ComparisonGroupStatus,
+    pub fact_ids: Vec<i64>,
+    pub note_ids: Vec<i64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub removal_notice_ids: Vec<i64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub missing_terms: Vec<String>,
+}
+
 #[derive(Clone, Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ApprovedEvidence {
@@ -216,6 +241,107 @@ pub struct ApprovedEvidence {
     pub versioned: Option<VersionedEvidence>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wiki_reference: Option<WikiReference>,
+}
+
+impl ApprovedEvidence {
+    pub(crate) fn merge_secondary(
+        mut primary: Self,
+        secondary: Self,
+    ) -> Result<(Self, u32), String> {
+        let (Some(base), Some(extra)) = (primary.versioned.as_mut(), secondary.versioned) else {
+            return Err("Missing versioned evidence for secondary merge.".into());
+        };
+
+        if base.game_id != extra.game_id
+            || base.version != extra.version
+            || base.snapshot_id != extra.snapshot_id
+        {
+            return Err("Secondary evidence snapshot mismatch.".into());
+        }
+
+        let mut remaining_bytes = MAX_DEEP_EVIDENCE_BYTES
+            .saturating_sub(serde_json::to_vec(base).map_or(MAX_DEEP_EVIDENCE_BYTES, |v| v.len()));
+        let mut total_items = base.removal_notices.len() + base.facts.len() + base.notes.len();
+        let mut seen_notices: std::collections::HashSet<i64> =
+            base.removal_notices.iter().map(|n| n.id).collect();
+        let mut seen_facts: std::collections::HashSet<i64> =
+            base.facts.iter().map(|f| f.id).collect();
+        let mut seen_notes: std::collections::HashSet<i64> =
+            base.notes.iter().map(|n| n.id).collect();
+
+        for notice in extra.removal_notices {
+            if total_items >= MAX_DEEP_EVIDENCE_ITEMS {
+                break;
+            }
+            if seen_notices.contains(&notice.id) {
+                continue;
+            }
+            if fits_budget(&notice, &mut remaining_bytes) {
+                seen_notices.insert(notice.id);
+                base.removal_notices.push(notice);
+                total_items += 1;
+            }
+        }
+
+        let mut facts = extra.facts.into_iter();
+        let mut notes = extra.notes.into_iter();
+        while total_items < MAX_DEEP_EVIDENCE_ITEMS {
+            let mut progressed = false;
+
+            if let Some(fact) = facts.next() {
+                progressed = true;
+                if !seen_facts.contains(&fact.id) && fits_budget(&fact, &mut remaining_bytes) {
+                    seen_facts.insert(fact.id);
+                    base.facts.push(fact);
+                    total_items += 1;
+                }
+            }
+
+            if total_items >= MAX_DEEP_EVIDENCE_ITEMS {
+                break;
+            }
+
+            if let Some(note) = notes.next() {
+                progressed = true;
+                if !seen_notes.contains(&note.id) && fits_budget(&note, &mut remaining_bytes) {
+                    seen_notes.insert(note.id);
+                    base.notes.push(note);
+                    total_items += 1;
+                }
+            }
+
+            if !progressed {
+                break;
+            }
+        }
+
+        let offset = base.comparison_groups.len();
+        for mut group in extra.comparison_groups {
+            group.group_index += offset;
+            group.fact_ids.retain(|id| seen_facts.contains(id));
+            group.note_ids.retain(|id| seen_notes.contains(id));
+            group
+                .removal_notice_ids
+                .retain(|id| seen_notices.contains(id));
+            if group.status == ComparisonGroupStatus::Complete
+                && group.fact_ids.is_empty()
+                && group.note_ids.is_empty()
+                && group.removal_notice_ids.is_empty()
+            {
+                group.status = ComparisonGroupStatus::Missing;
+            }
+            base.comparison_groups.push(group);
+        }
+        base.incomplete |= extra.incomplete;
+
+        let wiki_count = primary
+            .wiki_reference
+            .as_ref()
+            .map_or(0, |wiki| wiki.notes.len());
+        let count = (total_items + wiki_count) as u32;
+
+        Ok((primary, count))
+    }
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -235,6 +361,10 @@ pub struct VersionedEvidence {
     pub notes: Vec<ApprovedNote>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub removal_notices: Vec<ApprovedRemovalNotice>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub comparison_groups: Vec<ApprovedComparisonGroup>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub incomplete: bool,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -524,6 +654,7 @@ async fn fetch_games_with_status(
     Ok(games)
 }
 
+#[cfg(test)]
 pub async fn retrieve(
     plan: &RetrievalPlan,
     token_override: Option<&str>,
@@ -764,7 +895,7 @@ pub(super) async fn run_lookup(
             token: &token,
             source,
         };
-        return discovery::lookup(&host, plan, &request_body, trace).await;
+        return discovery::lookup(&host, plan, &request_body, timeout, trace).await;
     }
 
     let (versioned, reference) = if game_id == "victoria_3" {
@@ -1401,6 +1532,8 @@ fn validate_and_filter_response(
                 facts,
                 notes,
                 removal_notices,
+                comparison_groups: Vec::new(),
+                incomplete: false,
             }),
             wiki_reference: None,
         }),

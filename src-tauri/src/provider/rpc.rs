@@ -99,7 +99,7 @@ impl Rpc {
             child: Mutex::new(child),
             pending: Mutex::new(HashMap::new()),
             sequence: AtomicU64::new(1),
-            planner_events: tokio::sync::broadcast::channel(12).0,
+            planner_events: tokio::sync::broadcast::channel(32).0,
         });
 
         let weak = Arc::downgrade(&rpc);

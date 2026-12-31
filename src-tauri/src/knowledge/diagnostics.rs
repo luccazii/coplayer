@@ -29,15 +29,20 @@ pub(super) struct SearchAttempts {
     pub status: LookupStatus,
 }
 
-pub(super) struct LookupTrace {
+pub(crate) struct LookupTrace {
     started: Instant,
     entry: &'static str,
     pub status: LookupStatus,
-    pub primary: SearchAttempts,
-    pub wiki: SearchAttempts,
+    pub(super) primary: SearchAttempts,
+    pub(super) wiki: SearchAttempts,
     pub cache: &'static str,
     pub planning_us: Option<u128>,
     pub planned: bool,
+    pub initial_path: &'static str,
+    pub final_path: &'static str,
+    pub batches: u8,
+    pub incomplete: bool,
+    pub timeout_stage: &'static str,
     pub terms: usize,
     pub evidence: u32,
 }
@@ -53,6 +58,11 @@ impl LookupTrace {
             cache: "absent",
             planning_us: None,
             planned: false,
+            initial_path: "fast",
+            final_path: "fast",
+            batches: 0,
+            incomplete: false,
+            timeout_stage: "none",
             terms: 0,
             evidence: 0,
         }
@@ -62,9 +72,16 @@ impl LookupTrace {
         match outcome {
             RetrievalOutcome::Disabled => self.status = LookupStatus::Disabled,
             RetrievalOutcome::Fallback { .. } => (),
-            RetrievalOutcome::Attached { evidence_count, .. } => {
+            RetrievalOutcome::Attached {
+                evidence,
+                evidence_count,
+                ..
+            } => {
                 self.status = LookupStatus::Attached;
                 self.evidence = *evidence_count;
+                if evidence.versioned.as_ref().is_some_and(|v| v.incomplete) {
+                    self.incomplete = true;
+                }
             }
         }
     }
@@ -76,15 +93,29 @@ impl Drop for LookupTrace {
             return;
         }
 
+        let initial_path = if self.initial_path != "fast" {
+            self.initial_path
+        } else if self.planning_us.is_some() {
+            "contextual"
+        } else {
+            "fast"
+        };
+        let final_path = if self.final_path != "fast" {
+            self.final_path
+        } else if self.planned {
+            "contextual"
+        } else {
+            "fast"
+        };
+
         eprintln!(
-            "coplayer_lookup entry={} initial_path={} final_path={} planning_us={} evidence_cache={} lookup_us={} status={:?} terms={} requests={} wiki_requests={} attached={} cited=unknown",
+            "coplayer_lookup entry={} initial_path={} final_path={} batches={} incomplete={} timeout_stage={} planning_us={} evidence_cache={} lookup_us={} status={:?} terms={} requests={} wiki_requests={} attached={} cited=unknown",
             self.entry,
-            if self.planning_us.is_some() {
-                "contextual"
-            } else {
-                "fast"
-            },
-            if self.planned { "contextual" } else { "fast" },
+            initial_path,
+            final_path,
+            self.batches,
+            self.incomplete,
+            self.timeout_stage,
             self.planning_us.unwrap_or_default(),
             self.cache,
             self.started.elapsed().as_micros(),

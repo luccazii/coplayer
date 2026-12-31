@@ -7,9 +7,11 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{
-    LookupStatus, LookupTrace, RetrievalOutcome, RetrievalPlan, SearchHost, SearchRequest,
-    WireSearchResponse, post_search, search_wire, validate_and_filter_response,
+    ApprovedComparisonGroup, ComparisonGroupStatus, LookupStatus, LookupTrace, RetrievalOutcome,
+    RetrievalPlan, SearchHost, SearchRequest, WireSearchResponse, post_search, search_wire,
+    validate_and_filter_response,
 };
+use std::time::Duration;
 
 #[derive(Serialize)]
 struct DiscoveryRequest<'a> {
@@ -19,12 +21,34 @@ struct DiscoveryRequest<'a> {
     expected_snapshot_id: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     known_snapshot_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    timeout_ms: Option<u64>,
 }
 
 #[derive(Deserialize)]
 struct DiscoveryResponse {
     results: Vec<TermResult>,
     evidence: WireSearchResponse,
+    #[serde(default)]
+    groups: Vec<WireComparisonGroup>,
+    #[serde(default)]
+    incomplete: bool,
+}
+
+#[derive(Deserialize)]
+struct WireComparisonGroup {
+    group_index: usize,
+    term_indices: Vec<usize>,
+    entity_keys: Vec<String>,
+    status: ComparisonGroupStatus,
+    #[serde(default)]
+    fact_ids: Vec<i64>,
+    #[serde(default)]
+    note_ids: Vec<i64>,
+    #[serde(default)]
+    removal_notice_ids: Vec<i64>,
+    #[serde(default)]
+    missing_terms: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -186,9 +210,10 @@ pub(super) async fn lookup(
     host: &SearchHost<'_>,
     plan: &RetrievalPlan,
     search: &SearchRequest,
+    timeout: Duration,
     trace: &mut LookupTrace,
 ) -> RetrievalOutcome {
-    match request(host, plan, search, trace).await {
+    match request(host, plan, search, timeout, trace).await {
         Ok(outcome) => outcome,
         Err(reason) => {
             trace.status = trace.primary.status;
@@ -201,6 +226,7 @@ async fn request(
     host: &SearchHost<'_>,
     plan: &RetrievalPlan,
     search: &SearchRequest,
+    timeout: Duration,
     trace: &mut LookupTrace,
 ) -> Result<RetrievalOutcome, String> {
     let (scope, key) = keys(host, plan, search)?;
@@ -208,10 +234,12 @@ async fn request(
         .lock()
         .unwrap_or_else(|err| err.into_inner())
         .prepare(scope, key);
+    let timeout_ms = Some((timeout.as_millis() as u64).clamp(50, 10_000));
     let request = DiscoveryRequest {
         search,
         known_snapshot_id,
         expected_snapshot_id: plan.expected_snapshot_id,
+        timeout_ms,
     };
     trace.cache = if known_snapshot_id.is_some() {
         "revalidating"
@@ -221,7 +249,7 @@ async fn request(
     let response = post_search(host, "discover", &request, &mut trace.primary).await?;
     trace.primary.status = LookupStatus::InvalidResponse;
 
-    let wire = match response.status() {
+    let (wire, validated_groups, incomplete) = match response.status() {
         StatusCode::NOT_MODIFIED => {
             let hit = CACHE
                 .lock()
@@ -243,7 +271,7 @@ async fn request(
             if search.comparison_groups.is_none() =>
         {
             trace.cache = "legacy";
-            search_wire(
+            let wire = search_wire(
                 host.client,
                 host.api_url,
                 host.token,
@@ -251,7 +279,8 @@ async fn request(
                 search,
                 &mut trace.primary,
             )
-            .await?
+            .await?;
+            (wire, Vec::new(), false)
         }
         StatusCode::OK => {
             let mut response = response;
@@ -278,14 +307,38 @@ async fn request(
         return Err(invalid());
     }
 
-    let outcome = validate_and_filter_response(
+    let mut outcome = validate_and_filter_response(
         &search.game_id,
         &plan.game_version,
         wire,
         &mut trace.status,
         search,
     );
-    if trace.cache != "legacy" {
+    if let RetrievalOutcome::Attached { evidence, .. } = &mut outcome
+        && let Some(versioned) = evidence.versioned.as_mut()
+    {
+        versioned.comparison_groups = filter_approved_groups(
+            validated_groups,
+            &versioned.facts,
+            &versioned.notes,
+            &versioned.removal_notices,
+            &search.terms,
+        );
+        versioned.incomplete = incomplete;
+        trace.incomplete = incomplete;
+    } else if incomplete {
+        trace.status = LookupStatus::Timeout;
+        trace.incomplete = true;
+        outcome = RetrievalOutcome::Fallback {
+            reason: crate::i18n::pick(
+                "Timed out querying the knowledge base; analysis continued without lookup.",
+                "Tempo esgotado ao consultar a base; análise continuou sem consulta.",
+            )
+            .into(),
+        };
+    }
+
+    if trace.cache != "legacy" && !incomplete {
         CACHE
             .lock()
             .unwrap_or_else(|err| err.into_inner())
@@ -295,14 +348,75 @@ async fn request(
     Ok(outcome)
 }
 
+fn filter_approved_groups(
+    groups: Vec<WireComparisonGroup>,
+    facts: &[super::ApprovedFact],
+    notes: &[super::ApprovedNote],
+    notices: &[super::ApprovedRemovalNotice],
+    terms: &[String],
+) -> Vec<ApprovedComparisonGroup> {
+    let fact_ids: HashSet<i64> = facts.iter().map(|f| f.id).collect();
+    let note_ids: HashSet<i64> = notes.iter().map(|n| n.id).collect();
+    let notice_ids: HashSet<i64> = notices.iter().map(|n| n.id).collect();
+
+    groups
+        .into_iter()
+        .map(|group| {
+            let kept_facts: Vec<i64> = group
+                .fact_ids
+                .into_iter()
+                .filter(|id| fact_ids.contains(id))
+                .collect();
+            let kept_notes: Vec<i64> = group
+                .note_ids
+                .into_iter()
+                .filter(|id| note_ids.contains(id))
+                .collect();
+            let kept_notices: Vec<i64> = group
+                .removal_notice_ids
+                .into_iter()
+                .filter(|id| notice_ids.contains(id))
+                .collect();
+
+            let (status, missing_terms) = if group.status == ComparisonGroupStatus::Complete
+                && kept_facts.is_empty()
+                && kept_notes.is_empty()
+                && kept_notices.is_empty()
+            {
+                let missing = group
+                    .term_indices
+                    .iter()
+                    .filter_map(|&idx| terms.get(idx).cloned())
+                    .collect();
+                (ComparisonGroupStatus::Missing, missing)
+            } else {
+                (group.status, group.missing_terms)
+            };
+
+            ApprovedComparisonGroup {
+                group_index: group.group_index,
+                term_indices: group.term_indices,
+                entity_keys: group.entity_keys,
+                status,
+                fact_ids: kept_facts,
+                note_ids: kept_notes,
+                removal_notice_ids: kept_notices,
+                missing_terms,
+            }
+        })
+        .collect()
+}
+
 fn validated_evidence(
     response: DiscoveryResponse,
     search: &SearchRequest,
     status: &mut LookupStatus,
-) -> Result<WireSearchResponse, String> {
+) -> Result<(WireSearchResponse, Vec<WireComparisonGroup>, bool), String> {
     let DiscoveryResponse {
         results,
         mut evidence,
+        groups,
+        incomplete,
     } = response;
     if evidence
         .requested_version
@@ -321,12 +435,57 @@ fn validated_evidence(
         return Err(invalid());
     }
 
+    if incomplete
+        && !results
+            .iter()
+            .any(|result| result.status == Resolution::Matched)
+    {
+        *status = LookupStatus::Timeout;
+        return Err(crate::i18n::pick(
+            "Timed out querying the knowledge base; analysis continued without lookup.",
+            "Tempo esgotado ao consultar a base; análise continuou sem consulta.",
+        )
+        .into());
+    }
+
     if search.comparison_groups.is_some() {
         let mut keys = HashSet::new();
         for result in &results {
             if result.status != Resolution::Matched
                 || matches!(result.candidates[0]._match_kind, MatchKind::Token)
                 || !keys.insert(&result.candidates[0].entity_key)
+            {
+                return Err(invalid());
+            }
+        }
+    }
+
+    if let Some(expected_groups) = search.comparison_groups.as_deref()
+        && !groups.is_empty()
+    {
+        if groups.len() != expected_groups.len() {
+            return Err(invalid());
+        }
+        for (idx, (group, expected)) in groups.iter().zip(expected_groups).enumerate() {
+            if group.group_index != idx || group.term_indices != *expected {
+                return Err(invalid());
+            }
+            let expected_keys: Vec<&str> = expected
+                .iter()
+                .filter_map(|&term_idx| {
+                    results
+                        .get(term_idx)?
+                        .candidates
+                        .first()
+                        .map(|c| c.entity_key.as_str())
+                })
+                .collect();
+            if group.entity_keys.len() != expected_keys.len()
+                || group
+                    .entity_keys
+                    .iter()
+                    .zip(expected_keys)
+                    .any(|(actual, expected_key)| actual != expected_key)
             {
                 return Err(invalid());
             }
@@ -361,7 +520,7 @@ fn validated_evidence(
         .removal_notices
         .retain(|notice| removals.insert(notice.id));
 
-    Ok(evidence)
+    Ok((evidence, groups, incomplete))
 }
 
 #[cfg(test)]
@@ -396,6 +555,127 @@ mod tests {
         assert!(cache.prepare([8; 32], [2; 32]).1.is_none());
         cache.record(generation, [2; 32], &response(7));
         assert!(cache.entries.is_empty());
+    }
+
+    #[test]
+    fn h3_incomplete_groups_preserve_partial_evidence_and_merge_secondary() {
+        use super::super::{ApprovedNote, DlcStatus, VersionMatch, VersionedEvidence};
+
+        let search = SearchRequest {
+            discover: true,
+            comparison_groups: Some(vec![vec![0], vec![1]]),
+            game_id: "poe2".into(),
+            version: Some("1.0.1.2.2".into()),
+            version_policy: "exact",
+            applicable_dlcs: Some(vec![]),
+            terms: vec![
+                "Essence Dowsing: Body".into(),
+                "Essence Dowsing: Mind".into(),
+            ],
+            confirmed_entities: vec![],
+            confirmed_conditions: vec![],
+            mode: "sql",
+            limit: 20,
+            context_bytes: 32768,
+        };
+        let wire: DiscoveryResponse = serde_json::from_value(serde_json::json!({
+            "results": [
+                {"term":"Essence Dowsing: Body","status":"matched","candidates":[
+                    {"entity_key":"body_node","display_name":"Essence Dowsing: Body","match_kind":"exact"}
+                ]},
+                {"term":"Essence Dowsing: Mind","status":"matched","candidates":[
+                    {"entity_key":"mind_node","display_name":"Essence Dowsing: Mind","match_kind":"exact"}
+                ]}
+            ],
+            "evidence": {
+                "game_id":"poe2","requested_version":"1.0.1.2.2","version":"1.0.1.2.2",
+                "version_match":"exact","build":"","snapshot_id":12,"dlc_status":"confirmed",
+                "facts":[],
+                "notes":[
+                    {"id":1,"topic":"atlas","body":"Body note","provenance_id":"p1","verified_version":"1.0.1.2.2","stale_dependencies":false}
+                ],
+                "removal_notices":[]
+            },
+            "groups": [
+                {"group_index":0,"term_indices":[0],"entity_keys":["body_node"],"status":"complete","fact_ids":[],"note_ids":[1],"removal_notice_ids":[]},
+                {"group_index":1,"term_indices":[1],"entity_keys":["mind_node"],"status":"timed_out","fact_ids":[],"note_ids":[],"removal_notice_ids":[],"missing_terms":["Essence Dowsing: Mind"]}
+            ],
+            "incomplete": true
+        }))
+        .unwrap();
+        let mut status = LookupStatus::Interrupted;
+        let (evidence, groups, incomplete) =
+            validated_evidence(wire, &search, &mut status).unwrap();
+        assert!(incomplete);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(evidence.notes.len(), 1);
+
+        let primary = super::super::ApprovedEvidence {
+            versioned: Some(VersionedEvidence {
+                untrusted_data_notice: "",
+                game_id: "poe2".into(),
+                requested_version: Some("1.0.1.2.2".into()),
+                version: "1.0.1.2.2".into(),
+                version_match: VersionMatch::Exact,
+                version_notice: None,
+                build: String::new(),
+                snapshot_id: 12,
+                dlc_status: DlcStatus::Confirmed,
+                facts: vec![],
+                notes: vec![ApprovedNote {
+                    id: 1,
+                    topic: "atlas".into(),
+                    body: "Body note".into(),
+                    provenance_id: "p1".into(),
+                    verified_version: Some("1.0.1.2.2".into()),
+                    stale_dependencies: false,
+                }],
+                removal_notices: vec![],
+                comparison_groups: vec![],
+                incomplete: false,
+            }),
+            wiki_reference: None,
+        };
+        let secondary = super::super::ApprovedEvidence {
+            versioned: Some(VersionedEvidence {
+                untrusted_data_notice: "",
+                game_id: "poe2".into(),
+                requested_version: Some("1.0.1.2.2".into()),
+                version: "1.0.1.2.2".into(),
+                version_match: VersionMatch::Exact,
+                version_notice: None,
+                build: String::new(),
+                snapshot_id: 12,
+                dlc_status: DlcStatus::Confirmed,
+                facts: vec![],
+                notes: vec![
+                    ApprovedNote {
+                        id: 1,
+                        topic: "atlas".into(),
+                        body: "Duplicate".into(),
+                        provenance_id: "p1".into(),
+                        verified_version: Some("1.0.1.2.2".into()),
+                        stale_dependencies: false,
+                    },
+                    ApprovedNote {
+                        id: 2,
+                        topic: "essence".into(),
+                        body: "Greater Essence of the Body".into(),
+                        provenance_id: "p2".into(),
+                        verified_version: Some("1.0.1.2.2".into()),
+                        stale_dependencies: false,
+                    },
+                ],
+                removal_notices: vec![],
+                comparison_groups: vec![],
+                incomplete: false,
+            }),
+            wiki_reference: None,
+        };
+        let (merged, count) =
+            super::super::ApprovedEvidence::merge_secondary(primary, secondary).unwrap();
+        assert_eq!(count, 2);
+        assert_eq!(merged.versioned.unwrap().notes.len(), 2);
     }
 
     #[tokio::test]
@@ -445,7 +725,7 @@ mod tests {
 
         for expected in ["miss", "hit"] {
             let mut trace = LookupTrace::new("integration");
-            let outcome = lookup(&host, &plan, &search, &mut trace).await;
+            let outcome = lookup(&host, &plan, &search, Duration::from_secs(10), &mut trace).await;
             assert_eq!(trace.primary.requests, 1);
             assert_eq!(trace.cache, expected);
             let RetrievalOutcome::Attached {

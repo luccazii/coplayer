@@ -6,7 +6,7 @@ use crate::knowledge::client::ApprovedEvidence;
 use crate::memory::AnalysisRequest;
 use crate::provider::{
     AnalysisInput, AnalysisJob, ProviderState,
-    analysis::{resolve_retrieval_with_token, wait_for_cancel},
+    analysis::wait_for_cancel,
     protocol::{MAX_REASONING_BYTES, MAX_RESPONSE_BYTES},
     structured::{
         StructuredParseOutcome, build_current_request_block, build_historical_player_block,
@@ -627,12 +627,27 @@ pub(crate) async fn analyze_opencode_inner(
         AnalysisInput::Structured { request, .. } => request.chat_id.clone(),
         _ => String::new(),
     };
-    crate::provider::planning::prepare(state, epoch, job, async |input| {
-        planner::infer(&client, model, api_key, &chat, input).await
-    })
-    .await;
-
-    let Some(retrieved_evidence) = resolve_retrieval_with_token(state, epoch, job, None).await?
+    let adapter_mode = crate::provider::planning::retrieval_adapter_mode(
+        crate::provider::ActiveProviderKind::OpencodeGo,
+    );
+    let Some(retrieved_evidence) =
+        crate::provider::planning::orchestrate_retrieval(state, epoch, job, None, |input| {
+            let client = client.clone();
+            let model = model.clone();
+            let api_key = api_key.to_string();
+            let chat = chat.clone();
+            async move {
+                match adapter_mode {
+                    crate::provider::planning::RetrievalAdapterMode::ConstrainedToolCall => {
+                        planner::infer_with_fallback(&client, &model, &api_key, &chat, input).await
+                    }
+                    crate::provider::planning::RetrievalAdapterMode::StructuredPlan => {
+                        planner::infer(&client, &model, &api_key, &chat, input).await
+                    }
+                }
+            }
+        })
+        .await?
     else {
         return Ok(());
     };

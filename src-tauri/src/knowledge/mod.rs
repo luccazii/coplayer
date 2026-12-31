@@ -1,9 +1,10 @@
 //! Private knowledge base configuration, token lookup, OAuth session storage, and retrieval types.
 pub(crate) mod auth;
 pub(crate) mod client;
-mod diagnostics;
+pub(crate) mod diagnostics;
 pub(crate) mod games;
 pub(crate) mod planner;
+pub(crate) mod rules_service;
 
 #[cfg(all(not(test), target_os = "macos"))]
 use std::process::Command;
