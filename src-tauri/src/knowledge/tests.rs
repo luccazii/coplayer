@@ -1492,7 +1492,7 @@ Qual troca ajuda mais para minha Lightning Arrow?
     assert!(!serialized.contains("100,101,102"));
 }
 
-static OAUTH_TEST_GUARD: std::sync::LazyLock<tokio::sync::Mutex<()>> =
+pub(super) static OAUTH_TEST_GUARD: std::sync::LazyLock<tokio::sync::Mutex<()>> =
     std::sync::LazyLock::new(|| tokio::sync::Mutex::new(()));
 
 #[test]

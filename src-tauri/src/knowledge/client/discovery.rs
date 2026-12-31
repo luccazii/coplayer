@@ -8,9 +8,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{
-    ApprovedComparisonGroup, ComparisonGroupMissingReason, ComparisonGroupStatus, LookupStatus,
-    LookupTrace, RetrievalOutcome, RetrievalPlan, SearchHost, SearchRequest, WireSearchResponse,
-    clean_optional_label, post_search, sanitize_limitations, search_wire,
+    ApprovedComparisonGroup, ComparisonGroupMissingReason, ComparisonGroupStatus, HttpBudget,
+    LookupStatus, LookupTrace, RetrievalOutcome, RetrievalPlan, SearchHost, SearchRequest,
+    WireSearchResponse, clean_optional_label, post_search, sanitize_limitations, search_wire,
     validate_and_filter_response,
 };
 use std::time::Duration;
@@ -223,10 +223,10 @@ pub(super) async fn lookup(
     plan: &RetrievalPlan,
     search: &SearchRequest,
     timeout: Duration,
-    max_http_requests: Option<usize>,
+    http_budget: &mut HttpBudget,
     trace: &mut LookupTrace,
 ) -> RetrievalOutcome {
-    match request(host, plan, search, timeout, max_http_requests, trace).await {
+    match request(host, plan, search, timeout, http_budget, trace).await {
         Ok(outcome) => outcome,
         Err(reason) => {
             trace.status = trace.primary.status;
@@ -240,7 +240,7 @@ async fn request(
     plan: &RetrievalPlan,
     search: &SearchRequest,
     timeout: Duration,
-    max_http_requests: Option<usize>,
+    http_budget: &mut HttpBudget,
     trace: &mut LookupTrace,
 ) -> Result<RetrievalOutcome, String> {
     let (scope, key) = keys(host, plan, search)?;
@@ -260,10 +260,8 @@ async fn request(
     } else {
         "miss"
     };
-    let requests_before = trace.primary.requests;
-    let response = post_search(host, "discover", &request, &mut trace.primary).await?;
-    let requests_used = trace.primary.requests.saturating_sub(requests_before);
-    let can_fallback_http = max_http_requests.is_none_or(|cap| requests_used < cap);
+    let response = post_search(host, "discover", &request, &mut trace.primary, http_budget).await?;
+    let can_fallback_http = http_budget.has_remaining();
     trace.primary.status = LookupStatus::InvalidResponse;
 
     let (wire, validated_groups, incomplete, effective_search) = match response.status() {
@@ -304,6 +302,7 @@ async fn request(
                 host.source,
                 &legacy_search,
                 &mut trace.primary,
+                http_budget,
             )
             .await?;
             (wire, Vec::new(), false, Cow::Owned(legacy_search))
@@ -783,7 +782,8 @@ mod tests {
             "unknown_h1_fixture_label".into(),
         ];
         let mut trace = LookupTrace::new("integration");
-        let response = post_search(&host, "discover", &search, &mut trace.primary)
+        let mut budget = HttpBudget::new(None);
+        let response = post_search(&host, "discover", &search, &mut trace.primary, &mut budget)
             .await
             .unwrap();
         let reply: DiscoveryResponse = super::super::decode_response(response, &mut trace.primary)
@@ -795,12 +795,13 @@ mod tests {
 
         for expected in ["miss", "hit"] {
             let mut trace = LookupTrace::new("integration");
+            let mut lookup_budget = HttpBudget::new(None);
             let outcome = lookup(
                 &host,
                 &plan,
                 &search,
                 Duration::from_secs(10),
-                None,
+                &mut lookup_budget,
                 &mut trace,
             )
             .await;

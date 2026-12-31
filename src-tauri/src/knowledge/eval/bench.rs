@@ -1,6 +1,7 @@
 //! Opt-in reproducible C5 benchmarks: loopback path timings and isolated live Codex A/B/C comparison.
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{
     Arc, Mutex,
@@ -20,7 +21,7 @@ use super::{
     atlas_eight_plan_json, atlas_refinement_json, poe2_job, poe2_request, score_generated_answer,
     summarize_buckets,
 };
-use crate::knowledge::citations::sources_from_evidence;
+use crate::knowledge::citations::{KnowledgeSourceView, sources_from_evidence};
 use crate::knowledge::client::{self, ApprovedEvidence, clear_rule_cache};
 use crate::knowledge::diagnostics::LookupTrace;
 use crate::knowledge::games::poe2::TestVocabRootGuard;
@@ -403,28 +404,24 @@ pub(super) fn require_chatgpt_subscription_account(account_response: &Value) -> 
     Ok(())
 }
 
-/// Writes full synthetic replies for offline manual claim auditing only under the repo's
-/// gitignored `.local/c5-audit/` directory with private permissions.
-pub(super) fn write_private_audit_bundle(
-    repo_root: &Path,
-    bundle: &Value,
-) -> Result<PathBuf, String> {
+fn ensure_private_audit_dir(repo_root: &Path) -> Result<PathBuf, String> {
     let local_dir = repo_root.join(".local");
     if let Ok(meta) = std::fs::symlink_metadata(&local_dir)
-        && meta.file_type().is_symlink()
+        && (meta.file_type().is_symlink() || !meta.is_dir())
     {
-        return Err("Refusing to write audit bundle into symlinked .local directory.".into());
+        return Err(
+            "Refusing to write audit bundle into symlinked or non-directory .local.".into(),
+        );
     }
 
     let audit_dir = local_dir.join("c5-audit");
     std::fs::create_dir_all(&audit_dir).map_err(|e| e.to_string())?;
 
-    if std::fs::symlink_metadata(&audit_dir)
-        .map_err(|e| e.to_string())?
-        .file_type()
-        .is_symlink()
-    {
-        return Err("Refusing to write audit bundle into symlinked c5-audit directory.".into());
+    let audit_meta = std::fs::symlink_metadata(&audit_dir).map_err(|e| e.to_string())?;
+    if audit_meta.file_type().is_symlink() || !audit_meta.is_dir() {
+        return Err(
+            "Refusing to write audit bundle into symlinked or non-directory c5-audit.".into(),
+        );
     }
 
     #[cfg(unix)]
@@ -436,22 +433,136 @@ pub(super) fn write_private_audit_bundle(
             .map_err(|e| e.to_string())?;
     }
 
+    Ok(audit_dir)
+}
+
+fn write_private_json_atomic(path: &Path, bundle: &Value) -> Result<(), String> {
+    if let Ok(meta) = std::fs::symlink_metadata(path)
+        && meta.file_type().is_symlink()
+    {
+        return Err("Refusing to overwrite symlinked audit file.".into());
+    }
+
+    let tmp_path = path.with_extension("json.tmp");
+    if let Ok(meta) = std::fs::symlink_metadata(&tmp_path)
+        && meta.file_type().is_symlink()
+    {
+        return Err("Refusing to overwrite symlinked temporary audit file.".into());
+    }
+
+    let payload = serde_json::to_vec_pretty(bundle).map_err(|e| e.to_string())?;
+
+    #[cfg(unix)]
+    let mut file = {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .write(true)
+            .mode(0o600)
+            .open(&tmp_path)
+            .map_err(|e| e.to_string())?
+    };
+
+    #[cfg(not(unix))]
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(true)
+        .write(true)
+        .open(&tmp_path)
+        .map_err(|e| e.to_string())?;
+
+    file.write_all(&payload).map_err(|e| e.to_string())?;
+    file.sync_all().map_err(|e| e.to_string())?;
+    drop(file);
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tmp_path, std::fs::Permissions::from_mode(0o600))
+            .map_err(|e| e.to_string())?;
+    }
+
+    std::fs::rename(&tmp_path, path).map_err(|e| e.to_string())?;
+
+    Ok(())
+}
+
+/// Writes full synthetic replies for offline manual claim auditing only under the repo's
+/// gitignored `.local/c5-audit/` directory with private permissions.
+pub(super) fn write_private_audit_bundle(
+    repo_root: &Path,
+    bundle: &Value,
+) -> Result<PathBuf, String> {
+    let audit_dir = ensure_private_audit_dir(repo_root)?;
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis();
     let path = audit_dir.join(format!("live-codex-{stamp}.json"));
-    let payload = serde_json::to_vec_pretty(bundle).map_err(|e| e.to_string())?;
-    std::fs::write(&path, payload).map_err(|e| e.to_string())?;
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
-            .map_err(|e| e.to_string())?;
-    }
+    write_private_json_atomic(&path, bundle)?;
 
     Ok(path)
+}
+
+/// Incrementally flushes per-reply evidence and full synthetic answers under `.local/c5-audit/`
+/// so interrupted or failing runs retain every completed turn and its pinned evidence.
+pub(super) struct PrivateAuditSession {
+    path: PathBuf,
+    model: String,
+    started_unix_ms: u128,
+    rows: Vec<PrivateAuditRow>,
+    status: &'static str,
+}
+
+impl PrivateAuditSession {
+    pub(super) fn create(repo_root: &Path, model: &str) -> Result<Self, String> {
+        let audit_dir = ensure_private_audit_dir(repo_root)?;
+        let started_unix_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis();
+        let pid = std::process::id();
+        let path = audit_dir.join(format!("live-codex-{started_unix_ms}-{pid}.json"));
+        let session = Self {
+            path,
+            model: model.to_owned(),
+            started_unix_ms,
+            rows: Vec::new(),
+            status: "in_progress",
+        };
+        session.flush()?;
+
+        Ok(session)
+    }
+
+    pub(super) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub(super) fn record_row(&mut self, row: PrivateAuditRow) -> Result<(), String> {
+        self.rows.push(row);
+
+        self.flush()
+    }
+
+    pub(super) fn finish(&mut self) -> Result<(), String> {
+        self.status = "completed";
+
+        self.flush()
+    }
+
+    fn flush(&self) -> Result<(), String> {
+        let bundle = json!({
+            "status": self.status,
+            "model": self.model,
+            "started_unix_ms": self.started_unix_ms,
+            "completed_rows": self.rows.len(),
+            "audit_rows": self.rows,
+        });
+
+        write_private_json_atomic(&self.path, &bundle)
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -604,17 +715,29 @@ struct LiveComparisonRow {
     reply_excerpt: String,
 }
 
-#[derive(Serialize)]
-struct PrivateAuditRow {
-    case_id: String,
-    mode: EvalMode,
-    path: String,
-    cache_state: String,
-    attached_sources: usize,
-    raw_citations: Vec<String>,
-    classification: ObservedRetrievalClassification,
-    rubric: AnswerRubricScore,
-    full_reply: String,
+#[derive(Clone, Serialize)]
+pub(super) struct PrivateAuditRow {
+    pub scenario_index: usize,
+    pub case_id: String,
+    pub question: String,
+    pub mode: EvalMode,
+    pub path: String,
+    pub cache_state: String,
+    pub model_calls: u8,
+    pub host_requests: u8,
+    pub planning_ms: Option<f64>,
+    pub lookup_ms: Option<f64>,
+    pub first_useful_ms: Option<f64>,
+    pub complete_ms: Option<f64>,
+    pub pinned_snapshot_id: Option<i64>,
+    pub attached_sources: Vec<KnowledgeSourceView>,
+    pub evidence_corpus: String,
+    pub raw_citations: Vec<String>,
+    pub citations_malformed: bool,
+    pub classification: ObservedRetrievalClassification,
+    pub rubric: AnswerRubricScore,
+    pub full_reply: String,
+    pub error: Option<String>,
 }
 
 #[tokio::test]
@@ -1219,6 +1342,13 @@ async fn c5_live_codex_comparison() {
     )
     .unwrap();
 
+    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("repo root")
+        .to_path_buf();
+    let mut audit_session = PrivateAuditSession::create(&repo_root, &model)
+        .expect("private gitignored audit session initialization failed");
+
     let harness = LiveHarness {
         rpc: &rpc,
         event_tx: &event_tx,
@@ -1229,32 +1359,41 @@ async fn c5_live_codex_comparison() {
         instructions: &instructions,
     };
     let mut rows = Vec::new();
-    let mut audit_rows = Vec::new();
     let mut observations = Vec::new();
-    for spec in live_scenarios() {
-        let (row, audit_row, obs) = run_single_live_scenario(&harness, spec).await;
-        rows.push(row);
-        audit_rows.push(audit_row);
-        observations.push(obs);
+    for (idx, spec) in live_scenarios().into_iter().enumerate() {
+        let scenario_index = idx + 1;
+        let outcome = run_single_live_scenario(&harness, scenario_index, spec).await;
+        match outcome {
+            Ok((row, audit_row, obs)) => {
+                audit_session
+                    .record_row(audit_row)
+                    .expect("incremental private audit flush failed");
+                rows.push(row);
+                observations.push(obs);
+            }
+            Err(failed) => {
+                let (audit_row, err) = *failed;
+                let _ = audit_session.record_row(audit_row);
+                rpc.stop().await;
+                drain_handle.abort();
+                panic!(
+                    "live scenario {scenario_index} ({}) failed: {err}",
+                    spec.case_id
+                );
+            }
+        }
     }
 
     rpc.stop().await;
     drain_handle.abort();
 
-    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("repo root")
-        .to_path_buf();
-    let audit_bundle = json!({
-        "model": model,
-        "audit_rows": audit_rows,
-    });
-    let audit_path = write_private_audit_bundle(&repo_root, &audit_bundle)
-        .expect("private gitignored audit bundle write failed");
+    audit_session
+        .finish()
+        .expect("private gitignored audit session completion failed");
 
     let report = json!({
         "model": model,
-        "private_audit_bundle": audit_path.display().to_string(),
+        "private_audit_bundle": audit_session.path().display().to_string(),
         "rows": rows,
         "buckets": summarize_buckets(&observations),
     });
@@ -1409,8 +1548,9 @@ struct LiveHarness<'a> {
 
 async fn run_single_live_scenario(
     harness: &LiveHarness<'_>,
+    scenario_index: usize,
     spec: LiveScenarioSpec,
-) -> (LiveComparisonRow, PrivateAuditRow, TurnObservation) {
+) -> Result<(LiveComparisonRow, PrivateAuditRow, TurnObservation), Box<(PrivateAuditRow, String)>> {
     // Match production analysis.rs: refresh and verify ChatGPT subscription before each analysis.
     let refreshed_account = harness
         .rpc
@@ -1503,6 +1643,19 @@ async fn run_single_live_scenario(
         spec.kb_enabled,
         spec.mode,
     );
+    let planning_sum: f64 = steps.iter().map(|s| s.elapsed_ms).sum();
+    let planning_ms = (!steps.is_empty()).then_some((planning_sum * 100.0).round() / 100.0);
+    let lookup_ms = (!host_reqs.is_empty())
+        .then_some(((retrieval_total_ms - planning_sum).max(0.0) * 100.0).round() / 100.0);
+    let pinned_snapshot_id = retrieved
+        .as_ref()
+        .and_then(|ev| ev.versioned.as_ref())
+        .map(|versioned| versioned.snapshot_id);
+    let sources = retrieved
+        .as_ref()
+        .map(sources_from_evidence)
+        .unwrap_or_default();
+    let evidence_corpus = super::evidence_corpus_text(retrieved.as_ref());
 
     let ctx = LiveCodexContext {
         rpc: harness.rpc,
@@ -1511,25 +1664,54 @@ async fn run_single_live_scenario(
         instructions: &job.instructions,
     };
     let mut answer_events = harness.event_tx.subscribe();
+    let answer =
+        run_live_codex_answer(&ctx, &mut answer_events, &req, retrieved.as_ref(), started).await;
     let LiveAnswerOutput {
         reply,
         citations: raw_citations,
         citations_malformed,
         first_useful_ms,
         complete_ms,
-    } = run_live_codex_answer(&ctx, &mut answer_events, &req, retrieved.as_ref(), started)
-        .await
-        .unwrap();
+    } = match answer {
+        Ok(output) => output,
+        Err(err) => {
+            let failed_rubric = score_generated_answer(
+                spec.case_id,
+                "",
+                &sources,
+                &evidence_corpus,
+                &[],
+                false,
+                true,
+            );
+            let failed_audit = PrivateAuditRow {
+                scenario_index,
+                case_id: spec.case_id.into(),
+                question: spec.question.into(),
+                mode: spec.mode,
+                path: classification.final_path.clone(),
+                cache_state: classification.cache_state.clone(),
+                model_calls: steps.len() as u8 + 1,
+                host_requests: host_reqs.len() as u8,
+                planning_ms,
+                lookup_ms,
+                first_useful_ms: None,
+                complete_ms: None,
+                pinned_snapshot_id,
+                attached_sources: sources,
+                evidence_corpus,
+                raw_citations: Vec::new(),
+                citations_malformed: false,
+                classification,
+                rubric: failed_rubric,
+                full_reply: String::new(),
+                error: Some(err.clone()),
+            };
 
-    let planning_sum: f64 = steps.iter().map(|s| s.elapsed_ms).sum();
-    let planning_ms = (!steps.is_empty()).then_some((planning_sum * 100.0).round() / 100.0);
-    let lookup_ms = (!host_reqs.is_empty())
-        .then_some(((retrieval_total_ms - planning_sum).max(0.0) * 100.0).round() / 100.0);
-    let sources = retrieved
-        .as_ref()
-        .map(sources_from_evidence)
-        .unwrap_or_default();
-    let evidence_corpus = super::evidence_corpus_text(retrieved.as_ref());
+            return Err(Box::new((failed_audit, err)));
+        }
+    };
+
     let rubric = score_generated_answer(
         spec.case_id,
         &reply,
@@ -1548,6 +1730,9 @@ async fn run_single_live_scenario(
     } else {
         TurnOutcome::Abstained
     };
+
+    let first_useful_rounded = (first_useful_ms * 100.0).round() / 100.0;
+    let complete_rounded = (complete_ms * 100.0).round() / 100.0;
 
     let obs = TurnObservation {
         case_id: spec.case_id.into(),
@@ -1570,23 +1755,36 @@ async fn run_single_live_scenario(
         host_requests: host_reqs.len() as u8,
         planning_ms,
         lookup_ms,
-        first_useful_ms: Some((first_useful_ms * 100.0).round() / 100.0),
-        complete_ms: Some((complete_ms * 100.0).round() / 100.0),
+        first_useful_ms: Some(first_useful_rounded),
+        complete_ms: Some(complete_rounded),
         attached_count: sources.len(),
         verified_citations: rubric.verified_citations,
         rejected_citations: rubric.rejected_citations,
     };
 
+    let attached_count = sources.len();
     let audit_row = PrivateAuditRow {
+        scenario_index,
         case_id: spec.case_id.into(),
+        question: spec.question.into(),
         mode: spec.mode,
         path: classification.final_path.clone(),
         cache_state: classification.cache_state.clone(),
-        attached_sources: sources.len(),
+        model_calls: steps.len() as u8 + 1,
+        host_requests: host_reqs.len() as u8,
+        planning_ms,
+        lookup_ms,
+        first_useful_ms: Some(first_useful_rounded),
+        complete_ms: Some(complete_rounded),
+        pinned_snapshot_id,
+        attached_sources: sources,
+        evidence_corpus,
         raw_citations: raw_citations.clone(),
+        citations_malformed,
         classification: classification.clone(),
         rubric: rubric.clone(),
         full_reply: reply.clone(),
+        error: None,
     };
 
     let row = LiveComparisonRow {
@@ -1599,14 +1797,14 @@ async fn run_single_live_scenario(
         host_requests: host_reqs.len() as u8,
         planning_ms,
         lookup_ms,
-        first_useful_ms: Some((first_useful_ms * 100.0).round() / 100.0),
-        complete_ms: Some((complete_ms * 100.0).round() / 100.0),
-        attached_sources: sources.len(),
+        first_useful_ms: Some(first_useful_rounded),
+        complete_ms: Some(complete_rounded),
+        attached_sources: attached_count,
         raw_citations,
         classification,
         rubric,
         reply_excerpt: reply.chars().take(280).collect(),
     };
 
-    (row, audit_row, obs)
+    Ok((row, audit_row, obs))
 }

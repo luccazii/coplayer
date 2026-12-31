@@ -969,6 +969,8 @@ pub(super) async fn run_lookup_with_http_cap(
         };
     };
 
+    let mut http_budget = HttpBudget::new(max_http_requests);
+
     if request_body.discover {
         let host = SearchHost {
             client: &client,
@@ -976,39 +978,64 @@ pub(super) async fn run_lookup_with_http_cap(
             token: &token,
             source,
         };
-        return discovery::lookup(
-            &host,
-            plan,
-            &request_body,
-            timeout,
-            max_http_requests,
-            trace,
-        )
-        .await;
+        return discovery::lookup(&host, plan, &request_body, timeout, &mut http_budget, trace)
+            .await;
     }
 
     let (versioned, reference) = if game_id == "victoria_3" {
         let wiki_request = build_wiki_request(&request_body);
-        let (versioned, wiki) = tokio::join!(
-            search_wire(
-                &client,
-                &api_url,
-                &token,
-                source,
-                &request_body,
-                &mut trace.primary
+        match http_budget.remaining() {
+            Some(0) => {
+                trace.primary.status = LookupStatus::Unavailable;
+                (
+                    Err(crate::i18n::pick(
+                        "Knowledge base request limit reached for this turn.",
+                        "Limite de requisições da base atingido neste turno.",
+                    )
+                    .into()),
+                    None,
+                )
+            }
+            Some(1) => (
+                search_wire(
+                    &client,
+                    &api_url,
+                    &token,
+                    source,
+                    &request_body,
+                    &mut trace.primary,
+                    &mut http_budget,
+                )
+                .await,
+                None,
             ),
-            search_wire(
-                &client,
-                &api_url,
-                &token,
-                source,
-                &wiki_request,
-                &mut trace.wiki
-            ),
-        );
+            remaining => {
+                let mut primary_budget = HttpBudget::new(remaining.map(|cap| cap - 1));
+                let mut wiki_budget = HttpBudget::new(remaining.map(|_| 1));
+                let (versioned, wiki) = tokio::join!(
+                    search_wire(
+                        &client,
+                        &api_url,
+                        &token,
+                        source,
+                        &request_body,
+                        &mut trace.primary,
+                        &mut primary_budget,
+                    ),
+                    search_wire(
+                        &client,
+                        &api_url,
+                        &token,
+                        source,
+                        &wiki_request,
+                        &mut trace.wiki,
+                        &mut wiki_budget,
+                    ),
+                );
 
-        (versioned, wiki.ok().and_then(approve_wiki_reference))
+                (versioned, wiki.ok().and_then(approve_wiki_reference))
+            }
+        }
     } else {
         (
             search_wire(
@@ -1018,6 +1045,7 @@ pub(super) async fn run_lookup_with_http_cap(
                 source,
                 &request_body,
                 &mut trace.primary,
+                &mut http_budget,
             )
             .await,
             None,
@@ -1071,6 +1099,37 @@ fn build_wiki_request(versioned: &SearchRequest) -> SearchRequest {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(super) struct HttpBudget(Option<usize>);
+
+impl HttpBudget {
+    pub(super) fn new(max_requests: Option<usize>) -> Self {
+        Self(max_requests)
+    }
+
+    pub(super) fn remaining(self) -> Option<usize> {
+        self.0
+    }
+
+    pub(super) fn has_remaining(self) -> bool {
+        self.0.is_none_or(|remaining| remaining > 0)
+    }
+
+    pub(super) fn try_consume(&mut self) -> bool {
+        let Some(remaining) = self.0.as_mut() else {
+            return true;
+        };
+
+        if *remaining == 0 {
+            return false;
+        }
+
+        *remaining -= 1;
+
+        true
+    }
+}
+
 async fn search_wire(
     client: &reqwest::Client,
     api_url: &str,
@@ -1078,6 +1137,7 @@ async fn search_wire(
     source: TokenSource,
     request: &SearchRequest,
     attempts: &mut SearchAttempts,
+    http_budget: &mut HttpBudget,
 ) -> Result<WireSearchResponse, String> {
     let host = SearchHost {
         client,
@@ -1085,7 +1145,7 @@ async fn search_wire(
         token,
         source,
     };
-    let response = post_search(&host, "search", request, attempts).await?;
+    let response = post_search(&host, "search", request, attempts, http_budget).await?;
 
     decode_response(response, attempts).await
 }
@@ -1102,6 +1162,7 @@ async fn post_search(
     endpoint: &str,
     request: &impl Serialize,
     attempts: &mut SearchAttempts,
+    http_budget: &mut HttpBudget,
 ) -> Result<reqwest::Response, String> {
     let SearchHost {
         client,
@@ -1109,6 +1170,15 @@ async fn post_search(
         token,
         source,
     } = *host;
+    if !http_budget.try_consume() {
+        attempts.status = LookupStatus::Unavailable;
+        return Err(crate::i18n::pick(
+            "Knowledge base request limit reached for this turn.",
+            "Limite de requisições da base atingido neste turno.",
+        )
+        .into());
+    }
+
     attempts.requests += 1;
     attempts.status = LookupStatus::Unavailable;
     let mut response = client
@@ -1135,7 +1205,9 @@ async fn post_search(
 
     if response.status() == reqwest::StatusCode::UNAUTHORIZED
         && source == TokenSource::Oauth
+        && http_budget.has_remaining()
         && let Ok(fresh_token) = auth::refresh_oauth_session(api_url, token).await
+        && http_budget.try_consume()
     {
         attempts.requests += 1;
         if let Ok(retried) = client

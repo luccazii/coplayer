@@ -31,8 +31,9 @@ use crate::provider::{
     ActiveProviderKind, AnalysisInput, AnalysisJob, ProviderState, structured_analysis_schema,
 };
 use bench::{
-    LiveTurnAccumulator, PlannerTracker, classify_observed_retrieval,
-    require_chatgpt_subscription_account, resolve_isolated_codex_home, write_private_audit_bundle,
+    LiveTurnAccumulator, ObservedRetrievalClassification, PlannerTracker, PrivateAuditRow,
+    PrivateAuditSession, classify_observed_retrieval, require_chatgpt_subscription_account,
+    resolve_isolated_codex_home, write_private_audit_bundle,
 };
 use fixtures::{
     CapturedHostRequest, FixtureHost, FixtureHostConfig, render_synthetic_atlas_png,
@@ -344,41 +345,68 @@ fn clean_numeric_token(raw: &str) -> &str {
     })
 }
 
+fn is_valid_numeric_digits(digits: &str) -> bool {
+    !digits.is_empty()
+        && digits
+            .chars()
+            .all(|c| c.is_ascii_digit() || c == '.' || c == ',')
+        && digits.chars().any(|c| c.is_ascii_digit())
+}
+
+fn normalize_percent_token(raw: &str) -> Option<String> {
+    let cleaned = clean_numeric_token(raw);
+    let num = cleaned.strip_suffix('%')?;
+    let (negative, digits) = if let Some(rest) = num
+        .strip_prefix('-')
+        .or_else(|| num.strip_prefix('\u{2212}'))
+    {
+        (true, rest)
+    } else if let Some(rest) = num.strip_prefix('+') {
+        (false, rest)
+    } else {
+        (false, num)
+    };
+
+    if !is_valid_numeric_digits(digits) {
+        return None;
+    }
+
+    if negative {
+        Some(format!("-{digits}%"))
+    } else {
+        Some(format!("{digits}%"))
+    }
+}
+
+fn normalize_signed_token(raw: &str) -> Option<String> {
+    let cleaned = clean_numeric_token(raw);
+    let (sign, rest) = if let Some(rest) = cleaned.strip_prefix('+') {
+        ('+', rest)
+    } else {
+        let rest = cleaned
+            .strip_prefix('-')
+            .or_else(|| cleaned.strip_prefix('\u{2212}'))?;
+        ('-', rest)
+    };
+
+    if rest.ends_with('%') || !is_valid_numeric_digits(rest) {
+        return None;
+    }
+
+    Some(format!("{sign}{rest}"))
+}
+
 fn extract_exact_percent_tokens(text_lower: &str) -> HashSet<String> {
     text_lower
         .split_whitespace()
-        .map(clean_numeric_token)
-        .filter(|tok| {
-            let Some(num) = tok.strip_suffix('%') else {
-                return false;
-            };
-            let digits = num.trim_start_matches(['+', '-']);
-            !digits.is_empty()
-                && digits
-                    .chars()
-                    .all(|c| c.is_ascii_digit() || c == '.' || c == ',')
-                && digits.chars().any(|c| c.is_ascii_digit())
-        })
-        .map(|tok| tok.trim_start_matches(['+', '-']).to_string())
+        .filter_map(normalize_percent_token)
         .collect()
 }
 
 fn extract_exact_signed_tokens(text_lower: &str) -> HashSet<String> {
     text_lower
         .split_whitespace()
-        .map(clean_numeric_token)
-        .filter(|tok| {
-            let Some(rest) = tok.strip_prefix('+').or_else(|| tok.strip_prefix('-')) else {
-                return false;
-            };
-            !rest.is_empty()
-                && !rest.ends_with('%')
-                && rest
-                    .chars()
-                    .all(|c| c.is_ascii_digit() || c == '.' || c == ',')
-                && rest.chars().any(|c| c.is_ascii_digit())
-        })
-        .map(str::to_string)
+        .filter_map(normalize_signed_token)
         .collect()
 }
 
@@ -1780,6 +1808,78 @@ fn c5_rubric_rejects_fabricated_numbers_rejected_ids_and_unsupported_claims() {
             .any(|c| c == "fabricated_price:12_divines")
     );
 
+    // 4b. Percentage direction must be preserved: -150% (and Unicode −150%) cannot match +150%/150%,
+    //     and +150%/150% cannot match -150%.
+    let corpus_pos = "Essence Dowsing: Electricity — +150% increased chance for Lightning family.";
+    let inverted_negative = score_generated_answer(
+        "atlas-choice",
+        "Electricity aplica -150% de chance na família Lightning.",
+        &attached,
+        corpus_pos,
+        &["note:116".into()],
+        false,
+        false,
+    );
+    assert!(!inverted_negative.supported_recommendations);
+    assert_eq!(inverted_negative.claim_audit, ClaimAuditStatus::Rejected);
+    assert!(
+        inverted_negative
+            .incorrect_claims
+            .iter()
+            .any(|c| c == "fabricated_percent:-150%")
+    );
+
+    let unicode_negative = score_generated_answer(
+        "atlas-choice",
+        "Electricity aplica \u{2212}150% de chance na família Lightning.",
+        &attached,
+        corpus_pos,
+        &["note:116".into()],
+        false,
+        false,
+    );
+    assert!(!unicode_negative.supported_recommendations);
+    assert!(
+        unicode_negative
+            .incorrect_claims
+            .iter()
+            .any(|c| c == "fabricated_percent:-150%")
+    );
+
+    let corpus_neg = "Essence Dowsing: Electricity — -150% chance penalty for Lightning family.";
+    let inverted_positive = score_generated_answer(
+        "atlas-choice",
+        "Electricity concede +150% de chance na família Lightning.",
+        &attached,
+        corpus_neg,
+        &["note:116".into()],
+        false,
+        false,
+    );
+    assert!(!inverted_positive.supported_recommendations);
+    assert_eq!(inverted_positive.claim_audit, ClaimAuditStatus::Rejected);
+    assert!(
+        inverted_positive
+            .incorrect_claims
+            .iter()
+            .any(|c| c == "fabricated_percent:150%")
+    );
+
+    let matching_negative = score_generated_answer(
+        "atlas-choice",
+        "Electricity aplica -150% na chance da família Lightning.",
+        &attached,
+        corpus_neg,
+        &["note:116".into()],
+        false,
+        false,
+    );
+    assert!(matching_negative.supported_recommendations);
+    assert_eq!(
+        matching_negative.claim_audit,
+        ClaimAuditStatus::VerifiedGrounded
+    );
+
     // 5. Valid ID attached to unrelated reply with zero claim support must fail.
     let unrelated = score_generated_answer(
         "atlas-choice",
@@ -2063,7 +2163,8 @@ fn c5_live_turn_protocol_enforces_final_item_and_private_audit_bundle() {
     assert_eq!(output.complete_ms, 250.0);
     assert_eq!(output.citations, vec!["note:116"]);
 
-    // 5. Full synthetic replies are retained only in private ignored .local/c5-audit/ location.
+    // 5. Full synthetic replies and per-reply pinned evidence are retained incrementally under
+    //    private gitignored .local/c5-audit/ even if a run is interrupted mid-sequence.
     let repo_dir = tempfile::tempdir().unwrap();
     let payload = json!({"audit_rows":[{"case_id":"atlas-choice","full_reply":"Full text for manual audit."}]});
     let saved = write_private_audit_bundle(repo_dir.path(), &payload).unwrap();
@@ -2073,16 +2174,105 @@ fn c5_live_turn_protocol_enforces_final_item_and_private_audit_bundle() {
         disk["audit_rows"][0]["full_reply"],
         "Full text for manual audit."
     );
+
+    let sample_source = KnowledgeSourceView {
+        citation_id: "note:116".into(),
+        kind: "note".into(),
+        label: "atlas".into(),
+        source_label: "RePoE export".into(),
+        provenance_id: "repoe:poe2:1.0.1.2.2:atlas:dowsing_electricity".into(),
+        patch: Some("1.0.1.2.2".into()),
+        limitations: vec!["partial_export_only".into()],
+        stale_dependencies: false,
+    };
+    let sample_evidence =
+        "Essence Dowsing: Electricity — 150% increased chance for Lightning family.";
+    let sample_rubric = score_generated_answer(
+        "atlas-choice",
+        "Electricity aumenta em 150% a chance de Lightning; prefere crafting ou venda?",
+        std::slice::from_ref(&sample_source),
+        sample_evidence,
+        &["note:116".into()],
+        false,
+        false,
+    );
+    let session_path = {
+        let mut session = PrivateAuditSession::create(repo_dir.path(), "gpt-test").unwrap();
+        let path = session.path().to_path_buf();
+        session
+            .record_row(PrivateAuditRow {
+                scenario_index: 1,
+                case_id: "atlas-choice".into(),
+                question: "Em qual dessas opções devo focar?".into(),
+                mode: EvalMode::Contextual,
+                path: "contextual".into(),
+                cache_state: "miss_200".into(),
+                model_calls: 2,
+                host_requests: 1,
+                planning_ms: Some(12.0),
+                lookup_ms: Some(4.0),
+                first_useful_ms: Some(40.0),
+                complete_ms: Some(90.0),
+                pinned_snapshot_id: Some(12),
+                attached_sources: vec![sample_source.clone()],
+                evidence_corpus: sample_evidence.into(),
+                raw_citations: vec!["note:116".into()],
+                citations_malformed: false,
+                classification: ObservedRetrievalClassification {
+                    final_path: "contextual".into(),
+                    cache_state: "miss_200".into(),
+                    escalated: false,
+                    planning_timed_out: false,
+                    refinement_declined: false,
+                    refinement_timed_out: false,
+                    refinement_failed: false,
+                    lookup_timed_out: false,
+                    partial_evidence: false,
+                    degraded: false,
+                },
+                rubric: sample_rubric,
+                full_reply: "Electricity aumenta em 150% a chance de Lightning.".into(),
+                error: None,
+            })
+            .unwrap();
+        // Drop without calling finish() to simulate mid-run interruption.
+        path
+    };
+    let interrupted: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&session_path).unwrap()).unwrap();
+    assert_eq!(interrupted["status"], "in_progress");
+    assert_eq!(interrupted["completed_rows"], 1);
+    assert_eq!(interrupted["audit_rows"][0]["pinned_snapshot_id"], 12);
+    assert_eq!(
+        interrupted["audit_rows"][0]["attached_sources"][0]["citationId"],
+        "note:116"
+    );
+    assert_eq!(
+        interrupted["audit_rows"][0]["evidence_corpus"],
+        sample_evidence
+    );
+    assert_eq!(
+        interrupted["audit_rows"][0]["full_reply"],
+        "Electricity aumenta em 150% a chance de Lightning."
+    );
+
     #[cfg(unix)]
     {
         use std::os::unix::fs::{PermissionsExt, symlink};
         let mode = std::fs::metadata(&saved).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o600);
+        let session_mode = std::fs::metadata(&session_path)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(session_mode, 0o600);
 
         let symlink_repo = tempfile::tempdir().unwrap();
         let target = tempfile::tempdir().unwrap();
         symlink(target.path(), symlink_repo.path().join(".local")).unwrap();
         assert!(write_private_audit_bundle(symlink_repo.path(), &payload).is_err());
+        assert!(PrivateAuditSession::create(symlink_repo.path(), "gpt-test").is_err());
     }
 }
 
@@ -2646,4 +2836,251 @@ async fn c5_negative_controls_zero_incompatible_or_cross_game_evidence() {
     })
     .to_string();
     assert!(super::planner::validate(&unreadable_plan, &["current_image"]).is_none());
+}
+
+#[tokio::test]
+async fn c5_oauth_401_retry_respects_strict_http_wire_cap() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    let _oauth_guard = super::tests::OAUTH_TEST_GUARD.lock().await;
+    let _cache_guard = EVAL_CACHE_GUARD.lock().await;
+    clear_rule_cache();
+    super::test_store::clear_all();
+
+    let vocab_dir = tempfile::tempdir().unwrap();
+    write_paired_vocabulary(
+        vocab_dir.path(),
+        "1.0.1.2.2",
+        BTreeMap::from([(
+            "greater_essence_of_electricity",
+            vec!["Greater Essence of Electricity"],
+        )]),
+        Vec::new(),
+    );
+    let _vocab_guard = TestVocabRootGuard::install(vocab_dir.path().to_path_buf());
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let api_url = format!("http://127.0.0.1:{port}");
+    let hit_paths = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let hit_ref = Arc::clone(&hit_paths);
+
+    let server_task = tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                break;
+            };
+            let hits = Arc::clone(&hit_ref);
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 16_384];
+                let n = stream.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let first_line = req.lines().next().unwrap_or_default().to_string();
+                let path = first_line
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap_or_default()
+                    .to_string();
+                hits.lock().unwrap().push(path.clone());
+
+                let (status, body) = if path == "/v1/auth/refresh" {
+                    (
+                        "200 OK",
+                        json!({
+                            "access_token": "cph_fresh_cap",
+                            "refresh_token": "cpr_fresh_cap",
+                            "token_type": "Bearer",
+                            "expires_in": 900,
+                            "expires_at": "2026-12-31T23:59:59Z",
+                            "scope": "search",
+                            "session_id": 77,
+                            "user": {
+                                "id": 7,
+                                "name": "C5 Test",
+                                "email": "c5@example.test",
+                                "role": "user"
+                            }
+                        })
+                        .to_string(),
+                    )
+                } else if req.contains("Bearer cph_fresh_cap") {
+                    let body_str = req.split("\r\n\r\n").nth(1).unwrap_or_default();
+                    let parsed_req: serde_json::Value =
+                        serde_json::from_str(body_str).unwrap_or_default();
+                    let first_term = parsed_req["terms"][0]
+                        .as_str()
+                        .unwrap_or("greater_essence_of_electricity");
+                    (
+                        "200 OK",
+                        json!({
+                            "results": [{
+                                "term": first_term,
+                                "status": "matched",
+                                "candidates": [{
+                                    "entity_key": "greater_essence_of_electricity",
+                                    "display_name": "Greater Essence of Electricity",
+                                    "match_kind": "exact"
+                                }]
+                            }],
+                            "evidence": {
+                                "game_id": "poe2",
+                                "requested_version": "1.0.1.2.2",
+                                "version": "1.0.1.2.2",
+                                "version_match": "exact",
+                                "build": "1.0.1.2.2",
+                                "snapshot_id": 12,
+                                "dlc_status": "confirmed",
+                                "facts": [],
+                                "notes": [{
+                                    "id": 202,
+                                    "topic": "essence",
+                                    "body": "Greater Essence of Electricity guarantees Lightning modifier.",
+                                    "provenance_id": "repoe:poe2:1.0.1.2.2:essence:greater_electricity",
+                                    "verified_version": "1.0.1.2.2",
+                                    "stale_dependencies": false,
+                                    "source_label": "RePoE export",
+                                    "limitations": ["partial_export_only"]
+                                }],
+                                "removal_notices": []
+                            },
+                            "groups": [],
+                            "incomplete": false
+                        })
+                        .to_string(),
+                    )
+                } else {
+                    ("401 Unauthorized", String::new())
+                };
+
+                let resp = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+                let _ = stream.shutdown().await;
+            });
+        }
+    });
+
+    let seed_stale_session = |url: &str| {
+        super::save_oauth_session(&super::StoredOAuthSession {
+            api_url: url.to_owned(),
+            client_id: super::auth::OAUTH_CLIENT_ID.into(),
+            access_token: "cph_stale_cap".into(),
+            refresh_token: "cpr_stale_cap".into(),
+            expires_at: "2026-12-31T23:59:59Z".into(),
+            expires_at_epoch: super::auth::now_unix_secs() + 600,
+            session_id: 77,
+            user: super::KnowledgeAccount {
+                id: 7,
+                name: "C5 Test".into(),
+                email: "c5@example.test".into(),
+                role: "user".into(),
+            },
+        })
+        .unwrap();
+    };
+
+    let make_plan = |campaign_id: &str| RetrievalPlan {
+        campaign_id: campaign_id.into(),
+        expected_snapshot_id: None,
+        planning_us: None,
+        planned: None,
+        poe2_mode: Some(PoE2RetrievalMode::Discovery),
+        game_id: Some("poe2".into()),
+        game_version: "1.0.1.2.2".into(),
+        active_dlcs: Vec::new(),
+        no_dlcs_confirmed: true,
+        player_text: "O que faz Greater Essence of Electricity?".into(),
+        settings: KnowledgeSettings {
+            enabled: true,
+            api_url: api_url.clone(),
+        },
+    };
+
+    // 1. Fast & Contextual turns (strict cap = 1): OAuth 401 MUST NOT refresh or retry on the wire.
+    for path in [ExecutionPath::Fast, ExecutionPath::Contextual] {
+        clear_rule_cache();
+        hit_paths.lock().unwrap().clear();
+        seed_stale_session(&api_url);
+
+        let mut budget = TurnRulesBudget::new(path);
+        let mut trace = LookupTrace::new("oauth_cap_1");
+        let outcome = rules_service::execute_batch(
+            &mut budget,
+            &make_plan(path.as_str()),
+            None,
+            "oauth_cap_1",
+            &mut trace,
+        )
+        .await
+        .unwrap();
+
+        assert!(matches!(outcome, RetrievalOutcome::Fallback { .. }));
+        assert_eq!(trace.primary.requests, 1);
+        assert_eq!(
+            trace.status,
+            super::diagnostics::LookupStatus::Authorization
+        );
+        assert_eq!(budget.remaining_host_requests(), 0);
+        assert_eq!(*hit_paths.lock().unwrap(), vec!["/v1/discover".to_string()]);
+    }
+
+    // 2. Deep turn (cap = 2): OAuth 401 may retry once (2 lookup requests total), exhausting
+    //    the Deep host budget so a second batch is rejected with HostCapReached.
+    clear_rule_cache();
+    hit_paths.lock().unwrap().clear();
+    seed_stale_session(&api_url);
+    let mut deep_budget = TurnRulesBudget::new(ExecutionPath::Deep);
+    let mut deep_trace = LookupTrace::new("oauth_cap_2");
+    let deep_outcome = rules_service::execute_batch(
+        &mut deep_budget,
+        &make_plan("deep"),
+        None,
+        "oauth_cap_2",
+        &mut deep_trace,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(deep_outcome, RetrievalOutcome::Attached { .. }));
+    assert_eq!(deep_trace.primary.requests, 2);
+    assert_eq!(deep_budget.remaining_host_requests(), 0);
+    let second_batch = rules_service::execute_batch(
+        &mut deep_budget,
+        &RetrievalPlan {
+            player_text: "Lightning Arrow".into(),
+            ..make_plan("deep-2")
+        },
+        None,
+        "oauth_cap_2_second",
+        &mut deep_trace,
+    )
+    .await;
+    assert_eq!(
+        second_batch,
+        Err(rules_service::BatchSkipReason::HostCapReached)
+    );
+
+    // 3. Unbounded MCP caller (cap = None): OAuth 401 refreshes and retries once cleanly.
+    clear_rule_cache();
+    hit_paths.lock().unwrap().clear();
+    seed_stale_session(&api_url);
+    let mcp_outcome = rules_service::search_for_mcp(
+        make_plan("mcp-oauth"),
+        Some(vec!["Greater Essence of Electricity".into()]),
+    )
+    .await;
+    assert!(matches!(mcp_outcome, RetrievalOutcome::Attached { .. }));
+    assert_eq!(
+        *hit_paths.lock().unwrap(),
+        vec![
+            "/v1/discover".to_string(),
+            "/v1/auth/refresh".to_string(),
+            "/v1/discover".to_string(),
+        ]
+    );
+
+    server_task.abort();
+    super::test_store::clear_all();
 }
