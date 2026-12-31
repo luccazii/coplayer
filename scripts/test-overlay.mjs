@@ -80,6 +80,9 @@ async function overlay(t, handlers = {}, listen = async () => () => {}, options 
   if (options.reducedMotion) {
     window.matchMedia = () => ({ matches: true });
   }
+  if (options.audioContext) {
+    window.AudioContext = options.audioContext;
+  }
   window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
   window.HTMLDialogElement.prototype.close = function () { this.open = false; };
   const calls = [];
@@ -2609,4 +2612,125 @@ test("response card renders collapsible context blocks closed by default and pre
   const updatedDisclosure = ui.get(".response-card details.md-details");
   assert.equal(updatedDisclosure.open, true);
   assert.equal(updatedDisclosure.querySelectorAll(".md-details-body li").length, 2);
+});
+
+test("plays distinct subtle Gota tones for completed and failed analyses, and stays silent on cancel or history load", async (t) => {
+  function createAudioSpy() {
+    const tones = [];
+    class FakeAudioContext {
+      constructor() {
+        this.state = "running";
+        this.currentTime = 0;
+        this.destination = {};
+      }
+      resume() {
+        this.state = "running";
+
+        return Promise.resolve();
+      }
+      createOscillator() {
+        const entry = { type: "", freq: null, endFreq: null, started: false, stopped: false };
+        tones.push(entry);
+
+        return {
+          set type(value) { entry.type = value; },
+          get type() { return entry.type; },
+          frequency: {
+            setValueAtTime(value) { entry.freq = value; },
+            exponentialRampToValueAtTime(value) { entry.endFreq = value; },
+          },
+          connect() {},
+          start() { entry.started = true; },
+          stop() { entry.stopped = true; },
+        };
+      }
+      createGain() {
+        return {
+          gain: {
+            setValueAtTime() {},
+            linearRampToValueAtTime() {},
+            exponentialRampToValueAtTime() {},
+          },
+          connect() {},
+        };
+      }
+    }
+
+    return { FakeAudioContext, tones };
+  }
+
+  // Already-completed history on startup should stay silent.
+  const idleAudio = createAudioSpy();
+  await overlay(
+    t,
+    {
+      campaign_workspace: () => workspace("a", "", { status: "completed", model: "gpt-5.2", text: "Pronto." }),
+      provider_status: () => connected,
+    },
+    undefined,
+    { audioContext: idleAudio.FakeAudioContext },
+  );
+  assert.equal(idleAudio.tones.length, 0);
+
+  // Active analysis completing plays the ascending Gota success tone once.
+  const successAudio = createAudioSpy();
+  let successAnalysis = { status: "running", model: "gpt-5.2", text: "" };
+  const successUi = await overlay(
+    t,
+    {
+      campaign_workspace: () => workspace("a", "", successAnalysis),
+      provider_status: () => connected,
+      chat_analysis_status: () => successAnalysis,
+    },
+    undefined,
+    { audioContext: successAudio.FakeAudioContext },
+  );
+  assert.equal(successAudio.tones.length, 0);
+
+  successAnalysis = { status: "completed", model: "gpt-5.2", text: "Resposta pronta." };
+  await successUi.tick();
+  assert.equal(successAudio.tones.length, 1);
+  assert.equal(successAudio.tones[0].type, "sine");
+  assert.equal(successAudio.tones[0].freq, 500);
+  assert.equal(successAudio.tones[0].endFreq, 760);
+  assert.equal(successAudio.tones[0].started, true);
+  assert.equal(successAudio.tones[0].stopped, true);
+
+  // Active analysis failing plays the descending Gota error tone once.
+  const errorAudio = createAudioSpy();
+  let failedAnalysis = { status: "running", model: "gpt-5.2", text: "" };
+  const errorUi = await overlay(
+    t,
+    {
+      campaign_workspace: () => workspace("a", "", failedAnalysis),
+      provider_status: () => connected,
+      chat_analysis_status: () => failedAnalysis,
+    },
+    undefined,
+    { audioContext: errorAudio.FakeAudioContext },
+  );
+
+  failedAnalysis = { status: "failed", model: "gpt-5.2", text: "", error: "Falha temporária" };
+  await errorUi.tick();
+  assert.equal(errorAudio.tones.length, 1);
+  assert.equal(errorAudio.tones[0].freq, 250);
+  assert.equal(errorAudio.tones[0].endFreq, 165);
+
+  // Cancelled analysis stays silent.
+  const cancelAudio = createAudioSpy();
+  let cancelledAnalysis = { status: "running", model: "gpt-5.2", text: "" };
+  const cancelUi = await overlay(
+    t,
+    {
+      campaign_workspace: () => workspace("a", "", cancelledAnalysis),
+      provider_status: () => connected,
+      chat_analysis_status: () => cancelledAnalysis,
+    },
+    undefined,
+    { audioContext: cancelAudio.FakeAudioContext },
+  );
+
+  cancelledAnalysis = { status: "cancelled", model: "gpt-5.2", text: "" };
+  await cancelUi.tick();
+  assert.equal(cancelAudio.tones.length, 0);
 });

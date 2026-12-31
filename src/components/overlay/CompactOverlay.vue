@@ -40,6 +40,7 @@ import { useAppUpdater } from "../../composables/useAppUpdater";
 import type { AppInfo } from "../../lib/desktop";
 import { gameCatalog, type GameCatalogEntry } from "../../lib/games";
 import { knowledgeStatus, type KnowledgeStatus } from "../../lib/knowledge";
+import { playResponseSound, primeResponseSound } from "../../lib/sound";
 import type { ActiveProviderKind } from "../../lib/provider";
 import type { EquipmentComparisonReport } from "../../lib/poe2Compare";
 import CampaignMemoryDialog from "../campaigns/CampaignMemoryDialog.vue";
@@ -362,6 +363,8 @@ async function pasteClipboardImage() {
 }
 
 async function sendToProvider(source: ChatSubmission) {
+  primeResponseSound();
+
   const startedAt = globalThis.performance.now();
   const previousAnalysisId = activeAnalysisMessage.value?.id;
   pendingSendStartedAt.value = startedAt;
@@ -374,6 +377,9 @@ async function sendToProvider(source: ChatSubmission) {
     if (message) submittedAnalysis.value = { messageId: message.id, startedAt };
 
     applyWorkspace(next, source.kind === "saved");
+  } catch (cause) {
+    playResponseSound("error");
+    throw cause;
   } finally {
     pendingSendStartedAt.value = null;
   }
