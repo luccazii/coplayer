@@ -98,18 +98,68 @@ pub struct ConnectionTestResult {
     pub games: Vec<RemoteGameSummary>,
 }
 
+/// Explicit rollout and rollback control for PoE2 knowledge retrieval.
+/// Defaults to `Discovery` (planner OFF) so contextual planning is never active by default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PoE2RetrievalMode {
+    /// Strict local-vocabulary `/v1/search` only (rollback kill-switch).
+    Legacy,
+    /// Default safe state: C1 direct discovery with legacy 404/405 fallback, planner OFF.
+    Discovery,
+    /// Opt-in C2–C4 contextual planner, grouped discovery, and bounded Deep escalation.
+    ContextualPilot,
+}
+
+impl PoE2RetrievalMode {
+    pub(crate) fn from_env() -> Self {
+        let mode = std::env::var("COPLAYER_POE2_RETRIEVAL_MODE").ok();
+        let planner = std::env::var("COPLAYER_POE2_PLANNER").ok();
+
+        Self::resolve(mode.as_deref(), planner.as_deref())
+    }
+
+    pub(crate) fn resolve(mode_env: Option<&str>, planner_env: Option<&str>) -> Self {
+        match mode_env
+            .map(str::trim)
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
+            Some("legacy") => Self::Legacy,
+            Some("contextual") => Self::ContextualPilot,
+            Some("discovery") => Self::Discovery,
+            _ if planner_env.map(str::trim) == Some("1") => Self::ContextualPilot,
+            _ => Self::Discovery,
+        }
+    }
+
+    pub(crate) fn planner_enabled(self) -> bool {
+        self == Self::ContextualPilot
+    }
+
+    pub(crate) fn discovery_enabled(self) -> bool {
+        self != Self::Legacy
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct RetrievalPlan {
     pub campaign_id: String,
     pub expected_snapshot_id: Option<i64>,
     pub(crate) planning_us: Option<u128>,
     pub(crate) planned: Option<planner::ValidatedPlan>,
+    pub(crate) poe2_mode: Option<PoE2RetrievalMode>,
     pub game_id: Option<String>,
     pub game_version: String,
     pub active_dlcs: Vec<String>,
     pub no_dlcs_confirmed: bool,
     pub player_text: String,
     pub settings: KnowledgeSettings,
+}
+
+impl RetrievalPlan {
+    pub(crate) fn effective_poe2_mode(&self) -> PoE2RetrievalMode {
+        self.poe2_mode.unwrap_or_else(PoE2RetrievalMode::from_env)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -561,5 +611,7 @@ pub fn build_status(settings: KnowledgeSettings, login: KnowledgeLoginSnapshot) 
     }
 }
 
+#[cfg(test)]
+mod eval;
 #[cfg(test)]
 mod tests;

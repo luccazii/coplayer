@@ -761,7 +761,9 @@ fn prepare_request(
     }
 
     let (terms, discover) = match game_id {
-        "poe2" if let Some(selected) = &plan.planned => (selected.terms.clone(), true),
+        "poe2" if contextual && let Some(selected) = &plan.planned => {
+            (selected.terms.clone(), true)
+        }
         "poe2" if contextual => games::poe2::lookup_terms(version, &plan.player_text)?,
         "poe2" => (games::poe2::resolve(version, &plan.player_text)?, false),
         _ => (
@@ -791,7 +793,11 @@ fn prepare_request(
         (!version.is_empty()).then(|| version.to_string())
     };
 
-    let planned = plan.planned.as_ref();
+    let planned = if contextual {
+        plan.planned.as_ref()
+    } else {
+        None
+    };
     Ok(SearchRequest {
         comparison_groups: planned.map(|p| p.groups.clone()),
         discover,
@@ -881,10 +887,11 @@ pub(super) async fn run_lookup(
         };
     }
 
+    let use_contextual = plan.effective_poe2_mode().discovery_enabled();
     let request_body = if game_id == "poe2" {
         let plan = plan.clone();
 
-        tokio::task::spawn_blocking(move || prepare_request(&plan, "poe2", true))
+        tokio::task::spawn_blocking(move || prepare_request(&plan, "poe2", use_contextual))
             .await
             .unwrap_or(Err(LookupStatus::Unavailable))
     } else {

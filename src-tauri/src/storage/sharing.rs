@@ -479,6 +479,7 @@ impl Store {
             expected_snapshot_id: None,
             planning_us: None,
             planned: None,
+            poe2_mode: None,
             game_id,
             game_version: config.game_version,
             active_dlcs: config.active_dlcs,

@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 
 use super::client::{self, validate_api_url};
 use super::diagnostics::LookupTrace;
-use super::{RetrievalOutcome, RetrievalPlan, planner};
+use super::{PoE2RetrievalMode, RetrievalOutcome, RetrievalPlan, planner};
 
 pub(crate) const CONTEXTUAL_DEADLINE: Duration = Duration::from_millis(8_000);
 pub(crate) const DEEP_DEADLINE: Duration = Duration::from_millis(15_000);
@@ -327,12 +327,16 @@ pub(crate) async fn search_for_mcp(
                 }
             }
 
-            plan.planned = Some(planner::ValidatedPlan {
-                intent: "explain".into(),
-                missing: "none".into(),
-                terms: canonical,
-                groups: Vec::new(),
-            });
+            if plan.effective_poe2_mode() != PoE2RetrievalMode::Legacy {
+                plan.planned = Some(planner::ValidatedPlan {
+                    intent: "explain".into(),
+                    missing: "none".into(),
+                    terms: canonical,
+                    groups: Vec::new(),
+                });
+            } else if plan.player_text.trim().is_empty() {
+                plan.player_text = canonical.join(" ");
+            }
         } else if plan.player_text.trim().is_empty() {
             plan.player_text = raw_labels.join(" ");
         }
@@ -361,6 +365,7 @@ mod tests {
                 terms: terms.into_iter().map(str::to_string).collect(),
                 groups: vec![vec![0]],
             }),
+            poe2_mode: None,
             game_id: Some("poe2".into()),
             game_version: "1.0.1.2.2".into(),
             active_dlcs: Vec::new(),

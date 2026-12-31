@@ -293,6 +293,14 @@ async fn request(
             .await?;
             (wire, Vec::new(), false)
         }
+        StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => {
+            trace.primary.status = LookupStatus::Unavailable;
+            return Err(crate::i18n::pick(
+                "Knowledge host does not support contextual discovery; disable the pilot flag or update the host.",
+                "O host da base não suporta descoberta contextual; desative a flag do piloto ou atualize o host.",
+            )
+            .into());
+        }
         StatusCode::OK => {
             let mut response = response;
             let mut bytes = Vec::new();
@@ -732,6 +740,7 @@ mod tests {
             expected_snapshot_id: None,
             planning_us: None,
             planned: None,
+            poe2_mode: None,
             game_id: Some("poe2".into()),
             game_version: std::env::var("COPLAYER_DISCOVERY_VERSION").unwrap(),
             active_dlcs: vec![],

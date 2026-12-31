@@ -20,6 +20,7 @@ fn sample_plan(game_id: Option<&str>, version: &str, text: &str, api_url: &str) 
         expected_snapshot_id: None,
         planning_us: None,
         planned: None,
+        poe2_mode: None,
         game_id: game_id.map(str::to_string),
         game_version: version.into(),
         active_dlcs: Vec::new(),
