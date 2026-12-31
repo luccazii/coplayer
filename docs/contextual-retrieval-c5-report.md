@@ -4,9 +4,9 @@ This report documents Phase 5 (**C5**) evaluation, latency and cost analysis, co
 
 **Rollout state:** Contextual planning remains **disabled by default** (`COPLAYER_POE2_PLANNER` unset). Switching between rollout and legacy kill-switch modes (`COPLAYER_POE2_PLANNER`, `COPLAYER_POE2_RETRIEVAL_MODE=legacy`) requires **restarting Coplayer** because environment variables are read by the desktop process without a live UI toggle. No production deployment, default activation, private campaign data, or paid API calls were performed.
 
-## 1. H5 Content Host Reference Measurements (Separate from End-to-End Provider Timings)
+## 1. Provisional H5 Content Host Reference Timings (Separate from End-to-End Provider Timings)
 
-Integrated from `coplayer-content-host` PR [#18](https://github.com/luccazii/coplayer-content-host/pull/18) (commit `44a7765172214faf957d7eae61612d42cb0b2050`, replacing superseded commit `64f290c4`). Measured locally on macOS Apple Silicon against a disposable PostgreSQL 17 + `pgvector 1.0.0` database using the release server binary (`server/target/release/server`) on the full PoE2 `1.0.1.2.2` RePoE snapshot (9,761 approved notes, 19,262 labels, commit `cc38b76790fe8acd7443188a16d52139c8c7eba8`). Host measurements exclude WAN TLS, desktop vocabulary loading, provider vision/text inference, and overlay rendering.
+Integrated from `coplayer-content-host` PR [#18](https://github.com/luccazii/coplayer-content-host/pull/18) (commit `44a7765172214faf957d7eae61612d42cb0b2050`, replacing superseded commit `64f290c4`). **Status: provisional host timings only while a further H5 scoring rerun is underway.** Do not treat these synthetic host benchmarks as H5 quality acceptance, final hybrid-scoring sign-off, or planner routing validation. Measured locally on macOS Apple Silicon against a disposable PostgreSQL 17 + `pgvector 1.0.0` database using the release server binary (`server/target/release/server`) on the full PoE2 `1.0.1.2.2` RePoE snapshot (9,761 approved notes, 19,262 labels, commit `cc38b76790fe8acd7443188a16d52139c8c7eba8`). Host measurements exclude WAN TLS, desktop vocabulary loading, provider vision/text inference, and overlay rendering.
 
 | Host workload (`timeout_ms: 4000`) | Cache / process state | Samples | p50 (ms) | p95 (ms) | Timeout rate |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -26,8 +26,8 @@ Integrated from `coplayer-content-host` PR [#18](https://github.com/luccazii/cop
 | Deep 2-step pair (`atlas-choice` -> pinned `atlas-rewards`) | Warm miss | 15 | 246.40 | 253.69 | 0.0% |
 | Deep 2-step pair | Warm hit (200) | 15 | 11.46 | 15.38 | 0.0% |
 
-- **Batching vs. sequential (H5):** One 8-group `/v1/discover` request ran at `120.23 ms` p50 / `128.16 ms` p95 (n=10) vs. `725.69 ms` p50 / `768.69 ms` p95 for 8 sequential single-option requests (**6.04x faster p50**). Under `c=4` parallel load, 8-option batches ran at `203.70 / 236.04 ms` (`19.04 req/s`, 0% timeouts). Zero timeouts occurred across all 260 requests at `timeout_ms: 4000`.
-- **Hybrid decision (H5):** SQL + lexical discovery (`POST /v1/discover`, `mode: "sql"`) remains the default. On Track A (equal labels/limits), hybrid added zero recall over SQL/lexical discovery while costing ~9–28x higher warm latency (`855.76–931.71 ms` vs. `30.30–156.21 ms`) and >1.2 GiB RAM; on Track B (open questions without planned labels), hybrid degraded abstentions (`1/6` uncalibrated) or recall (`5/7` at `0.55`, `1/10` on held-out `poe2.pilot_cases.json`). Lexical discovery achieved `7/7` recall and `6/6` host-executed abstentions (+1 client-disabled) on `contextual.v1.json` and `10/10` recall@5 / `2/2` abstentions on held-out `poe2.pilot_cases.json`.
+- **Batching vs. sequential (provisional H5 host timings):** One 8-group `/v1/discover` request ran at `120.23 ms` p50 / `128.16 ms` p95 (n=10) vs. `725.69 ms` p50 / `768.69 ms` p95 for 8 sequential single-option requests (**6.04x faster p50**). Under `c=4` parallel load, 8-option batches ran at `203.70 / 236.04 ms` (`19.04 req/s`, 0% timeouts). Zero timeouts occurred across all 260 requests at `timeout_ms: 4000`.
+- **H5 quality and hybrid scoring status:** SQL + lexical discovery (`POST /v1/discover`, `mode: "sql"`) remains the default, and hybrid retrieval is not adopted. Because a further H5 rerun with scoring corrections is underway, these synthetic host runs are **not** cited as H5 quality acceptance or planner routing validation.
 
 ## 2. Desktop Resolver Baseline and Loopback Path Benchmark
 
@@ -143,4 +143,5 @@ COPLAYER_CODEX_HOME="/path/to/isolated/coplayer/runtime-home" \
 4. **Real in-game PoE2 screenshot and gameplay acceptance (Milestones B & C):** Native desktop overlay capture with an actual in-game Atlas Skills screenshot and follow-up ("E se eu quiser vender?") remains pending.
 5. **Cross-platform and WAN measurements:** Windows and Linux/SteamOS native verification, plus non-loopback WAN TLS RTT against a deployed Content Host, remain pending.
 6. **Planner latency vs. target gap:** `gpt-6.3-astra` exceeded proposed Fast first-text (`3.68 s` vs `3 s`), Contextual (`9.0–9.3 s` / `12.9–14.5 s` vs `5 s` / `8 s`), and Deep (`19.6 s` vs `15 s`) targets; resolve via faster planner model selection or target revision before default activation.
-7. **Production host deployment:** `coplayer-content-host` deployment (`docs-ai/08-deployment.md`) must precede any default activation.
+7. **H5 scoring rerun and quality acceptance:** `coplayer-content-host` PR #18 (`44a77651`) numbers are provisional host timings only pending the in-progress H5 scoring rerun; do not infer H5 quality acceptance or planner routing validation from those synthetic benchmarks.
+8. **Production host deployment:** `coplayer-content-host` deployment (`docs-ai/08-deployment.md`) must precede any default activation.
