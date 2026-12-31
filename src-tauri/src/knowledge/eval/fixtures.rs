@@ -31,6 +31,7 @@ pub(super) struct FixtureHostConfig {
     pub legacy_host: bool,
     pub delay: Duration,
     pub force_incomplete_after_groups: Option<usize>,
+    pub pad_note_body_bytes: usize,
 }
 
 impl Default for FixtureHostConfig {
@@ -40,6 +41,7 @@ impl Default for FixtureHostConfig {
             legacy_host: false,
             delay: Duration::ZERO,
             force_incomplete_after_groups: None,
+            pad_note_body_bytes: 0,
         }
     }
 }
@@ -416,11 +418,17 @@ async fn read_http_json(stream: &mut tokio::net::TcpStream) -> Option<(String, V
     Some((path, body))
 }
 
-fn note_json(rule: &RuleFixture) -> Value {
+fn note_json(rule: &RuleFixture, pad_bytes: usize) -> Value {
+    let body = if pad_bytes > 0 {
+        format!("{} {}", rule.body, "x".repeat(pad_bytes))
+    } else {
+        rule.body.to_owned()
+    };
+
     json!({
         "id": rule.note_id,
         "topic": rule.topic,
-        "body": rule.body,
+        "body": body,
         "provenance_id": rule.provenance_id,
         "verified_version": "1.0.1.2.2",
         "stale_dependencies": false,
@@ -456,7 +464,7 @@ fn build_search_response(body: &Value, cfg: &FixtureHostConfig) -> (&'static str
         .flatten()
         .filter_map(Value::as_str)
         .filter_map(find_rule)
-        .map(note_json)
+        .map(|rule| note_json(rule, cfg.pad_note_body_bytes))
         .collect();
 
     (
@@ -564,7 +572,7 @@ fn build_grouped_evidence(
         let notes = matched_rules
             .iter()
             .flatten()
-            .map(|rule| note_json(rule))
+            .map(|rule| note_json(rule, cfg.pad_note_body_bytes))
             .collect();
 
         return (notes, Vec::new(), false);
@@ -618,7 +626,7 @@ fn build_grouped_evidence(
             let Some(rule) = matched_rules.get(idx).copied().flatten() else {
                 continue;
             };
-            notes.push(note_json(rule));
+            notes.push(note_json(rule, cfg.pad_note_body_bytes));
             note_ids.push(rule.note_id);
             prov_ids.push(rule.provenance_id);
             limitations.extend(rule.limitations.iter().copied());

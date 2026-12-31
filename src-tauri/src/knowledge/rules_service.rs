@@ -67,6 +67,7 @@ pub(crate) struct TurnRulesBudget {
     reserved_generation: Duration,
     model_calls: u8,
     host_batches: u8,
+    host_requests: u8,
     seen_queries: HashSet<[u8; 32]>,
     pinned_snapshot_id: Option<i64>,
     timeout_stage: &'static str,
@@ -97,6 +98,7 @@ impl TurnRulesBudget {
             reserved_generation,
             model_calls: 0,
             host_batches: 0,
+            host_requests: 0,
             seen_queries: HashSet::new(),
             pinned_snapshot_id: None,
             timeout_stage: "none",
@@ -113,6 +115,19 @@ impl TurnRulesBudget {
 
     pub(crate) fn host_batches(&self) -> u8 {
         self.host_batches
+    }
+
+    pub(crate) fn remaining_host_requests(&self) -> usize {
+        usize::from(
+            self.path
+                .max_host_requests()
+                .saturating_sub(self.host_requests),
+        )
+    }
+
+    pub(crate) fn record_http_requests(&mut self, count: usize) {
+        let added = u8::try_from(count).unwrap_or(u8::MAX);
+        self.host_requests = self.host_requests.saturating_add(added);
     }
 
     pub(crate) fn pinned_snapshot_id(&self) -> Option<i64> {
@@ -165,11 +180,15 @@ impl TurnRulesBudget {
 
     pub(crate) fn can_run_host_batch(&self) -> bool {
         self.host_batches < self.path.max_host_requests()
+            && self.remaining_host_requests() > 0
             && self.remaining_for_work() >= MIN_LOOKUP_BUDGET
     }
 
     pub(crate) fn try_escalate_to_deep(&mut self) -> bool {
-        if self.path != ExecutionPath::Contextual || self.host_batches != 1 || self.model_calls != 1
+        if self.path != ExecutionPath::Contextual
+            || self.host_batches != 1
+            || self.host_requests >= ExecutionPath::Deep.max_host_requests()
+            || self.model_calls != 1
         {
             return false;
         }
@@ -191,7 +210,8 @@ impl TurnRulesBudget {
         &mut self,
         query_fingerprint: [u8; 32],
     ) -> Result<Duration, BatchSkipReason> {
-        if self.host_batches >= self.path.max_host_requests() {
+        if self.host_batches >= self.path.max_host_requests() || self.remaining_host_requests() == 0
+        {
             return Err(BatchSkipReason::HostCapReached);
         }
 
@@ -258,6 +278,7 @@ pub(crate) async fn execute_batch(
         return Ok(RetrievalOutcome::Disabled);
     }
 
+    let remaining_http = budget.remaining_host_requests();
     let fingerprint = query_fingerprint(plan);
     let timeout = budget.claim_query_batch(fingerprint)?;
     let mut effective_plan = plan.clone();
@@ -269,7 +290,18 @@ pub(crate) async fn execute_batch(
     trace.final_path = budget.path().as_str();
     trace.batches = budget.host_batches();
 
-    let outcome = client::run_lookup(&effective_plan, token_override, timeout, trace).await;
+    let requests_before = trace.primary.requests + trace.wiki.requests;
+    let outcome = client::run_lookup_with_http_cap(
+        &effective_plan,
+        token_override,
+        timeout,
+        Some(remaining_http),
+        trace,
+    )
+    .await;
+    let requests_sent =
+        (trace.primary.requests + trace.wiki.requests).saturating_sub(requests_before);
+    budget.record_http_requests(requests_sent);
     if let RetrievalOutcome::Attached { snapshot_id, .. } = &outcome {
         budget.pin_snapshot(*snapshot_id);
     }

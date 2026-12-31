@@ -841,6 +841,16 @@ pub(super) async fn run_lookup(
     timeout: Duration,
     trace: &mut LookupTrace,
 ) -> RetrievalOutcome {
+    run_lookup_with_http_cap(plan, token_override, timeout, None, trace).await
+}
+
+pub(super) async fn run_lookup_with_http_cap(
+    plan: &RetrievalPlan,
+    token_override: Option<&str>,
+    timeout: Duration,
+    max_http_requests: Option<usize>,
+    trace: &mut LookupTrace,
+) -> RetrievalOutcome {
     trace.planning_us = plan.planning_us;
     trace.planned = plan.planned.is_some();
     if !plan.settings.enabled || plan.settings.api_url.trim().is_empty() {
@@ -966,7 +976,15 @@ pub(super) async fn run_lookup(
             token: &token,
             source,
         };
-        return discovery::lookup(&host, plan, &request_body, timeout, trace).await;
+        return discovery::lookup(
+            &host,
+            plan,
+            &request_body,
+            timeout,
+            max_http_requests,
+            trace,
+        )
+        .await;
     }
 
     let (versioned, reference) = if game_id == "victoria_3" {

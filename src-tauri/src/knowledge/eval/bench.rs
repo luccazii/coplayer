@@ -1,11 +1,12 @@
 //! Opt-in reproducible C5 benchmarks: loopback path timings and isolated live Codex A/B/C comparison.
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicU8, Ordering},
 };
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -15,7 +16,7 @@ use super::fixtures::{
     write_paired_vocabulary,
 };
 use super::{
-    AnswerRubricScore, EVAL_CACHE_GUARD, EvalMode, TurnObservation, TurnOutcome,
+    AnswerRubricScore, ClaimAuditStatus, EVAL_CACHE_GUARD, EvalMode, TurnObservation, TurnOutcome,
     atlas_eight_plan_json, atlas_refinement_json, poe2_job, poe2_request, score_generated_answer,
     summarize_buckets,
 };
@@ -27,6 +28,7 @@ use crate::knowledge::rules_service::{self, ExecutionPath, TurnRulesBudget};
 use crate::knowledge::{KnowledgeSettings, PoE2RetrievalMode, RetrievalOutcome, RetrievalPlan};
 use crate::memory::AnalysisRequest;
 use crate::provider::planning::{codex as codex_plan, orchestrate_retrieval_with_budget};
+use crate::provider::protocol::{MAX_RESPONSE_BYTES, is_chatgpt_account};
 use crate::provider::rpc::Rpc;
 use crate::provider::runtime::verify_runtime_binary;
 use crate::provider::structured::{
@@ -41,6 +43,7 @@ pub(super) struct PlannerStepRecord {
     pub elapsed_ms: f64,
     pub completed: bool,
     pub declined: bool,
+    pub failed: bool,
 }
 
 #[derive(Default)]
@@ -56,6 +59,7 @@ impl PlannerTracker {
             started: Instant::now(),
             completed: false,
             declined: false,
+            failed: false,
         }
     }
 
@@ -70,12 +74,19 @@ pub(super) struct PlannerStepGuard {
     started: Instant,
     completed: bool,
     declined: bool,
+    failed: bool,
 }
 
 impl PlannerStepGuard {
     pub(super) fn finish(&mut self, output: Option<&str>) {
         self.completed = true;
-        self.declined = output.is_some_and(is_explicit_refinement_decline);
+        if self.step >= 2 {
+            self.declined = output.is_some_and(is_explicit_refinement_decline);
+            self.failed = !self.declined && !output.is_some_and(is_valid_refinement_escalation);
+            return;
+        }
+
+        self.failed = output.is_none();
     }
 }
 
@@ -87,6 +98,7 @@ impl Drop for PlannerStepGuard {
             elapsed_ms,
             completed: self.completed,
             declined: self.declined,
+            failed: self.failed,
         });
     }
 }
@@ -99,13 +111,44 @@ pub(super) fn is_explicit_refinement_decline(raw: &str) -> bool {
     value.get("escalate").and_then(Value::as_bool) == Some(false)
 }
 
+fn is_valid_refinement_escalation(raw: &str) -> bool {
+    let Ok(value) = serde_json::from_str::<Value>(raw) else {
+        return false;
+    };
+
+    value.get("escalate").and_then(Value::as_bool) == Some(true)
+        && value
+            .get("topics")
+            .and_then(Value::as_array)
+            .is_some_and(|topics| !topics.is_empty())
+}
+
+fn count_logical_host_batches(host_reqs: &[CapturedHostRequest]) -> usize {
+    let mut batches = 0usize;
+    let mut idx = 0usize;
+    while idx < host_reqs.len() {
+        batches += 1;
+        let current = &host_reqs[idx];
+        let is_legacy_retry = current.path == "/v1/discover"
+            && matches!(current.status, 404 | 405)
+            && host_reqs
+                .get(idx + 1)
+                .is_some_and(|next| next.path == "/v1/search");
+        idx += if is_legacy_retry { 2 } else { 1 };
+    }
+
+    batches
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(super) struct ObservedRetrievalClassification {
     pub final_path: String,
     pub cache_state: String,
     pub escalated: bool,
+    pub planning_timed_out: bool,
     pub refinement_declined: bool,
     pub refinement_timed_out: bool,
+    pub refinement_failed: bool,
     pub lookup_timed_out: bool,
     pub partial_evidence: bool,
     pub degraded: bool,
@@ -119,11 +162,11 @@ pub(super) fn classify_observed_retrieval(
     mode: EvalMode,
 ) -> ObservedRetrievalClassification {
     let step2 = steps.iter().find(|record| record.step >= 2);
-    let refinement_declined = step2.is_some_and(|record| record.completed && record.declined);
-    let refinement_timed_out = step2.is_some_and(|record| !record.completed);
     let planning_timed_out = steps
         .iter()
         .any(|record| record.step == 1 && !record.completed);
+    let refinement_declined = step2.is_some_and(|record| record.completed && record.declined);
+    let refinement_timed_out = step2.is_some_and(|record| !record.completed);
     let host_incomplete = host_reqs.iter().any(|req| req.incomplete)
         || retrieved
             .and_then(|ev| ev.versioned.as_ref())
@@ -131,7 +174,18 @@ pub(super) fn classify_observed_retrieval(
     let host_client_timeout = host_reqs.iter().any(|req| req.status == 0);
     let lookup_timed_out = host_client_timeout || host_incomplete;
 
-    let escalated = host_reqs.len() >= 2 || refinement_timed_out || refinement_declined;
+    let logical_batches = count_logical_host_batches(host_reqs);
+    let second_batch_error = step2.is_some()
+        && !refinement_declined
+        && !refinement_timed_out
+        && (logical_batches < 2
+            || host_reqs
+                .last()
+                .is_none_or(|req| req.status == 0 || req.status >= 400 || req.incomplete));
+    let refinement_failed =
+        step2.is_some_and(|record| record.completed && record.failed) || second_batch_error;
+
+    let escalated = step2.is_some() || logical_batches >= 2;
     let final_path = if escalated {
         "deep"
     } else if !steps.is_empty() {
@@ -144,6 +198,8 @@ pub(super) fn classify_observed_retrieval(
         "bypassed"
     } else if lookup_timed_out || planning_timed_out || refinement_timed_out {
         "timeout_degraded"
+    } else if refinement_failed {
+        "refinement_degraded"
     } else if host_reqs.is_empty() {
         if mode == EvalMode::Legacy {
             "legacy_unmapped"
@@ -168,71 +224,364 @@ pub(super) fn classify_observed_retrieval(
     };
 
     let empty_contextual = kb_enabled && mode == EvalMode::Contextual && retrieved.is_none();
-    let degraded =
-        planning_timed_out || refinement_timed_out || lookup_timed_out || empty_contextual;
+    let degraded = planning_timed_out
+        || refinement_timed_out
+        || refinement_failed
+        || lookup_timed_out
+        || empty_contextual;
 
     ObservedRetrievalClassification {
         final_path: final_path.into(),
         cache_state: cache_state.into(),
         escalated,
+        planning_timed_out,
         refinement_declined,
         refinement_timed_out,
+        refinement_failed,
         lookup_timed_out,
         partial_evidence: host_incomplete,
         degraded,
     }
 }
 
-/// Resolves an explicit isolated Codex home without falling back to global `~/.codex`
-/// or copying credential files into temporary directories.
+fn verify_private_regular_file(path: &Path, label: &str) -> Result<std::fs::Metadata, String> {
+    let meta = std::fs::symlink_metadata(path)
+        .map_err(|_| format!("{label} is missing or unreadable."))?;
+    if meta.file_type().is_symlink() || !meta.is_file() {
+        return Err(format!("{label} must be a regular non-symlink file."));
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if meta.nlink() != 1 {
+            return Err(format!("{label} must not be hardlinked."));
+        }
+    }
+
+    Ok(meta)
+}
+
+fn reject_global_codex_overlap(canonical: &Path, user_home: &Path) -> Result<(), String> {
+    let canonical_home = std::fs::canonicalize(user_home)
+        .map_err(|_| "HOME directory does not exist or is unreadable.".to_string())?;
+    if canonical == canonical_home {
+        return Err("Refusing to use HOME directly as COPLAYER_CODEX_HOME.".into());
+    }
+
+    let lexical_global = canonical_home.join(".codex");
+    if canonical == lexical_global || canonical.starts_with(&lexical_global) {
+        return Err("Refusing to use global ~/.codex directory for isolated evaluation.".into());
+    }
+
+    if let Ok(canonical_global) = std::fs::canonicalize(&lexical_global)
+        && (canonical == canonical_global || canonical.starts_with(&canonical_global))
+    {
+        return Err("Refusing to use global ~/.codex directory for isolated evaluation.".into());
+    }
+
+    Ok(())
+}
+
+/// Resolves an exclusive Coplayer-managed Codex home (`.../proof-0.2/runtime-home`)
+/// failing closed on missing HOME, symlinks, hardlinked auth, global `~/.codex`,
+/// permissive permissions, API-key auth files, or mismatched `config.toml`.
 pub(super) fn resolve_isolated_codex_home(
     explicit_home: Option<&Path>,
     user_home: Option<&Path>,
 ) -> Result<PathBuf, String> {
     let Some(candidate) = explicit_home.filter(|path| !path.as_os_str().is_empty()) else {
         return Err(
-            "Set COPLAYER_CODEX_HOME to an isolated Coplayer Codex home; global ~/.codex fallback is disabled."
+            "Set COPLAYER_CODEX_HOME to an exclusive Coplayer managed runtime-home; global ~/.codex fallback is disabled."
                 .into(),
         );
     };
 
-    let canonical = std::fs::canonicalize(candidate)
+    let Some(home) = user_home.filter(|path| !path.as_os_str().is_empty()) else {
+        return Err(
+            "HOME must be set so isolated evaluation can fail closed against global ~/.codex."
+                .into(),
+        );
+    };
+
+    let dir_meta = std::fs::symlink_metadata(candidate)
         .map_err(|_| "COPLAYER_CODEX_HOME does not exist or is unreadable.".to_string())?;
-    if !canonical.is_dir() {
-        return Err("COPLAYER_CODEX_HOME must be a directory.".into());
+    if dir_meta.file_type().is_symlink() || !dir_meta.is_dir() {
+        return Err("COPLAYER_CODEX_HOME must be a real non-symlink directory.".into());
     }
 
-    if let Some(home) = user_home {
-        let global_codex = home.join(".codex");
-        if let Ok(canonical_global) = std::fs::canonicalize(&global_codex)
-            && (canonical == canonical_global || canonical.starts_with(&canonical_global))
-        {
-            return Err(
-                "Refusing to use global ~/.codex directory for isolated evaluation.".into(),
-            );
+    let Some(parent) = candidate.parent() else {
+        return Err("COPLAYER_CODEX_HOME must live inside a managed proof-0.2 directory.".into());
+    };
+    let parent_meta = std::fs::symlink_metadata(parent)
+        .map_err(|_| "COPLAYER_CODEX_HOME parent directory is unreadable.".to_string())?;
+    if parent_meta.file_type().is_symlink() || !parent_meta.is_dir() {
+        return Err("COPLAYER_CODEX_HOME parent must be a real non-symlink directory.".into());
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if (dir_meta.mode() & 0o077) != 0 {
+            return Err("COPLAYER_CODEX_HOME must have private (0700) permissions.".into());
         }
     }
 
-    if !canonical.join("auth.json").is_file() {
-        return Err("COPLAYER_CODEX_HOME must contain an isolated auth.json file.".into());
+    let canonical = std::fs::canonicalize(candidate)
+        .map_err(|_| "COPLAYER_CODEX_HOME could not be canonicalized.".to_string())?;
+    if canonical.file_name() != Some(OsStr::new("runtime-home"))
+        || canonical.parent().and_then(Path::file_name) != Some(OsStr::new("proof-0.2"))
+    {
+        return Err(
+            "COPLAYER_CODEX_HOME must be an exclusive Coplayer managed proof-0.2/runtime-home directory."
+                .into(),
+        );
+    }
+
+    reject_global_codex_overlap(&canonical, home)?;
+
+    let config_path = canonical.join("config.toml");
+    let _ = verify_private_regular_file(&config_path, "Managed config.toml")?;
+    let config_text = std::fs::read_to_string(&config_path)
+        .map_err(|_| "Managed config.toml could not be read.".to_string())?;
+    if config_text != include_str!("../../provider/runtime.toml") {
+        return Err(
+            "Managed config.toml does not match Coplayer production runtime.toml safeguards."
+                .into(),
+        );
+    }
+
+    let auth_path = canonical.join("auth.json");
+    let auth_meta = verify_private_regular_file(&auth_path, "Managed auth.json")?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let global_auth = home.join(".codex/auth.json");
+        if let Ok(global_meta) = std::fs::metadata(&global_auth)
+            && auth_meta.dev() == global_meta.dev()
+            && auth_meta.ino() == global_meta.ino()
+        {
+            return Err("Refusing to use auth.json linked to global ~/.codex/auth.json.".into());
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = auth_meta;
+
+    let auth_json: Value = serde_json::from_slice(
+        &std::fs::read(&auth_path)
+            .map_err(|_| "Managed auth.json could not be read.".to_string())?,
+    )
+    .map_err(|_| "Managed auth.json is not valid JSON.".to_string())?;
+    let has_api_key = auth_json
+        .get("OPENAI_API_KEY")
+        .and_then(Value::as_str)
+        .is_some_and(|val| !val.trim().is_empty());
+    if has_api_key {
+        return Err("Refusing auth.json with OPENAI_API_KEY configured.".into());
+    }
+
+    if auth_json.get("auth_mode").and_then(Value::as_str) != Some("chatgpt") {
+        return Err("Managed auth.json must have auth_mode == \"chatgpt\".".into());
     }
 
     Ok(canonical)
 }
 
-/// Enforces ChatGPT subscription authentication only (rejects API keys and unauthenticated states).
+/// Enforces ChatGPT subscription authentication only via production `is_chatgpt_account`.
 pub(super) fn require_chatgpt_subscription_account(account_response: &Value) -> Result<(), String> {
-    let account_type = account_response
-        .pointer("/account/type")
-        .and_then(Value::as_str);
+    if !is_chatgpt_account(account_response) {
+        let account_type = account_response
+            .pointer("/account/type")
+            .and_then(Value::as_str);
 
-    if account_type != Some("chatgpt") {
         return Err(format!(
             "Live evaluation requires a ChatGPT subscription account (account.type == \"chatgpt\"), found {account_type:?}."
         ));
     }
 
     Ok(())
+}
+
+/// Writes full synthetic replies for offline manual claim auditing only under the repo's
+/// gitignored `.local/c5-audit/` directory with private permissions.
+pub(super) fn write_private_audit_bundle(
+    repo_root: &Path,
+    bundle: &Value,
+) -> Result<PathBuf, String> {
+    let local_dir = repo_root.join(".local");
+    if let Ok(meta) = std::fs::symlink_metadata(&local_dir)
+        && meta.file_type().is_symlink()
+    {
+        return Err("Refusing to write audit bundle into symlinked .local directory.".into());
+    }
+
+    let audit_dir = local_dir.join("c5-audit");
+    std::fs::create_dir_all(&audit_dir).map_err(|e| e.to_string())?;
+
+    if std::fs::symlink_metadata(&audit_dir)
+        .map_err(|e| e.to_string())?
+        .file_type()
+        .is_symlink()
+    {
+        return Err("Refusing to write audit bundle into symlinked c5-audit directory.".into());
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&local_dir, std::fs::Permissions::from_mode(0o700))
+            .map_err(|e| e.to_string())?;
+        std::fs::set_permissions(&audit_dir, std::fs::Permissions::from_mode(0o700))
+            .map_err(|e| e.to_string())?;
+    }
+
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    let path = audit_dir.join(format!("live-codex-{stamp}.json"));
+    let payload = serde_json::to_vec_pretty(bundle).map_err(|e| e.to_string())?;
+    std::fs::write(&path, payload).map_err(|e| e.to_string())?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))
+            .map_err(|e| e.to_string())?;
+    }
+
+    Ok(path)
+}
+
+#[derive(Debug, PartialEq)]
+pub(super) struct LiveAnswerOutput {
+    pub reply: String,
+    pub citations: Vec<String>,
+    pub citations_malformed: bool,
+    pub first_useful_ms: f64,
+    pub complete_ms: f64,
+}
+
+/// Enforces the exact production `provider/protocol.rs` completion contract:
+/// requires a non-commentary `item/completed` `agentMessage` and `turn/completed` with `status == "completed"`.
+pub(super) struct LiveTurnAccumulator {
+    thread_id: String,
+    turn_id: String,
+    raw_stream: String,
+    final_item_text: Option<String>,
+    first_useful_ms: Option<f64>,
+}
+
+impl LiveTurnAccumulator {
+    pub(super) fn new(thread_id: String, turn_id: String) -> Self {
+        Self {
+            thread_id,
+            turn_id,
+            raw_stream: String::new(),
+            final_item_text: None,
+            first_useful_ms: None,
+        }
+    }
+
+    pub(super) fn apply(
+        &mut self,
+        event: &Value,
+        elapsed_ms: f64,
+    ) -> Result<Option<LiveAnswerOutput>, String> {
+        let method = event["method"].as_str();
+        if method == Some("coplayer/toolRejected") {
+            return Err("Runtime attempted a disallowed tool call.".into());
+        }
+        if method == Some("coplayer/disconnected") {
+            return Err("Runtime disconnected before terminal completion.".into());
+        }
+
+        let params = &event["params"];
+        let event_thread = params["threadId"].as_str();
+        let event_turn = params
+            .get("turnId")
+            .or_else(|| params.pointer("/turn/id"))
+            .and_then(Value::as_str);
+        if event_thread != Some(self.thread_id.as_str())
+            || event_turn != Some(self.turn_id.as_str())
+        {
+            return Ok(None);
+        }
+
+        match method {
+            Some("item/agentMessage/delta") => {
+                let delta = params["delta"].as_str().unwrap_or_default();
+                if self.raw_stream.len().saturating_add(delta.len()) > MAX_RESPONSE_BYTES {
+                    return Err("Streamed response exceeded MAX_RESPONSE_BYTES.".into());
+                }
+                self.raw_stream.push_str(delta);
+                if self.first_useful_ms.is_none() {
+                    let preview = extract_streaming_reply(&self.raw_stream);
+                    if preview.chars().any(char::is_alphanumeric) {
+                        self.first_useful_ms = Some(elapsed_ms);
+                    }
+                }
+                Ok(None)
+            }
+            Some("item/completed") => {
+                let item = &params["item"];
+                if item["type"].as_str() == Some("agentMessage")
+                    && matches!(item["phase"].as_str(), None | Some("final_answer"))
+                    && let Some(text) = item["text"].as_str()
+                {
+                    if text.len() > MAX_RESPONSE_BYTES {
+                        return Err("Final agentMessage exceeded MAX_RESPONSE_BYTES.".into());
+                    }
+                    self.final_item_text = Some(text.to_owned());
+                }
+                Ok(None)
+            }
+            Some("turn/completed") => {
+                let status = params.pointer("/turn/status").and_then(Value::as_str);
+                if status != Some("completed") {
+                    return Err(format!(
+                        "Turn did not complete successfully (status: {status:?})."
+                    ));
+                }
+
+                let Some(final_raw) = self
+                    .final_item_text
+                    .as_deref()
+                    .filter(|text| !text.trim().is_empty())
+                else {
+                    return Err(
+                        "Turn completed without a final non-empty agentMessage item.".into(),
+                    );
+                };
+
+                let first_ms = self.first_useful_ms.unwrap_or(elapsed_ms);
+                match parse_structured_output(final_raw) {
+                    StructuredParseOutcome::Valid {
+                        reply,
+                        citations,
+                        citations_malformed,
+                        ..
+                    }
+                    | StructuredParseOutcome::MalformedProposals {
+                        reply,
+                        citations,
+                        citations_malformed,
+                        ..
+                    } => Ok(Some(LiveAnswerOutput {
+                        reply,
+                        citations,
+                        citations_malformed,
+                        first_useful_ms: first_ms,
+                        complete_ms: elapsed_ms,
+                    })),
+                    StructuredParseOutcome::InvalidOutput(err) => Err(err),
+                }
+            }
+            Some("error") => Err(format!("codex error event: {params}")),
+            _ => Ok(None),
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -253,6 +602,19 @@ struct LiveComparisonRow {
     classification: ObservedRetrievalClassification,
     rubric: AnswerRubricScore,
     reply_excerpt: String,
+}
+
+#[derive(Serialize)]
+struct PrivateAuditRow {
+    case_id: String,
+    mode: EvalMode,
+    path: String,
+    cache_state: String,
+    attached_sources: usize,
+    raw_citations: Vec<String>,
+    classification: ObservedRetrievalClassification,
+    rubric: AnswerRubricScore,
+    full_reply: String,
 }
 
 #[tokio::test]
@@ -593,7 +955,6 @@ async fn bench_mcp_service(
         }
     }
 
-    // Also exercise search_for_mcp in Legacy mode with generic question + labels (strict /v1/search).
     let mut legacy_mcp_plan = mcp_plan;
     legacy_mcp_plan.poe2_mode = Some(PoE2RetrievalMode::Legacy);
     for _ in 0..iterations {
@@ -708,14 +1069,6 @@ struct LiveCodexContext<'a> {
     instructions: &'a str,
 }
 
-struct LiveAnswerOutput {
-    reply: String,
-    citations: Vec<String>,
-    citations_malformed: bool,
-    first_useful_ms: f64,
-    complete_ms: f64,
-}
-
 async fn run_live_codex_answer(
     ctx: &LiveCodexContext<'_>,
     events: &mut tokio::sync::broadcast::Receiver<Value>,
@@ -764,9 +1117,7 @@ async fn run_live_codex_answer(
         .ok_or("missing turn id")?
         .to_owned();
 
-    let mut raw_stream = String::new();
-    let mut final_item_text: Option<String> = None;
-    let mut first_useful_ms: Option<f64> = None;
+    let mut accumulator = LiveTurnAccumulator::new(thread_id, turn_id);
 
     loop {
         let event = match tokio::time::timeout(Duration::from_secs(90), events.recv()).await {
@@ -777,67 +1128,16 @@ async fn run_live_codex_answer(
             }
             Err(_) => return Err("live codex turn timed out".to_string()),
         };
-        let params = &event["params"];
-        let event_thread = params["threadId"].as_str();
-        let event_turn = params
-            .get("turnId")
-            .or_else(|| params.pointer("/turn/id"))
-            .and_then(Value::as_str);
-        if event_thread != Some(thread_id.as_str()) || event_turn != Some(turn_id.as_str()) {
-            continue;
-        }
 
-        match event["method"].as_str() {
-            Some("item/agentMessage/delta") => {
-                let delta = params["delta"].as_str().unwrap_or_default();
-                raw_stream.push_str(delta);
-                if first_useful_ms.is_none() {
-                    let preview = extract_streaming_reply(&raw_stream);
-                    if preview.chars().any(char::is_alphanumeric) {
-                        first_useful_ms = Some(started.elapsed().as_secs_f64() * 1000.0);
-                    }
-                }
-            }
-            Some("item/completed")
-                if params["item"]["type"] == "agentMessage"
-                    && params["item"]["phase"] != "commentary" =>
-            {
-                final_item_text = params["item"]["text"].as_str().map(str::to_owned);
-            }
-            Some("turn/completed") => {
-                let complete_ms = started.elapsed().as_secs_f64() * 1000.0;
-                let final_raw = final_item_text.unwrap_or(raw_stream);
-                let first_ms = first_useful_ms.unwrap_or(complete_ms);
-                return match parse_structured_output(&final_raw) {
-                    StructuredParseOutcome::Valid {
-                        reply,
-                        citations,
-                        citations_malformed,
-                        ..
-                    }
-                    | StructuredParseOutcome::MalformedProposals {
-                        reply,
-                        citations,
-                        citations_malformed,
-                        ..
-                    } => Ok(LiveAnswerOutput {
-                        reply,
-                        citations,
-                        citations_malformed,
-                        first_useful_ms: first_ms,
-                        complete_ms,
-                    }),
-                    StructuredParseOutcome::InvalidOutput(err) => Err(err),
-                };
-            }
-            Some("error") => return Err(format!("codex error event: {params}")),
-            _ => {}
+        let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+        if let Some(done) = accumulator.apply(&event, elapsed_ms)? {
+            return Ok(done);
         }
     }
 }
 
 #[tokio::test]
-#[ignore = "uses verified bundled Codex runtime and explicit isolated COPLAYER_CODEX_HOME subscription on synthetic fixtures"]
+#[ignore = "uses verified bundled Codex runtime and explicit exclusive COPLAYER_CODEX_HOME subscription on synthetic fixtures"]
 async fn c5_live_codex_comparison() {
     let _guard = EVAL_CACHE_GUARD.lock().await;
     clear_rule_cache();
@@ -848,11 +1148,33 @@ async fn c5_live_codex_comparison() {
     let explicit_home = std::env::var_os("COPLAYER_CODEX_HOME").map(PathBuf::from);
     let user_home = std::env::var_os("HOME").map(PathBuf::from);
     let codex_home = resolve_isolated_codex_home(explicit_home.as_deref(), user_home.as_deref())
-        .expect("explicit isolated COPLAYER_CODEX_HOME required");
+        .expect("explicit exclusive COPLAYER_CODEX_HOME required");
 
     let temp = tempfile::tempdir().unwrap();
     let workspace = temp.path().join("workspace");
     std::fs::create_dir_all(&workspace).unwrap();
+
+    // Install paired synthetic fixture vocabulary; never read host user vocabulary.
+    write_paired_vocabulary(
+        temp.path(),
+        "1.0.1.2.2",
+        BTreeMap::from([
+            (
+                "lightning_arrow",
+                vec!["Lightning Arrow", "Flecha Relampejante"],
+            ),
+            (
+                "greater_essence_of_electricity",
+                vec!["Greater Essence of Electricity"],
+            ),
+            (
+                "perfect_essence_of_grounding",
+                vec!["Perfect Essence of Grounding"],
+            ),
+        ]),
+        vec!["lightning_arrow"],
+    );
+    let _vocab_guard = TestVocabRootGuard::install(temp.path().to_path_buf());
 
     let (rpc, mut raw_events) = Rpc::spawn(&binary, &codex_home, &workspace).unwrap();
     let (event_tx, _) = tokio::sync::broadcast::channel::<Value>(4096);
@@ -871,7 +1193,7 @@ async fn c5_live_codex_comparison() {
     rpc.notify("initialized").await.unwrap();
 
     let account = rpc
-        .request("account/read", json!({"refreshToken": false}))
+        .request("account/read", json!({"refreshToken": true}))
         .await
         .unwrap();
     require_chatgpt_subscription_account(&account)
@@ -907,18 +1229,32 @@ async fn c5_live_codex_comparison() {
         instructions: &instructions,
     };
     let mut rows = Vec::new();
+    let mut audit_rows = Vec::new();
     let mut observations = Vec::new();
     for spec in live_scenarios() {
-        let (row, obs) = run_single_live_scenario(&harness, spec).await;
+        let (row, audit_row, obs) = run_single_live_scenario(&harness, spec).await;
         rows.push(row);
+        audit_rows.push(audit_row);
         observations.push(obs);
     }
 
     rpc.stop().await;
     drain_handle.abort();
 
+    let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("repo root")
+        .to_path_buf();
+    let audit_bundle = json!({
+        "model": model,
+        "audit_rows": audit_rows,
+    });
+    let audit_path = write_private_audit_bundle(&repo_root, &audit_bundle)
+        .expect("private gitignored audit bundle write failed");
+
     let report = json!({
         "model": model,
+        "private_audit_bundle": audit_path.display().to_string(),
         "rows": rows,
         "buckets": summarize_buckets(&observations),
     });
@@ -1074,7 +1410,16 @@ struct LiveHarness<'a> {
 async fn run_single_live_scenario(
     harness: &LiveHarness<'_>,
     spec: LiveScenarioSpec,
-) -> (LiveComparisonRow, TurnObservation) {
+) -> (LiveComparisonRow, PrivateAuditRow, TurnObservation) {
+    // Match production analysis.rs: refresh and verify ChatGPT subscription before each analysis.
+    let refreshed_account = harness
+        .rpc
+        .request("account/read", json!({"refreshToken": true}))
+        .await
+        .expect("account refresh failed before analysis");
+    require_chatgpt_subscription_account(&refreshed_account)
+        .expect("ChatGPT subscription must remain active before every analysis");
+
     if spec.reset_cache {
         clear_rule_cache();
     }
@@ -1196,6 +1541,8 @@ async fn run_single_live_scenario(
     );
     let outcome = if classification.degraded {
         TurnOutcome::DegradedFallback
+    } else if rubric.claim_audit == ClaimAuditStatus::NeedsManualAudit {
+        TurnOutcome::PendingManualAudit
     } else if rubric.supported_recommendations {
         TurnOutcome::GroundedSuccess
     } else {
@@ -1216,7 +1563,9 @@ async fn run_single_live_scenario(
         cache_state: classification.cache_state.clone(),
         outcome,
         escalated: classification.escalated,
-        timed_out: classification.lookup_timed_out || classification.refinement_timed_out,
+        timed_out: classification.planning_timed_out
+            || classification.lookup_timed_out
+            || classification.refinement_timed_out,
         model_calls: steps.len() as u8 + 1,
         host_requests: host_reqs.len() as u8,
         planning_ms,
@@ -1226,6 +1575,18 @@ async fn run_single_live_scenario(
         attached_count: sources.len(),
         verified_citations: rubric.verified_citations,
         rejected_citations: rubric.rejected_citations,
+    };
+
+    let audit_row = PrivateAuditRow {
+        case_id: spec.case_id.into(),
+        mode: spec.mode,
+        path: classification.final_path.clone(),
+        cache_state: classification.cache_state.clone(),
+        attached_sources: sources.len(),
+        raw_citations: raw_citations.clone(),
+        classification: classification.clone(),
+        rubric: rubric.clone(),
+        full_reply: reply.clone(),
     };
 
     let row = LiveComparisonRow {
@@ -1247,5 +1608,5 @@ async fn run_single_live_scenario(
         reply_excerpt: reply.chars().take(280).collect(),
     };
 
-    (row, obs)
+    (row, audit_row, obs)
 }

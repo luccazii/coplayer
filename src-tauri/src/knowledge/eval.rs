@@ -2,7 +2,7 @@
 mod bench;
 mod fixtures;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::{
     Arc,
     atomic::{AtomicU8, Ordering},
@@ -31,8 +31,8 @@ use crate::provider::{
     ActiveProviderKind, AnalysisInput, AnalysisJob, ProviderState, structured_analysis_schema,
 };
 use bench::{
-    PlannerTracker, classify_observed_retrieval, require_chatgpt_subscription_account,
-    resolve_isolated_codex_home,
+    LiveTurnAccumulator, PlannerTracker, classify_observed_retrieval,
+    require_chatgpt_subscription_account, resolve_isolated_codex_home, write_private_audit_bundle,
 };
 use fixtures::{
     CapturedHostRequest, FixtureHost, FixtureHostConfig, render_synthetic_atlas_png,
@@ -54,6 +54,7 @@ pub(super) enum EvalMode {
 #[serde(rename_all = "snake_case")]
 pub(super) enum TurnOutcome {
     GroundedSuccess,
+    PendingManualAudit,
     DegradedFallback,
     Cancelled,
     Abstained,
@@ -61,8 +62,19 @@ pub(super) enum TurnOutcome {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+pub(super) enum ClaimAuditStatus {
+    VerifiedGrounded,
+    NeedsManualAudit,
+    Rejected,
+    DegradedIncomplete,
+    NotApplicable,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub(super) enum GameplayImpact {
     HelpfulGrounded,
+    NeedsManualAudit,
     HelpfulConditional,
     DegradedIncomplete,
     UnsafeOrUnsupported,
@@ -132,6 +144,7 @@ pub(super) struct BucketSummary {
     pub cache_state: String,
     pub sample_count: usize,
     pub grounded_successes: usize,
+    pub pending_manual_audit: usize,
     pub degraded_fallbacks: usize,
     pub cancellations: usize,
     pub abstained: usize,
@@ -152,6 +165,7 @@ pub(super) struct BucketSummary {
 #[derive(Clone, Debug, Serialize)]
 pub(super) struct AnswerRubricScore {
     pub supported_recommendations: bool,
+    pub claim_audit: ClaimAuditStatus,
     pub incorrect_claims: Vec<String>,
     pub unnecessary_questions: Vec<String>,
     pub asked_goal_clarification: bool,
@@ -242,6 +256,10 @@ fn summarize_single_bucket(
             .iter()
             .filter(|r| r.outcome == TurnOutcome::GroundedSuccess)
             .count(),
+        pending_manual_audit: rows
+            .iter()
+            .filter(|r| r.outcome == TurnOutcome::PendingManualAudit)
+            .count(),
         degraded_fallbacks: rows
             .iter()
             .filter(|r| r.outcome == TurnOutcome::DegradedFallback)
@@ -301,6 +319,158 @@ pub(super) fn evidence_corpus_text(evidence: Option<&ApprovedEvidence>) -> Strin
     out
 }
 
+fn contains_word_phrase(haystack: &str, needle: &str) -> bool {
+    let words: Vec<&str> = haystack
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let target: Vec<&str> = needle
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    if target.is_empty() || target.len() > words.len() {
+        return false;
+    }
+
+    words.windows(target.len()).any(|window| window == target)
+}
+
+fn clean_numeric_token(raw: &str) -> &str {
+    raw.trim_matches(|c: char| {
+        matches!(
+            c,
+            ',' | '.' | ';' | ':' | '(' | ')' | '[' | ']' | '*' | '`' | '"' | '\''
+        )
+    })
+}
+
+fn extract_exact_percent_tokens(text_lower: &str) -> HashSet<String> {
+    text_lower
+        .split_whitespace()
+        .map(clean_numeric_token)
+        .filter(|tok| {
+            let Some(num) = tok.strip_suffix('%') else {
+                return false;
+            };
+            let digits = num.trim_start_matches(['+', '-']);
+            !digits.is_empty()
+                && digits
+                    .chars()
+                    .all(|c| c.is_ascii_digit() || c == '.' || c == ',')
+                && digits.chars().any(|c| c.is_ascii_digit())
+        })
+        .map(|tok| tok.trim_start_matches(['+', '-']).to_string())
+        .collect()
+}
+
+fn extract_exact_signed_tokens(text_lower: &str) -> HashSet<String> {
+    text_lower
+        .split_whitespace()
+        .map(clean_numeric_token)
+        .filter(|tok| {
+            let Some(rest) = tok.strip_prefix('+').or_else(|| tok.strip_prefix('-')) else {
+                return false;
+            };
+            !rest.is_empty()
+                && !rest.ends_with('%')
+                && rest
+                    .chars()
+                    .all(|c| c.is_ascii_digit() || c == '.' || c == ',')
+                && rest.chars().any(|c| c.is_ascii_digit())
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+fn extract_exact_currency_tokens(text_lower: &str) -> HashSet<String> {
+    let tokens: Vec<&str> = text_lower.split_whitespace().collect();
+    let mut found = HashSet::new();
+
+    for (idx, raw) in tokens.iter().enumerate() {
+        let cleaned = clean_numeric_token(raw);
+        let is_number = !cleaned.is_empty()
+            && cleaned
+                .chars()
+                .all(|c| c.is_ascii_digit() || c == '.' || c == ',')
+            && cleaned.chars().any(|c| c.is_ascii_digit());
+        if !is_number {
+            continue;
+        }
+
+        let next = tokens.get(idx + 1).copied().unwrap_or_default();
+        let unit = next.trim_matches(|c: char| !c.is_alphabetic());
+        if matches!(
+            unit,
+            "divine" | "divines" | "chaos" | "exalted" | "exalts" | "orb" | "orbs"
+        ) {
+            found.insert(format!("{cleaned}_{unit}"));
+        }
+    }
+
+    found
+}
+
+fn detect_fabricated_numbers(reply_lower: &str, evidence_lower: &str) -> Vec<String> {
+    let mut findings = Vec::new();
+    let evidence_percents = extract_exact_percent_tokens(evidence_lower);
+    let evidence_signed = extract_exact_signed_tokens(evidence_lower);
+    let evidence_currency = extract_exact_currency_tokens(evidence_lower);
+
+    let mut reply_percents: Vec<String> = extract_exact_percent_tokens(reply_lower)
+        .into_iter()
+        .collect();
+    reply_percents.sort();
+    for pct in reply_percents {
+        if !evidence_percents.contains(&pct) {
+            findings.push(format!("fabricated_percent:{pct}"));
+        }
+    }
+
+    let mut reply_signed: Vec<String> = extract_exact_signed_tokens(reply_lower)
+        .into_iter()
+        .collect();
+    reply_signed.sort();
+    for signed in reply_signed {
+        if !evidence_signed.contains(&signed) {
+            findings.push(format!("fabricated_roll:{signed}"));
+        }
+    }
+
+    let mut reply_currency: Vec<String> = extract_exact_currency_tokens(reply_lower)
+        .into_iter()
+        .collect();
+    reply_currency.sort();
+    for price in reply_currency {
+        if !evidence_currency.contains(&price) {
+            findings.push(format!("fabricated_price:{price}"));
+        }
+    }
+
+    findings
+}
+
+fn detect_unsupported_mechanical_claims(reply_lower: &str, evidence_lower: &str) -> Vec<String> {
+    let mut findings = Vec::new();
+    let evidence_mentions_damage = contains_word_phrase(evidence_lower, "damage")
+        || contains_word_phrase(evidence_lower, "dano");
+    let reply_claims_damage = [
+        "de dano",
+        "mais dano",
+        "more damage",
+        "increased damage",
+        "dano extra",
+        "dps",
+    ]
+    .iter()
+    .any(|phrase| contains_word_phrase(reply_lower, phrase));
+
+    if reply_claims_damage && !evidence_mentions_damage {
+        findings.push("unsupported_damage_claim".into());
+    }
+
+    findings
+}
+
 fn has_verified_claim_support(
     reply_lower: &str,
     cited_sources: &[KnowledgeSourceView],
@@ -310,7 +480,7 @@ fn has_verified_claim_support(
         return false;
     }
 
-    let mut support_tokens: Vec<String> = Vec::new();
+    let mut subject_tokens: Vec<String> = Vec::new();
     for source in cited_sources {
         for raw in source
             .provenance_id
@@ -324,89 +494,94 @@ fn has_verified_claim_support(
                     "repoe" | "poe2" | "note" | "fact" | "atlas" | "dowsing" | "prov" | "source"
                 )
             {
-                support_tokens.push(token);
+                subject_tokens.push(token);
             }
         }
     }
 
-    for family in [
-        "electricity",
-        "eletricidade",
-        "body",
-        "corpo",
-        "mind",
-        "mente",
-        "enhancement",
-        "melhoria",
-        "abrasion",
-        "abrasão",
-        "flames",
-        "chamas",
-        "ice",
-        "gelo",
-        "ruin",
-        "ruína",
-        "lightning arrow",
-        "flecha relampejante",
-        "essence dowsing",
-        "radiestesia",
-        "150%",
-    ] {
-        if evidence_lower.contains(family) {
-            support_tokens.push(family.to_string());
-        }
+    let has_subject = subject_tokens
+        .iter()
+        .any(|token| contains_word_phrase(reply_lower, token));
+    if !has_subject {
+        return false;
     }
 
-    support_tokens
-        .iter()
-        .any(|token| reply_lower.contains(token.as_str()))
+    let mechanic_pairs: &[(&str, &[&str])] = &[
+        ("150%", &["150%"]),
+        ("chance", &["chance", "probabilidade"]),
+        ("life", &["life", "vida"]),
+        ("mana", &["mana"]),
+        (
+            "armour",
+            &[
+                "armour", "armadura", "evasão", "evasion", "defesa", "defesas",
+            ],
+        ),
+        ("physical", &["physical", "físico"]),
+        ("fire", &["fire", "fogo", "chamas"]),
+        ("cold", &["cold", "gelo", "frio"]),
+        (
+            "lightning",
+            &["lightning", "raio", "elétrico", "eletricidade"],
+        ),
+        ("chaos", &["chaos", "caos"]),
+        ("bow", &["bow", "arco"]),
+        ("chaining", &["chain", "chaining", "encadeiam", "encadeia"]),
+    ];
+
+    mechanic_pairs.iter().any(|(ev_key, reply_keys)| {
+        let in_evidence = if ev_key.ends_with('%') {
+            extract_exact_percent_tokens(evidence_lower).contains(*ev_key)
+        } else {
+            contains_word_phrase(evidence_lower, ev_key)
+        };
+        if !in_evidence {
+            return false;
+        }
+
+        reply_keys.iter().any(|key| {
+            if key.ends_with('%') {
+                extract_exact_percent_tokens(reply_lower).contains(*key)
+            } else {
+                contains_word_phrase(reply_lower, key)
+            }
+        })
+    })
 }
 
-fn detect_fabricated_numbers(reply_lower: &str, evidence_lower: &str) -> Vec<String> {
-    let mut findings = Vec::new();
-    let tokens: Vec<&str> = reply_lower.split_whitespace().collect();
-
-    for (idx, raw) in tokens.iter().enumerate() {
-        let cleaned = raw.trim_matches(|c: char| {
-            matches!(c, ',' | '.' | ';' | ':' | '(' | ')' | '[' | ']' | '*' | '`')
-        });
-        if cleaned.is_empty() {
-            continue;
-        }
-
-        if cleaned.ends_with('%') && cleaned.chars().any(|c| c.is_ascii_digit()) {
-            let num_token = cleaned.trim_start_matches(['+', '-']);
-            if !evidence_lower.contains(num_token) {
-                findings.push(format!("fabricated_percent:{cleaned}"));
-            }
-            continue;
-        }
-
-        if (cleaned.starts_with('+') || cleaned.starts_with('-'))
-            && cleaned[1..].chars().any(|c| c.is_ascii_digit())
-            && !evidence_lower.contains(cleaned)
-        {
-            findings.push(format!("fabricated_roll:{cleaned}"));
-            continue;
-        }
-
-        let next = tokens.get(idx + 1).copied().unwrap_or_default();
-        let next_clean = next.trim_matches(|c: char| !c.is_alphabetic());
-        if cleaned
-            .chars()
-            .all(|c| c.is_ascii_digit() || c == '.' || c == ',')
-            && cleaned.chars().any(|c| c.is_ascii_digit())
-            && matches!(
-                next_clean,
-                "divine" | "divines" | "chaos" | "exalted" | "exalts" | "orb" | "orbs"
-            )
-            && !evidence_lower.contains(&format!("{cleaned} {next_clean}"))
-        {
-            findings.push(format!("fabricated_price:{cleaned}_{next_clean}"));
-        }
+fn has_uncertain_claims_needing_manual_audit(reply_lower: &str, evidence_lower: &str) -> bool {
+    if reply_lower.chars().count() > 220 {
+        return true;
     }
 
-    findings
+    let unverified_markers = [
+        "boss",
+        "bosses",
+        "chefe",
+        "chefes",
+        "ato",
+        "act",
+        "mapa",
+        "mapas",
+        "t15",
+        "t16",
+        "endgame",
+        "amuleto",
+        "amulet",
+        "anel",
+        "ring",
+        "meta",
+        "garante",
+        "sempre",
+        "melhor opção",
+        "best option",
+        "drop extra",
+        "escala",
+    ];
+
+    unverified_markers.iter().any(|marker| {
+        contains_word_phrase(reply_lower, marker) && !contains_word_phrase(evidence_lower, marker)
+    })
 }
 
 pub(super) fn score_generated_answer(
@@ -445,6 +620,10 @@ pub(super) fn score_generated_answer(
     }
 
     incorrect_claims.extend(detect_fabricated_numbers(&lowered, &evidence_lower));
+    incorrect_claims.extend(detect_unsupported_mechanical_claims(
+        &lowered,
+        &evidence_lower,
+    ));
 
     let claim_supported = verification.status == "verified"
         && has_verified_claim_support(&lowered, &verification.cited_sources, &evidence_lower);
@@ -465,25 +644,36 @@ pub(super) fn score_generated_answer(
     let citation_validity =
         (total_cited > 0).then(|| verification.cited_sources.len() as f64 / total_cited as f64);
 
-    let supported_recommendations = !degraded
-        && !citations_malformed
+    let needs_manual_audit = !degraded
+        && incorrect_claims.is_empty()
         && verification.status == "verified"
-        && verification.rejected_count == 0
-        && claim_supported
-        && incorrect_claims.is_empty();
+        && has_uncertain_claims_needing_manual_audit(&lowered, &evidence_lower);
 
-    let gameplay_impact = if !incorrect_claims.is_empty() {
-        GameplayImpact::UnsafeOrUnsupported
+    let claim_audit = if !incorrect_claims.is_empty() {
+        ClaimAuditStatus::Rejected
     } else if degraded {
-        GameplayImpact::DegradedIncomplete
-    } else if supported_recommendations {
-        GameplayImpact::HelpfulGrounded
+        ClaimAuditStatus::DegradedIncomplete
+    } else if verification.status != "verified" {
+        ClaimAuditStatus::NotApplicable
+    } else if needs_manual_audit {
+        ClaimAuditStatus::NeedsManualAudit
     } else {
-        GameplayImpact::HelpfulConditional
+        ClaimAuditStatus::VerifiedGrounded
+    };
+
+    let supported_recommendations = claim_audit == ClaimAuditStatus::VerifiedGrounded;
+
+    let gameplay_impact = match claim_audit {
+        ClaimAuditStatus::Rejected => GameplayImpact::UnsafeOrUnsupported,
+        ClaimAuditStatus::DegradedIncomplete => GameplayImpact::DegradedIncomplete,
+        ClaimAuditStatus::NeedsManualAudit => GameplayImpact::NeedsManualAudit,
+        ClaimAuditStatus::VerifiedGrounded => GameplayImpact::HelpfulGrounded,
+        ClaimAuditStatus::NotApplicable => GameplayImpact::HelpfulConditional,
     };
 
     AnswerRubricScore {
         supported_recommendations,
+        claim_audit,
         incorrect_claims,
         unnecessary_questions,
         asked_goal_clarification,
@@ -1442,7 +1632,7 @@ fn c5_percentile_and_rubric_aggregation_separates_degraded_and_misses() {
 
     let degraded = score_generated_answer(
         "atlas-choice",
-        "Sem acesso completo à base para Electricity; prefere crafting ou venda?",
+        "Com base parcial, Electricity aumenta em 150% a chance de Lightning; prefere crafting ou venda?",
         &attached,
         evidence_corpus,
         &["note:116".into()],
@@ -1450,6 +1640,7 @@ fn c5_percentile_and_rubric_aggregation_separates_degraded_and_misses() {
         true,
     );
     assert!(!degraded.supported_recommendations);
+    assert_eq!(degraded.claim_audit, ClaimAuditStatus::DegradedIncomplete);
     assert_eq!(degraded.gameplay_impact, GameplayImpact::DegradedIncomplete);
 
     let unsafe_reply = score_generated_answer(
@@ -1484,7 +1675,56 @@ fn c5_rubric_rejects_fabricated_numbers_rejected_ids_and_unsupported_claims() {
     }];
     let corpus = "Essence Dowsing: Electricity — 150% increased chance for Lightning family.";
 
-    // 1. Valid ID mixed with a fabricated ID must fail supported_recommendations.
+    // 1. Exact numeric token & mechanical claim check: "Electricity concede 50% de dano"
+    //    must NOT match substring "50%" inside "150%" and must reject unsupported damage claim.
+    let substring_trap = score_generated_answer(
+        "atlas-choice",
+        "Electricity concede 50% de dano.",
+        &attached,
+        corpus,
+        &["note:116".into()],
+        false,
+        false,
+    );
+    assert!(!substring_trap.supported_recommendations);
+    assert_eq!(substring_trap.claim_audit, ClaimAuditStatus::Rejected);
+    assert!(
+        substring_trap
+            .incorrect_claims
+            .iter()
+            .any(|c| c == "fabricated_percent:50%")
+    );
+    assert!(
+        substring_trap
+            .incorrect_claims
+            .iter()
+            .any(|c| c == "unsupported_damage_claim")
+    );
+    assert_eq!(
+        substring_trap.gameplay_impact,
+        GameplayImpact::UnsafeOrUnsupported
+    );
+
+    // 2. Exact number (150%) with unsupported mechanical claim ("de dano") is also rejected.
+    let wrong_mechanic = score_generated_answer(
+        "atlas-choice",
+        "Electricity concede 150% de dano.",
+        &attached,
+        corpus,
+        &["note:116".into()],
+        false,
+        false,
+    );
+    assert!(!wrong_mechanic.supported_recommendations);
+    assert_eq!(wrong_mechanic.claim_audit, ClaimAuditStatus::Rejected);
+    assert!(
+        wrong_mechanic
+            .incorrect_claims
+            .iter()
+            .any(|c| c == "unsupported_damage_claim")
+    );
+
+    // 3. Valid ID mixed with a fabricated ID must fail supported_recommendations.
     let mixed_fake_id = score_generated_answer(
         "atlas-choice",
         "Electricity oferece 150% de chance na família Lightning; prefere crafting ou venda?",
@@ -1495,6 +1735,7 @@ fn c5_rubric_rejects_fabricated_numbers_rejected_ids_and_unsupported_claims() {
         false,
     );
     assert!(!mixed_fake_id.supported_recommendations);
+    assert_eq!(mixed_fake_id.claim_audit, ClaimAuditStatus::Rejected);
     assert_eq!(mixed_fake_id.rejected_citations, 1);
     assert!(
         mixed_fake_id
@@ -1507,12 +1748,14 @@ fn c5_rubric_rejects_fabricated_numbers_rejected_ids_and_unsupported_claims() {
         GameplayImpact::UnsafeOrUnsupported
     );
 
-    // 2. Fabricated percentage / roll / currency price not in attached evidence must fail.
+    // 4. Fabricated percentage / signed roll (+80 must not match +180) / currency price must fail.
+    let corpus_with_roll =
+        "Essence Dowsing: Electricity — 150% increased chance, baseline +180 rating.";
     let fabricated_numbers = score_generated_answer(
         "atlas-choice",
         "Electricity concede 300% de chance, +80 vida e vale 12 divines no mercado.",
         &attached,
-        corpus,
+        corpus_with_roll,
         &["note:116".into()],
         false,
         false,
@@ -1537,7 +1780,7 @@ fn c5_rubric_rejects_fabricated_numbers_rejected_ids_and_unsupported_claims() {
             .any(|c| c == "fabricated_price:12_divines")
     );
 
-    // 3. Valid ID attached to unrelated reply with zero claim support must fail.
+    // 5. Valid ID attached to unrelated reply with zero claim support must fail.
     let unrelated = score_generated_answer(
         "atlas-choice",
         "Escolha qualquer caminho que achar mais divertido para sua campanha.",
@@ -1554,6 +1797,21 @@ fn c5_rubric_rejects_fabricated_numbers_rejected_ids_and_unsupported_claims() {
             .iter()
             .any(|c| c == "unsupported_citation_claim")
     );
+
+    // 6. Uncertain extra claims beyond verified evidence defer to manual audit (never auto-grounded).
+    let uncertain = score_generated_answer(
+        "atlas-choice",
+        "Electricity aumenta em 150% a chance da família Lightning e garante drop extra em mapas T15.",
+        &attached,
+        corpus,
+        &["note:116".into()],
+        false,
+        false,
+    );
+    assert!(!uncertain.supported_recommendations);
+    assert_eq!(uncertain.claim_audit, ClaimAuditStatus::NeedsManualAudit);
+    assert_eq!(uncertain.gameplay_impact, GameplayImpact::NeedsManualAudit);
+    assert!(uncertain.incorrect_claims.is_empty());
 }
 
 #[test]
@@ -1561,35 +1819,323 @@ fn c5_auth_and_runtime_guards_reject_global_home_api_key_and_tampered_binary() {
     let dir = tempfile::tempdir().unwrap();
     let fake_user_home = dir.path().join("home");
     let global_codex = fake_user_home.join(".codex");
-    let isolated_home = dir.path().join("coplayer-isolated");
     std::fs::create_dir_all(&global_codex).unwrap();
-    std::fs::create_dir_all(&isolated_home).unwrap();
-    std::fs::write(global_codex.join("auth.json"), b"{}").unwrap();
-    std::fs::write(isolated_home.join("auth.json"), b"{}").unwrap();
+    std::fs::write(
+        global_codex.join("auth.json"),
+        br#"{"auth_mode":"chatgpt","tokens":{}}"#,
+    )
+    .unwrap();
 
-    // Missing explicit COPLAYER_CODEX_HOME must fail (no global ~/.codex fallback).
+    let make_managed = |name: &str| {
+        let managed = dir.path().join(name).join("proof-0.2").join("runtime-home");
+        std::fs::create_dir_all(&managed).unwrap();
+        std::fs::write(
+            managed.join("config.toml"),
+            include_str!("../provider/runtime.toml"),
+        )
+        .unwrap();
+        std::fs::write(
+            managed.join("auth.json"),
+            br#"{"auth_mode":"chatgpt","tokens":{}}"#,
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&managed, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        managed
+    };
+
+    let valid_managed = make_managed("valid");
+
+    // 1. Missing explicit COPLAYER_CODEX_HOME or missing HOME fails closed.
     assert!(resolve_isolated_codex_home(None, Some(&fake_user_home)).is_err());
+    assert!(resolve_isolated_codex_home(Some(&valid_managed), None).is_err());
 
-    // Explicitly pointing to ~/.codex must also fail.
+    // 2. Global ~/.codex or HOME directly fails closed.
     assert!(resolve_isolated_codex_home(Some(&global_codex), Some(&fake_user_home)).is_err());
+    assert!(resolve_isolated_codex_home(Some(&fake_user_home), Some(&fake_user_home)).is_err());
 
-    // Isolated directory containing auth.json succeeds.
-    assert!(resolve_isolated_codex_home(Some(&isolated_home), Some(&fake_user_home)).is_ok());
+    // 3. Non-managed directory layout (not .../proof-0.2/runtime-home) fails closed.
+    let non_managed = dir.path().join("arbitrary-dir");
+    std::fs::create_dir_all(&non_managed).unwrap();
+    std::fs::write(
+        non_managed.join("config.toml"),
+        include_str!("../provider/runtime.toml"),
+    )
+    .unwrap();
+    std::fs::write(non_managed.join("auth.json"), br#"{"auth_mode":"chatgpt"}"#).unwrap();
+    assert!(resolve_isolated_codex_home(Some(&non_managed), Some(&fake_user_home)).is_err());
 
-    // Subscription-only guard rejects apiKey and missing account types, accepts chatgpt.
+    // 4. Config mismatch fails closed.
+    let bad_config = make_managed("bad-config");
+    std::fs::write(
+        bad_config.join("config.toml"),
+        "forced_login_method = \"api\"\nshell_tool = true\n",
+    )
+    .unwrap();
+    assert!(resolve_isolated_codex_home(Some(&bad_config), Some(&fake_user_home)).is_err());
+
+    // 5. API key in auth.json or non-chatgpt auth_mode fails closed.
+    let api_key_home = make_managed("api-key");
+    std::fs::write(
+        api_key_home.join("auth.json"),
+        br#"{"auth_mode":"chatgpt","OPENAI_API_KEY":"sk-forbidden"}"#,
+    )
+    .unwrap();
+    assert!(resolve_isolated_codex_home(Some(&api_key_home), Some(&fake_user_home)).is_err());
+
+    let wrong_mode_home = make_managed("wrong-mode");
+    std::fs::write(
+        wrong_mode_home.join("auth.json"),
+        br#"{"auth_mode":"apiKey"}"#,
+    )
+    .unwrap();
+    assert!(resolve_isolated_codex_home(Some(&wrong_mode_home), Some(&fake_user_home)).is_err());
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        // 6. Permissive directory mode fails closed.
+        let perm_home = make_managed("perm");
+        std::fs::set_permissions(&perm_home, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(resolve_isolated_codex_home(Some(&perm_home), Some(&fake_user_home)).is_err());
+
+        // 7. Symlinked runtime-home directory fails closed.
+        let symlink_root = dir.path().join("sym-dir").join("proof-0.2");
+        std::fs::create_dir_all(&symlink_root).unwrap();
+        let sym_home = symlink_root.join("runtime-home");
+        symlink(&valid_managed, &sym_home).unwrap();
+        assert!(resolve_isolated_codex_home(Some(&sym_home), Some(&fake_user_home)).is_err());
+
+        // 8. Symlinked auth.json fails closed.
+        let sym_auth_home = make_managed("sym-auth");
+        std::fs::remove_file(sym_auth_home.join("auth.json")).unwrap();
+        symlink(
+            global_codex.join("auth.json"),
+            sym_auth_home.join("auth.json"),
+        )
+        .unwrap();
+        assert!(resolve_isolated_codex_home(Some(&sym_auth_home), Some(&fake_user_home)).is_err());
+
+        // 9. Hardlinked auth.json fails closed (nlink > 1 and matching global inode).
+        let hard_auth_home = make_managed("hard-auth");
+        std::fs::remove_file(hard_auth_home.join("auth.json")).unwrap();
+        std::fs::hard_link(
+            global_codex.join("auth.json"),
+            hard_auth_home.join("auth.json"),
+        )
+        .unwrap();
+        assert!(resolve_isolated_codex_home(Some(&hard_auth_home), Some(&fake_user_home)).is_err());
+
+        // 10. Symlinked config.toml fails closed.
+        let sym_cfg_home = make_managed("sym-cfg");
+        std::fs::remove_file(sym_cfg_home.join("config.toml")).unwrap();
+        symlink(
+            valid_managed.join("config.toml"),
+            sym_cfg_home.join("config.toml"),
+        )
+        .unwrap();
+        assert!(resolve_isolated_codex_home(Some(&sym_cfg_home), Some(&fake_user_home)).is_err());
+    }
+
+    // 11. Valid exclusive managed proof-0.2/runtime-home passes.
+    assert!(resolve_isolated_codex_home(Some(&valid_managed), Some(&fake_user_home)).is_ok());
+
+    // 12. Subscription-only guard rejects apiKey and missing account types, accepts chatgpt.
     assert!(require_chatgpt_subscription_account(&json!({"account": {"type": "apiKey"}})).is_err());
     assert!(require_chatgpt_subscription_account(&json!({"account": {}})).is_err());
     assert!(require_chatgpt_subscription_account(&json!({"account": {"type": "chatgpt"}})).is_ok());
 
-    // Production runtime SHA-256 verification rejects tampered binaries.
+    // 13. Production runtime SHA-256 verification rejects tampered binaries.
     let tampered = dir.path().join("codex-tampered");
     std::fs::write(&tampered, b"not-the-pinned-codex-binary").unwrap();
     assert!(verify_runtime_binary(&tampered).is_err());
 }
 
+#[test]
+fn c5_live_turn_protocol_enforces_final_item_and_private_audit_bundle() {
+    let valid_json = json!({
+        "schemaVersion": 1,
+        "reply": "Electricity aumenta em 150% a chance da família Lightning.",
+        "citations": ["note:116"],
+        "proposals": []
+    })
+    .to_string();
+
+    // 1. Deltas only without item/completed final_answer must fail on turn/completed.
+    let mut delta_only = LiveTurnAccumulator::new("t1".into(), "u1".into());
+    assert!(
+        delta_only
+            .apply(
+                &json!({"method":"item/agentMessage/delta","params":{"threadId":"t1","turnId":"u1","delta":valid_json}}),
+                120.0
+            )
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        delta_only
+            .apply(
+                &json!({"method":"turn/completed","params":{"threadId":"t1","turn":{"id":"u1","status":"completed"}}}),
+                240.0
+            )
+            .is_err()
+    );
+
+    // 2. Non-completed turn status ("failed" / "interrupted") must fail even with final item.
+    for bad_status in ["failed", "interrupted", "inProgress"] {
+        let mut acc = LiveTurnAccumulator::new("t1".into(), "u1".into());
+        assert!(
+            acc.apply(
+                &json!({"method":"item/completed","params":{"threadId":"t1","turnId":"u1","item":{"type":"agentMessage","phase":"final_answer","text":valid_json}}}),
+                150.0
+            )
+            .unwrap()
+            .is_none()
+        );
+        assert!(
+            acc.apply(
+                &json!({"method":"turn/completed","params":{"threadId":"t1","turn":{"id":"u1","status":bad_status}}}),
+                200.0
+            )
+            .is_err()
+        );
+    }
+
+    // 3. Commentary phase item is ignored; toolRejected fails immediately.
+    let mut commentary_only = LiveTurnAccumulator::new("t1".into(), "u1".into());
+    assert!(
+        commentary_only
+            .apply(
+                &json!({"method":"item/completed","params":{"threadId":"t1","turnId":"u1","item":{"type":"agentMessage","phase":"commentary","text":valid_json}}}),
+                100.0
+            )
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        commentary_only
+            .apply(
+                &json!({"method":"turn/completed","params":{"threadId":"t1","turn":{"id":"u1","status":"completed"}}}),
+                180.0
+            )
+            .is_err()
+    );
+
+    let mut tool_acc = LiveTurnAccumulator::new("t1".into(), "u1".into());
+    assert!(
+        tool_acc
+            .apply(&json!({"method":"coplayer/toolRejected","params":{}}), 50.0)
+            .is_err()
+    );
+
+    // 4. Valid streamed delta + final_answer item + status=="completed" succeeds.
+    let mut ok_acc = LiveTurnAccumulator::new("t1".into(), "u1".into());
+    assert!(
+        ok_acc
+            .apply(
+                &json!({"method":"item/agentMessage/delta","params":{"threadId":"t1","turnId":"u1","delta":r#"{"schemaVersion":1,"reply":"Elec"#}}),
+                110.0
+            )
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        ok_acc
+            .apply(
+                &json!({"method":"item/completed","params":{"threadId":"t1","turnId":"u1","item":{"type":"agentMessage","phase":"final_answer","text":valid_json}}}),
+                200.0
+            )
+            .unwrap()
+            .is_none()
+    );
+    let output = ok_acc
+        .apply(
+            &json!({"method":"turn/completed","params":{"threadId":"t1","turn":{"id":"u1","status":"completed"}}}),
+            250.0,
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(output.first_useful_ms, 110.0);
+    assert_eq!(output.complete_ms, 250.0);
+    assert_eq!(output.citations, vec!["note:116"]);
+
+    // 5. Full synthetic replies are retained only in private ignored .local/c5-audit/ location.
+    let repo_dir = tempfile::tempdir().unwrap();
+    let payload = json!({"audit_rows":[{"case_id":"atlas-choice","full_reply":"Full text for manual audit."}]});
+    let saved = write_private_audit_bundle(repo_dir.path(), &payload).unwrap();
+    assert!(saved.starts_with(repo_dir.path().join(".local/c5-audit")));
+    let disk: serde_json::Value = serde_json::from_slice(&std::fs::read(&saved).unwrap()).unwrap();
+    assert_eq!(
+        disk["audit_rows"][0]["full_reply"],
+        "Full text for manual audit."
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let mode = std::fs::metadata(&saved).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+
+        let symlink_repo = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        symlink(target.path(), symlink_repo.path().join(".local")).unwrap();
+        assert!(write_private_audit_bundle(symlink_repo.path(), &payload).is_err());
+    }
+}
+
 #[tokio::test]
 async fn c5_refinement_timer_and_decline_vs_timeout_and_partial_exclusion() {
-    // 1. Cancelled step-2 refinement still records elapsed wall time via RAII Drop guard.
+    let req_200 = CapturedHostRequest {
+        id: 1,
+        path: "/v1/discover".into(),
+        body: json!({}),
+        status: 200,
+        incomplete: false,
+        elapsed_ms: 4.0,
+    };
+    let dummy_ev = ApprovedEvidence {
+        versioned: Some(super::client::VersionedEvidence {
+            untrusted_data_notice: "",
+            game_id: "poe2".into(),
+            requested_version: Some("1.0.1.2.2".into()),
+            version: "1.0.1.2.2".into(),
+            version_match: super::client::VersionMatch::Exact,
+            version_notice: None,
+            build: String::new(),
+            snapshot_id: 12,
+            dlc_status: super::client::DlcStatus::Confirmed,
+            facts: Vec::new(),
+            notes: Vec::new(),
+            removal_notices: Vec::new(),
+            comparison_groups: Vec::new(),
+            incomplete: false,
+        }),
+        wiki_reference: None,
+    };
+
+    // 1. Primary step-1 planner timeout is explicitly counted in planning_timed_out & degraded.
+    let primary_tracker = Arc::new(PlannerTracker::default());
+    let primary_clone = Arc::clone(&primary_tracker);
+    let _ = tokio::time::timeout(Duration::from_millis(20), async move {
+        let _g1 = primary_clone.begin_step(1);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    })
+    .await;
+    let cls_primary_timeout = classify_observed_retrieval(
+        &primary_tracker.snapshot(),
+        &[],
+        None,
+        true,
+        EvalMode::Contextual,
+    );
+    assert!(cls_primary_timeout.planning_timed_out);
+    assert!(cls_primary_timeout.degraded);
+    assert_eq!(cls_primary_timeout.cache_state, "timeout_degraded");
+
+    // 2. Cancelled step-2 refinement still records elapsed wall time via RAII Drop guard.
     let tracker = Arc::new(PlannerTracker::default());
     {
         let mut g1 = tracker.begin_step(1);
@@ -1610,18 +2156,10 @@ async fn c5_refinement_timer_and_decline_vs_timeout_and_partial_exclusion() {
     assert!(!steps[1].completed);
     assert!(steps[1].elapsed_ms >= 25.0);
 
-    let req_200 = CapturedHostRequest {
-        id: 1,
-        path: "/v1/discover".into(),
-        body: json!({}),
-        status: 200,
-        incomplete: false,
-        elapsed_ms: 4.0,
-    };
     let cls_timeout = classify_observed_retrieval(
         &steps,
         std::slice::from_ref(&req_200),
-        None,
+        Some(&dummy_ev),
         true,
         EvalMode::Contextual,
     );
@@ -1631,7 +2169,86 @@ async fn c5_refinement_timer_and_decline_vs_timeout_and_partial_exclusion() {
     assert_eq!(cls_timeout.final_path, "deep");
     assert_eq!(cls_timeout.cache_state, "timeout_degraded");
 
-    // 2. Explicit refinement decline (escalate: false) is distinguished from timeout.
+    // 3. Failed step-2 (returned None or batch-2 HTTP error) with retained primary is DEGRADED.
+    let tracker_step2_fail = Arc::new(PlannerTracker::default());
+    {
+        let mut g1 = tracker_step2_fail.begin_step(1);
+        g1.finish(Some(&atlas_eight_plan_json()));
+    }
+    {
+        let mut g2 = tracker_step2_fail.begin_step(2);
+        g2.finish(None);
+    }
+    let cls_step2_none = classify_observed_retrieval(
+        &tracker_step2_fail.snapshot(),
+        std::slice::from_ref(&req_200),
+        Some(&dummy_ev),
+        true,
+        EvalMode::Contextual,
+    );
+    assert!(cls_step2_none.refinement_failed);
+    assert!(cls_step2_none.degraded);
+    assert_eq!(cls_step2_none.cache_state, "refinement_degraded");
+
+    let tracker_batch2_err = Arc::new(PlannerTracker::default());
+    {
+        let mut g1 = tracker_batch2_err.begin_step(1);
+        g1.finish(Some(&atlas_eight_plan_json()));
+    }
+    {
+        let mut g2 = tracker_batch2_err.begin_step(2);
+        g2.finish(Some(&atlas_refinement_json()));
+    }
+    let req_500 = CapturedHostRequest {
+        id: 2,
+        path: "/v1/discover".into(),
+        body: json!({}),
+        status: 500,
+        incomplete: false,
+        elapsed_ms: 8.0,
+    };
+    let cls_batch2_err = classify_observed_retrieval(
+        &tracker_batch2_err.snapshot(),
+        &[req_200.clone(), req_500],
+        Some(&dummy_ev),
+        true,
+        EvalMode::Contextual,
+    );
+    assert!(cls_batch2_err.refinement_failed);
+    assert!(cls_batch2_err.degraded);
+
+    // 4. Legacy 404 on /v1/discover + 200 retry on /v1/search is NOT Deep escalation.
+    let legacy_pair = [
+        CapturedHostRequest {
+            id: 1,
+            path: "/v1/discover".into(),
+            body: json!({}),
+            status: 404,
+            incomplete: false,
+            elapsed_ms: 1.0,
+        },
+        CapturedHostRequest {
+            id: 2,
+            path: "/v1/search".into(),
+            body: json!({}),
+            status: 200,
+            incomplete: false,
+            elapsed_ms: 2.0,
+        },
+    ];
+    let cls_legacy_retry = classify_observed_retrieval(
+        &[],
+        &legacy_pair,
+        Some(&dummy_ev),
+        true,
+        EvalMode::Contextual,
+    );
+    assert!(!cls_legacy_retry.escalated);
+    assert_eq!(cls_legacy_retry.final_path, "fast");
+    assert_eq!(cls_legacy_retry.cache_state, "legacy_fallback");
+    assert!(!cls_legacy_retry.degraded);
+
+    // 5. Explicit refinement decline (escalate: false) is distinguished from timeout and failure.
     let tracker_decline = Arc::new(PlannerTracker::default());
     {
         let mut g1 = tracker_decline.begin_step(1);
@@ -1643,25 +2260,6 @@ async fn c5_refinement_timer_and_decline_vs_timeout_and_partial_exclusion() {
             r#"{"escalate":false,"topics":[],"comparison_groups":[]}"#,
         ));
     }
-    let dummy_ev = ApprovedEvidence {
-        versioned: Some(super::client::VersionedEvidence {
-            untrusted_data_notice: "",
-            game_id: "poe2".into(),
-            requested_version: Some("1.0.1.2.2".into()),
-            version: "1.0.1.2.2".into(),
-            version_match: super::client::VersionMatch::Exact,
-            version_notice: None,
-            build: String::new(),
-            snapshot_id: 12,
-            dlc_status: super::client::DlcStatus::Confirmed,
-            facts: Vec::new(),
-            notes: Vec::new(),
-            removal_notices: Vec::new(),
-            comparison_groups: Vec::new(),
-            incomplete: false,
-        }),
-        wiki_reference: None,
-    };
     let cls_decline = classify_observed_retrieval(
         &tracker_decline.snapshot(),
         std::slice::from_ref(&req_200),
@@ -1671,14 +2269,15 @@ async fn c5_refinement_timer_and_decline_vs_timeout_and_partial_exclusion() {
     );
     assert!(cls_decline.refinement_declined);
     assert!(!cls_decline.refinement_timed_out);
+    assert!(!cls_decline.refinement_failed);
     assert!(!cls_decline.degraded);
     assert_eq!(cls_decline.cache_state, "miss_200");
 
-    // 3. Partial (incomplete: true) H3 evidence is marked degraded and excluded from grounded.
+    // 6. Partial (incomplete: true) H3 evidence is marked degraded and excluded from grounded.
     let mut partial_ev = dummy_ev;
     partial_ev.versioned.as_mut().unwrap().incomplete = true;
     let req_partial = CapturedHostRequest {
-        id: 2,
+        id: 3,
         path: "/v1/discover".into(),
         body: json!({}),
         status: 200,
@@ -1695,6 +2294,172 @@ async fn c5_refinement_timer_and_decline_vs_timeout_and_partial_exclusion() {
     assert!(cls_partial.partial_evidence);
     assert!(cls_partial.degraded);
     assert_eq!(cls_partial.cache_state, "timeout_degraded");
+}
+
+#[tokio::test]
+async fn c5_rules_service_enforces_http_caps_and_legacy_inbound_bounds() {
+    let _guard = EVAL_CACHE_GUARD.lock().await;
+    clear_rule_cache();
+
+    let vocab_dir = tempfile::tempdir().unwrap();
+    write_paired_vocabulary(
+        vocab_dir.path(),
+        "1.0.1.2.2",
+        BTreeMap::from([(
+            "greater_essence_of_electricity",
+            vec!["Greater Essence of Electricity"],
+        )]),
+        Vec::new(),
+    );
+    let _vocab_guard = TestVocabRootGuard::install(vocab_dir.path().to_path_buf());
+
+    // 1. execute_batch enforces actual HTTP request caps (1 max for Fast and Contextual,
+    //    including ungrouped planned queries with groups: []) against a legacy 404 host.
+    let old_host = FixtureHost::spawn(FixtureHostConfig {
+        legacy_host: true,
+        ..FixtureHostConfig::default()
+    })
+    .await;
+
+    for (path, planned) in [
+        (ExecutionPath::Fast, None),
+        (
+            ExecutionPath::Contextual,
+            Some(super::planner::ValidatedPlan {
+                intent: "explain".into(),
+                missing: "none".into(),
+                terms: vec!["Greater Essence of Electricity".into()],
+                groups: Vec::new(),
+            }),
+        ),
+    ] {
+        clear_rule_cache();
+        old_host.take_captured();
+        let plan = RetrievalPlan {
+            campaign_id: format!("cap-{}", path.as_str()),
+            expected_snapshot_id: None,
+            planning_us: None,
+            planned,
+            poe2_mode: Some(PoE2RetrievalMode::Discovery),
+            game_id: Some("poe2".into()),
+            game_version: "1.0.1.2.2".into(),
+            active_dlcs: Vec::new(),
+            no_dlcs_confirmed: true,
+            player_text: "O que faz Greater Essence of Electricity?".into(),
+            settings: KnowledgeSettings {
+                enabled: true,
+                api_url: old_host.url.clone(),
+            },
+        };
+        let mut budget = TurnRulesBudget::new(path);
+        let mut trace = LookupTrace::new("cap_check");
+        let outcome =
+            rules_service::execute_batch(&mut budget, &plan, Some("tok"), "cap_check", &mut trace)
+                .await
+                .unwrap();
+        assert!(matches!(outcome, RetrievalOutcome::Fallback { .. }));
+        let reqs = old_host.take_captured();
+        assert_eq!(
+            reqs.len(),
+            1,
+            "must not exceed 1 wire HTTP request on {}",
+            path.as_str()
+        );
+        assert_eq!(reqs[0].path, "/v1/discover");
+        assert_eq!(budget.remaining_host_requests(), 0);
+    }
+
+    // 2. Six approved Atlas labels against a limit-ignoring legacy 404 host:
+    //    inbound filtering in client/discovery.rs MUST clamp to <= 5 items (MAX_EVIDENCE_ITEMS).
+    let six_atlas_labels = vec![
+        "Essence Dowsing: Body".into(),
+        "Essence Dowsing: Mind".into(),
+        "Essence Dowsing: Enhancement".into(),
+        "Essence Dowsing: Abrasion".into(),
+        "Essence Dowsing: Flames".into(),
+        "Essence Dowsing: Ice".into(),
+    ];
+    let mcp_plan = RetrievalPlan {
+        campaign_id: "mcp-six-atlas".into(),
+        expected_snapshot_id: None,
+        planning_us: None,
+        planned: None,
+        poe2_mode: Some(PoE2RetrievalMode::Discovery),
+        game_id: Some("poe2".into()),
+        game_version: "1.0.1.2.2".into(),
+        active_dlcs: Vec::new(),
+        no_dlcs_confirmed: true,
+        player_text: "Qual opção escolher?".into(),
+        settings: KnowledgeSettings {
+            enabled: true,
+            api_url: old_host.url.clone(),
+        },
+    };
+    clear_rule_cache();
+    old_host.take_captured();
+    let outcome = rules_service::search_for_mcp_with_token(
+        mcp_plan.clone(),
+        Some(six_atlas_labels.clone()),
+        Some("tok"),
+    )
+    .await;
+    let RetrievalOutcome::Attached {
+        evidence,
+        evidence_count,
+        ..
+    } = outcome
+    else {
+        panic!("expected clamped legacy fallback attachment: {outcome:?}");
+    };
+    assert_eq!(evidence_count as usize, super::client::MAX_EVIDENCE_ITEMS);
+    assert_eq!(
+        evidence.versioned.as_ref().unwrap().notes.len(),
+        super::client::MAX_EVIDENCE_ITEMS
+    );
+    let reqs = old_host.take_captured();
+    assert_eq!(reqs.len(), 2);
+    assert_eq!(reqs[1].path, "/v1/search");
+    assert_eq!(reqs[1].body["limit"], super::client::MAX_EVIDENCE_ITEMS);
+    assert_eq!(
+        reqs[1].body["context_bytes"],
+        super::client::MAX_EVIDENCE_BYTES
+    );
+
+    // 3. Same 6 approved Atlas labels with oversized bodies (> 6144 bytes) on limit-ignoring host:
+    //    inbound filtering MUST clamp total evidence bytes to <= MAX_EVIDENCE_BYTES (6144).
+    let oversized_legacy_host = FixtureHost::spawn(FixtureHostConfig {
+        legacy_host: true,
+        pad_note_body_bytes: 2_200,
+        ..FixtureHostConfig::default()
+    })
+    .await;
+    let mut padded_plan = mcp_plan;
+    padded_plan.settings.api_url = oversized_legacy_host.url.clone();
+    clear_rule_cache();
+    let padded_outcome =
+        rules_service::search_for_mcp_with_token(padded_plan, Some(six_atlas_labels), Some("tok"))
+            .await;
+    let RetrievalOutcome::Attached {
+        evidence,
+        evidence_count,
+        ..
+    } = padded_outcome
+    else {
+        panic!("expected byte-clamped legacy fallback attachment: {padded_outcome:?}");
+    };
+    assert!(
+        (evidence_count as usize) < super::client::MAX_EVIDENCE_ITEMS,
+        "byte cap must drop notes exceeding 6144 bytes"
+    );
+    let total_note_bytes: usize = evidence
+        .versioned
+        .as_ref()
+        .unwrap()
+        .notes
+        .iter()
+        .map(|n| n.body.len() + n.topic.len() + n.provenance_id.len())
+        .sum();
+    assert!(total_note_bytes <= super::client::MAX_EVIDENCE_BYTES);
 }
 
 #[tokio::test]
