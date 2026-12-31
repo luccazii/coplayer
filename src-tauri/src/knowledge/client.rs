@@ -61,7 +61,7 @@ struct WireReleaseSummary {
     previous_snapshot_id: Option<i64>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub(super) struct SearchRequest {
     #[serde(skip)]
     discover: bool,

@@ -219,7 +219,7 @@ pub(super) async fn prepare_enabled(
     }
 }
 
-pub(super) async fn orchestrate_retrieval<F, Fut>(
+pub(crate) async fn orchestrate_retrieval<F, Fut>(
     state: &ProviderState,
     epoch: u64,
     job: &mut AnalysisJob,

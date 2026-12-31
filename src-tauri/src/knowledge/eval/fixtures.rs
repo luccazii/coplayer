@@ -2,8 +2,11 @@
 use std::collections::BTreeMap;
 use std::io::Cursor;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicU64, Ordering},
+};
+use std::time::{Duration, Instant};
 
 use image::{ImageFormat, Rgb, RgbImage};
 use serde_json::{Value, json};
@@ -14,8 +17,12 @@ use tokio::task::JoinHandle;
 
 #[derive(Clone, Debug)]
 pub(super) struct CapturedHostRequest {
+    pub id: u64,
     pub path: String,
     pub body: Value,
+    pub status: u16,
+    pub incomplete: bool,
+    pub elapsed_ms: f64,
 }
 
 #[derive(Clone)]
@@ -56,8 +63,10 @@ impl FixtureHost {
         let addr = listener.local_addr().unwrap();
         let config = Arc::new(Mutex::new(initial));
         let captured = Arc::new(Mutex::new(Vec::new()));
+        let next_id = Arc::new(AtomicU64::new(1));
         let cfg_clone = Arc::clone(&config);
         let cap_clone = Arc::clone(&captured);
+        let id_clone = Arc::clone(&next_id);
 
         let handle = tokio::spawn(async move {
             loop {
@@ -66,8 +75,9 @@ impl FixtureHost {
                 };
                 let cfg = Arc::clone(&cfg_clone);
                 let cap = Arc::clone(&cap_clone);
+                let req_id = id_clone.fetch_add(1, Ordering::Relaxed);
                 tokio::spawn(async move {
-                    handle_connection(&mut stream, &cfg, &cap).await;
+                    handle_connection(&mut stream, req_id, &cfg, &cap).await;
                 });
             }
         });
@@ -300,15 +310,21 @@ fn find_rule(term: &str) -> Option<&'static RuleFixture> {
 
 async fn handle_connection(
     stream: &mut tokio::net::TcpStream,
+    req_id: u64,
     config: &Arc<Mutex<FixtureHostConfig>>,
     captured: &Arc<Mutex<Vec<CapturedHostRequest>>>,
 ) {
+    let started = Instant::now();
     let Some((path, body)) = read_http_json(stream).await else {
         return;
     };
     captured.lock().unwrap().push(CapturedHostRequest {
+        id: req_id,
         path: path.clone(),
         body: body.clone(),
+        status: 0,
+        incomplete: false,
+        elapsed_ms: 0.0,
     });
 
     let cfg = config.lock().unwrap().clone();
@@ -322,6 +338,15 @@ async fn handle_connection(
         "/v1/search" => build_search_response(&body, &cfg),
         _ => ("404 Not Found", None),
     };
+    let status_code = status
+        .split_whitespace()
+        .next()
+        .and_then(|s| s.parse::<u16>().ok())
+        .unwrap_or(500);
+    let incomplete = response_body
+        .as_ref()
+        .and_then(|val| val.get("incomplete").and_then(Value::as_bool))
+        .unwrap_or(false);
 
     let bytes = response_body
         .map(|val| serde_json::to_vec(&val).unwrap())
@@ -330,8 +355,21 @@ async fn handle_connection(
         "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         bytes.len()
     );
-    let _ = stream.write_all(header.as_bytes()).await;
-    let _ = stream.write_all(&bytes).await;
+    let wrote =
+        stream.write_all(header.as_bytes()).await.is_ok() && stream.write_all(&bytes).await.is_ok();
+
+    let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+    if wrote
+        && let Some(slot) = captured
+            .lock()
+            .unwrap()
+            .iter_mut()
+            .find(|entry| entry.id == req_id)
+    {
+        slot.status = status_code;
+        slot.incomplete = incomplete;
+        slot.elapsed_ms = elapsed_ms;
+    }
 }
 
 async fn read_http_json(stream: &mut tokio::net::TcpStream) -> Option<(String, Value)> {

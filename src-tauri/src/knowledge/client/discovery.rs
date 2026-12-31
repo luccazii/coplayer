@@ -279,15 +279,23 @@ async fn request(
             .into());
         }
         StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED
-            if search.comparison_groups.is_none() =>
+            if search
+                .comparison_groups
+                .as_deref()
+                .is_none_or(<[Vec<usize>]>::is_empty) =>
         {
             trace.cache = "legacy";
+            let mut legacy_search = search.clone();
+            legacy_search.comparison_groups = None;
+            legacy_search.limit = legacy_search.limit.min(super::MAX_EVIDENCE_ITEMS as i64);
+            legacy_search.context_bytes =
+                legacy_search.context_bytes.min(super::MAX_EVIDENCE_BYTES);
             let wire = search_wire(
                 host.client,
                 host.api_url,
                 host.token,
                 host.source,
-                search,
+                &legacy_search,
                 &mut trace.primary,
             )
             .await?;
@@ -296,8 +304,8 @@ async fn request(
         StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => {
             trace.primary.status = LookupStatus::Unavailable;
             return Err(crate::i18n::pick(
-                "Knowledge host does not support contextual discovery; disable the pilot flag or update the host.",
-                "O host da base não suporta descoberta contextual; desative a flag do piloto ou atualize o host.",
+                "Knowledge host does not support grouped contextual discovery; disable COPLAYER_POE2_PLANNER or restart with COPLAYER_POE2_RETRIEVAL_MODE=legacy.",
+                "O host da base não suporta descoberta contextual agrupada; desative COPLAYER_POE2_PLANNER ou reinicie com COPLAYER_POE2_RETRIEVAL_MODE=legacy.",
             )
             .into());
         }

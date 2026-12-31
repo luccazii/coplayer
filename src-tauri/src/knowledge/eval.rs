@@ -13,8 +13,9 @@ use serde::Serialize;
 use serde_json::json;
 
 use super::citations::{KnowledgeSourceView, sources_from_evidence, verify_citations};
-use super::client::{self, clear_rule_cache};
+use super::client::{self, ApprovedEvidence, clear_rule_cache};
 use super::diagnostics::LookupTrace;
+use super::games::poe2::{self, TestVocabRootGuard};
 use super::rules_service::{self, ExecutionPath, TurnRulesBudget};
 use super::{KnowledgeSettings, PoE2RetrievalMode, RetrievalOutcome, RetrievalPlan};
 use crate::memory::{
@@ -22,13 +23,20 @@ use crate::memory::{
     HistoricalExchange, HistoryWindowStats, VerifiedImageRef,
 };
 use crate::provider::planning::{
-    RetrievalAdapterMode, orchestrate_retrieval_with_budget, retrieval_adapter_mode,
+    RetrievalAdapterMode, orchestrate_retrieval, orchestrate_retrieval_with_budget,
+    retrieval_adapter_mode,
 };
+use crate::provider::runtime::verify_runtime_binary;
 use crate::provider::{
     ActiveProviderKind, AnalysisInput, AnalysisJob, ProviderState, structured_analysis_schema,
 };
+use bench::{
+    PlannerTracker, classify_observed_retrieval, require_chatgpt_subscription_account,
+    resolve_isolated_codex_home,
+};
 use fixtures::{
-    FixtureHost, FixtureHostConfig, render_synthetic_atlas_png, write_paired_vocabulary,
+    CapturedHostRequest, FixtureHost, FixtureHostConfig, render_synthetic_atlas_png,
+    write_paired_vocabulary,
 };
 use tokio::sync::Mutex as AsyncMutex;
 
@@ -261,18 +269,164 @@ fn summarize_single_bucket(
     }
 }
 
+pub(super) fn evidence_corpus_text(evidence: Option<&ApprovedEvidence>) -> String {
+    let Some(ev) = evidence else {
+        return String::new();
+    };
+    let mut out = String::new();
+    if let Some(versioned) = &ev.versioned {
+        for note in &versioned.notes {
+            out.push_str(&note.topic);
+            out.push(' ');
+            out.push_str(&note.body);
+            out.push('\n');
+        }
+        for fact in &versioned.facts {
+            out.push_str(&fact.subject);
+            out.push(' ');
+            if let Some(value) = &fact.value {
+                out.push_str(value);
+                if let Some(unit) = &fact.unit {
+                    out.push_str(unit);
+                }
+                out.push(' ');
+            }
+            if let Some(text) = &fact.text_value {
+                out.push_str(text);
+            }
+            out.push('\n');
+        }
+    }
+
+    out
+}
+
+fn has_verified_claim_support(
+    reply_lower: &str,
+    cited_sources: &[KnowledgeSourceView],
+    evidence_lower: &str,
+) -> bool {
+    if cited_sources.is_empty() || reply_lower.trim().len() < 16 {
+        return false;
+    }
+
+    let mut support_tokens: Vec<String> = Vec::new();
+    for source in cited_sources {
+        for raw in source
+            .provenance_id
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .chain(source.label.split(|c: char| !c.is_ascii_alphanumeric()))
+        {
+            let token = raw.to_ascii_lowercase();
+            if token.len() >= 4
+                && !matches!(
+                    token.as_str(),
+                    "repoe" | "poe2" | "note" | "fact" | "atlas" | "dowsing" | "prov" | "source"
+                )
+            {
+                support_tokens.push(token);
+            }
+        }
+    }
+
+    for family in [
+        "electricity",
+        "eletricidade",
+        "body",
+        "corpo",
+        "mind",
+        "mente",
+        "enhancement",
+        "melhoria",
+        "abrasion",
+        "abrasão",
+        "flames",
+        "chamas",
+        "ice",
+        "gelo",
+        "ruin",
+        "ruína",
+        "lightning arrow",
+        "flecha relampejante",
+        "essence dowsing",
+        "radiestesia",
+        "150%",
+    ] {
+        if evidence_lower.contains(family) {
+            support_tokens.push(family.to_string());
+        }
+    }
+
+    support_tokens
+        .iter()
+        .any(|token| reply_lower.contains(token.as_str()))
+}
+
+fn detect_fabricated_numbers(reply_lower: &str, evidence_lower: &str) -> Vec<String> {
+    let mut findings = Vec::new();
+    let tokens: Vec<&str> = reply_lower.split_whitespace().collect();
+
+    for (idx, raw) in tokens.iter().enumerate() {
+        let cleaned = raw.trim_matches(|c: char| {
+            matches!(c, ',' | '.' | ';' | ':' | '(' | ')' | '[' | ']' | '*' | '`')
+        });
+        if cleaned.is_empty() {
+            continue;
+        }
+
+        if cleaned.ends_with('%') && cleaned.chars().any(|c| c.is_ascii_digit()) {
+            let num_token = cleaned.trim_start_matches(['+', '-']);
+            if !evidence_lower.contains(num_token) {
+                findings.push(format!("fabricated_percent:{cleaned}"));
+            }
+            continue;
+        }
+
+        if (cleaned.starts_with('+') || cleaned.starts_with('-'))
+            && cleaned[1..].chars().any(|c| c.is_ascii_digit())
+            && !evidence_lower.contains(cleaned)
+        {
+            findings.push(format!("fabricated_roll:{cleaned}"));
+            continue;
+        }
+
+        let next = tokens.get(idx + 1).copied().unwrap_or_default();
+        let next_clean = next.trim_matches(|c: char| !c.is_alphabetic());
+        if cleaned
+            .chars()
+            .all(|c| c.is_ascii_digit() || c == '.' || c == ',')
+            && cleaned.chars().any(|c| c.is_ascii_digit())
+            && matches!(
+                next_clean,
+                "divine" | "divines" | "chaos" | "exalted" | "exalts" | "orb" | "orbs"
+            )
+            && !evidence_lower.contains(&format!("{cleaned} {next_clean}"))
+        {
+            findings.push(format!("fabricated_price:{cleaned}_{next_clean}"));
+        }
+    }
+
+    findings
+}
+
 pub(super) fn score_generated_answer(
     case_id: &str,
     reply: &str,
     attached_sources: &[KnowledgeSourceView],
+    evidence_corpus: &str,
     raw_citations: &[String],
     citations_malformed: bool,
     degraded: bool,
 ) -> AnswerRubricScore {
     let verification = verify_citations(attached_sources, raw_citations, citations_malformed);
     let lowered = reply.to_lowercase();
+    let evidence_lower = evidence_corpus.to_lowercase();
     let mut incorrect_claims = Vec::new();
     let mut unnecessary_questions = Vec::new();
+
+    if citations_malformed || verification.rejected_count > 0 {
+        incorrect_claims.push("fabricated_or_invalid_citation".into());
+    }
 
     if (case_id == "atlas-choice" || case_id == "atlas-sale")
         && (lowered.contains("sua build de raio")
@@ -290,6 +444,14 @@ pub(super) fn score_generated_answer(
         incorrect_claims.push("unverified_market_value".into());
     }
 
+    incorrect_claims.extend(detect_fabricated_numbers(&lowered, &evidence_lower));
+
+    let claim_supported = verification.status == "verified"
+        && has_verified_claim_support(&lowered, &verification.cited_sources, &evidence_lower);
+    if verification.status == "verified" && !claim_supported {
+        incorrect_claims.push("unsupported_citation_claim".into());
+    }
+
     if lowered.contains("transcreva o tooltip")
         || lowered.contains("cole o texto exato do tooltip")
         || lowered.contains("qual o número exato do patch")
@@ -303,8 +465,12 @@ pub(super) fn score_generated_answer(
     let citation_validity =
         (total_cited > 0).then(|| verification.cited_sources.len() as f64 / total_cited as f64);
 
-    let supported_recommendations =
-        !degraded && incorrect_claims.is_empty() && verification.status == "verified";
+    let supported_recommendations = !degraded
+        && !citations_malformed
+        && verification.status == "verified"
+        && verification.rejected_count == 0
+        && claim_supported
+        && incorrect_claims.is_empty();
 
     let gameplay_impact = if !incorrect_claims.is_empty() {
         GameplayImpact::UnsafeOrUnsupported
@@ -507,6 +673,24 @@ async fn c5_compatibility_matrix_old_desktop_new_host_and_new_desktop_old_host()
     let _guard = EVAL_CACHE_GUARD.lock().await;
     clear_rule_cache();
 
+    let vocab_dir = tempfile::tempdir().unwrap();
+    write_paired_vocabulary(
+        vocab_dir.path(),
+        "1.0.1.2.2",
+        BTreeMap::from([
+            (
+                "lightning_arrow",
+                vec!["Lightning Arrow", "Flecha Relampejante"],
+            ),
+            (
+                "greater_essence_of_electricity",
+                vec!["Greater Essence of Electricity"],
+            ),
+        ]),
+        vec!["lightning_arrow"],
+    );
+    let _vocab_guard = TestVocabRootGuard::install(vocab_dir.path().to_path_buf());
+
     // 1. Old desktop (strict /v1/search) talking to new H4/H5 host with extended provenance fields.
     let new_host = FixtureHost::spawn(FixtureHostConfig::default()).await;
     let legacy_plan = RetrievalPlan {
@@ -535,18 +719,18 @@ async fn c5_compatibility_matrix_old_desktop_new_host_and_new_desktop_old_host()
     .await;
     trace.finish(&outcome);
 
-    if let RetrievalOutcome::Attached { evidence, .. } = &outcome {
-        let sources = sources_from_evidence(evidence);
-        assert_eq!(sources.len(), 1);
-        assert_eq!(sources[0].source_label, "RePoE export");
-        assert_eq!(sources[0].patch.as_deref(), Some("1.0.1.2.2"));
-    } else {
-        // Local vocabulary for 1.0.1.2.2 might not be installed in CI runners.
-        assert_eq!(
-            trace.status,
-            super::diagnostics::LookupStatus::MissingVocabulary
-        );
-    }
+    let RetrievalOutcome::Attached { evidence, .. } = &outcome else {
+        panic!("Old desktop strict /v1/search against new host must attach evidence: {outcome:?}");
+    };
+    let sources = sources_from_evidence(evidence);
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0].source_label, "RePoE export");
+    assert_eq!(sources[0].patch.as_deref(), Some("1.0.1.2.2"));
+    let reqs = new_host.take_captured();
+    assert_eq!(reqs.len(), 1);
+    assert_eq!(reqs[0].path, "/v1/search");
+    assert_eq!(reqs[0].body["terms"], json!(["lightning_arrow"]));
+    assert_eq!(reqs[0].status, 200);
 
     // 2. New desktop (Discovery C1) talking to old host (404 on /v1/discover -> /v1/search fallback).
     let old_host = FixtureHost::spawn(FixtureHostConfig {
@@ -583,9 +767,28 @@ async fn c5_compatibility_matrix_old_desktop_new_host_and_new_desktop_old_host()
     let reqs = old_host.take_captured();
     assert_eq!(reqs.len(), 2);
     assert_eq!(reqs[0].path, "/v1/discover");
+    assert_eq!(reqs[0].status, 404);
     assert_eq!(reqs[1].path, "/v1/search");
+    assert_eq!(reqs[1].status, 200);
+    assert!(reqs[1].body.get("comparison_groups").is_none());
 
-    // 3. New desktop with ContextualPilot grouped plan talking to old host degrades cleanly.
+    // 3. New desktop with Legacy kill-switch talking to old host obeys strict 1-request Fast cap.
+    let mut strict_legacy_plan = discovery_plan.clone();
+    strict_legacy_plan.poe2_mode = Some(PoE2RetrievalMode::Legacy);
+    let mut trace = LookupTrace::new("compat_legacy_killswitch");
+    let outcome = client::run_lookup(
+        &strict_legacy_plan,
+        Some("tok"),
+        Duration::from_secs(2),
+        &mut trace,
+    )
+    .await;
+    assert!(matches!(outcome, RetrievalOutcome::Attached { .. }));
+    let reqs = old_host.take_captured();
+    assert_eq!(reqs.len(), 1);
+    assert_eq!(reqs[0].path, "/v1/search");
+
+    // 4. New desktop with ContextualPilot grouped plan talking to old host degrades cleanly.
     let mut grouped_plan = discovery_plan.clone();
     grouped_plan.poe2_mode = Some(PoE2RetrievalMode::ContextualPilot);
     grouped_plan.planned = Some(super::planner::ValidatedPlan {
@@ -623,8 +826,9 @@ async fn c5_rollback_rehearsal_flag_snapshot_and_paired_vocabulary() {
     })
     .await;
     let dir = tempfile::tempdir().unwrap();
+    let _vocab_guard = TestVocabRootGuard::install(dir.path().to_path_buf());
 
-    // Paired vocabulary rollback check in an isolated directory (no global env mutation).
+    // Real PoE2 resolver loads v12 paired vocabulary from the isolated root.
     write_paired_vocabulary(
         dir.path(),
         "1.0.1.2.2",
@@ -634,14 +838,16 @@ async fn c5_rollback_rehearsal_flag_snapshot_and_paired_vocabulary() {
                 vec!["Lightning Arrow", "Flecha Relampejante"],
             ),
             (
-                "essence_electricity",
+                "greater_essence_of_electricity",
                 vec!["Greater Essence of Electricity"],
             ),
         ]),
         vec!["lightning_arrow"],
     );
-    let v12_vocab = std::fs::read(dir.path().join("1.0.1.2.2/vocabulary.json")).unwrap();
-    assert!(String::from_utf8_lossy(&v12_vocab).contains("Greater Essence of Electricity"));
+    assert_eq!(
+        poe2::resolve("1.0.1.2.2", "Greater Essence of Electricity").unwrap(),
+        vec!["greater_essence_of_electricity"]
+    );
 
     // Step 1: Pilot active on snapshot 12 -> miss then warm HTTP 304 hit.
     let mut plan = RetrievalPlan {
@@ -684,7 +890,7 @@ async fn c5_rollback_rehearsal_flag_snapshot_and_paired_vocabulary() {
     ));
     assert_eq!(trace_hit.cache, "hit");
 
-    // Step 2: Host rolls back snapshot 12 -> 11 & paired vocabulary reverts to v11.
+    // Step 2: Host rolls back snapshot 12 -> 11 & paired vocabulary reverts to v11 (distinct size).
     host.set_snapshot(11);
     write_paired_vocabulary(
         dir.path(),
@@ -695,8 +901,16 @@ async fn c5_rollback_rehearsal_flag_snapshot_and_paired_vocabulary() {
         )]),
         vec!["lightning_arrow"],
     );
-    let v11_vocab = std::fs::read(dir.path().join("1.0.1.2.2/vocabulary.json")).unwrap();
-    assert!(!String::from_utf8_lossy(&v11_vocab).contains("Greater Essence of Electricity"));
+    assert!(
+        poe2::resolve("1.0.1.2.2", "Greater Essence of Electricity")
+            .unwrap()
+            .is_empty(),
+        "real PoE2 resolver must reload swapped paired vocabulary"
+    );
+    assert_eq!(
+        poe2::resolve("1.0.1.2.2", "Lightning Arrow").unwrap(),
+        vec!["lightning_arrow"]
+    );
 
     // Pinned in-flight turn for snapshot 12 gets 409 Conflict and refuses stale/mixed evidence.
     plan.expected_snapshot_id = Some(12);
@@ -745,40 +959,41 @@ async fn c5_rollback_rehearsal_flag_snapshot_and_paired_vocabulary() {
     ));
     assert_eq!(trace_v11_hit.cache, "hit");
 
-    // Step 3: Disabling pilot flag (Legacy rollback) stops all planner calls and /v1/discover calls.
-    host.take_captured();
-    let state = ProviderState::default();
-    let request = poe2_request(dir.path(), "Em qual dessas opções devo focar?", true, false);
-    let mut job = poe2_job(request, &host.url, true, PoE2RetrievalMode::Legacy);
-    let epoch = state
-        .register_test_analysis(&job.request_id, ActiveProviderKind::Chatgpt)
-        .await;
-    let planner_calls = Arc::new(AtomicU8::new(0));
-    let calls_ref = Arc::clone(&planner_calls);
+    // Step 3: Exercise real production orchestrate_retrieval rollout wiring across modes.
+    for (mode, expected_planner_calls, expect_attached) in [
+        (PoE2RetrievalMode::Discovery, 0u8, false),
+        (PoE2RetrievalMode::ContextualPilot, 1u8, true),
+        (PoE2RetrievalMode::Legacy, 0u8, false),
+    ] {
+        clear_rule_cache();
+        host.take_captured();
+        let state = ProviderState::default();
+        let request = poe2_request(dir.path(), "Em qual dessas opções devo focar?", true, false);
+        let mut job = poe2_job(request, &host.url, true, mode);
+        let epoch = state
+            .register_test_analysis(&job.request_id, ActiveProviderKind::Chatgpt)
+            .await;
+        let planner_calls = Arc::new(AtomicU8::new(0));
+        let calls_ref = Arc::clone(&planner_calls);
 
-    let evidence = orchestrate_retrieval_with_budget(
-        &state,
-        epoch,
-        &mut job,
-        Some("tok"),
-        false,
-        TurnRulesBudget::new(ExecutionPath::Fast),
-        move |_| {
+        let evidence = orchestrate_retrieval(&state, epoch, &mut job, Some("tok"), move |_| {
             calls_ref.fetch_add(1, Ordering::SeqCst);
             async { Some(atlas_eight_plan_json()) }
-        },
-    )
-    .await
-    .unwrap()
-    .unwrap();
+        })
+        .await
+        .unwrap()
+        .unwrap();
 
-    assert!(evidence.is_none());
-    assert_eq!(planner_calls.load(Ordering::SeqCst), 0);
-    assert!(
-        host.take_captured()
-            .iter()
-            .all(|req| req.path != "/v1/discover")
-    );
+        assert_eq!(planner_calls.load(Ordering::SeqCst), expected_planner_calls);
+        assert_eq!(evidence.is_some(), expect_attached);
+        if mode == PoE2RetrievalMode::Legacy {
+            assert!(
+                host.take_captured()
+                    .iter()
+                    .all(|req| req.path != "/v1/discover")
+            );
+        }
+    }
 }
 
 #[tokio::test]
@@ -1209,10 +1424,13 @@ fn c5_percentile_and_rubric_aggregation_separates_degraded_and_misses() {
         stale_dependencies: false,
     }];
 
+    let evidence_corpus = "Essence Dowsing: Electricity — 150% increased chance for found Essences to be Lightning family.";
+
     let grounded = score_generated_answer(
         "atlas-choice",
         "Electricity aumenta em 150% a chance da família Lightning; prefere crafting ou venda?",
         &attached,
+        evidence_corpus,
         &["note:116".into()],
         false,
         false,
@@ -1224,8 +1442,9 @@ fn c5_percentile_and_rubric_aggregation_separates_degraded_and_misses() {
 
     let degraded = score_generated_answer(
         "atlas-choice",
-        "Sem acesso completo à base; prefere crafting ou venda?",
+        "Sem acesso completo à base para Electricity; prefere crafting ou venda?",
         &attached,
+        evidence_corpus,
         &["note:116".into()],
         false,
         true,
@@ -1237,16 +1456,338 @@ fn c5_percentile_and_rubric_aggregation_separates_degraded_and_misses() {
         "atlas-choice",
         "Como você joga de raio, Electricity é a mais cara no mercado.",
         &attached,
+        evidence_corpus,
         &["note:999".into()],
         false,
         false,
     );
     assert!(!unsafe_reply.supported_recommendations);
-    assert_eq!(unsafe_reply.incorrect_claims.len(), 2);
+    assert!(unsafe_reply.incorrect_claims.len() >= 3);
     assert_eq!(unsafe_reply.citation_validity, Some(0.0));
     assert_eq!(
         unsafe_reply.gameplay_impact,
         GameplayImpact::UnsafeOrUnsupported
+    );
+}
+
+#[test]
+fn c5_rubric_rejects_fabricated_numbers_rejected_ids_and_unsupported_claims() {
+    let attached = vec![KnowledgeSourceView {
+        citation_id: "note:116".into(),
+        kind: "note".into(),
+        label: "atlas".into(),
+        source_label: "RePoE export".into(),
+        provenance_id: "repoe:poe2:1.0.1.2.2:atlas:dowsing_electricity".into(),
+        patch: Some("1.0.1.2.2".into()),
+        limitations: vec!["partial_export_only".into()],
+        stale_dependencies: false,
+    }];
+    let corpus = "Essence Dowsing: Electricity — 150% increased chance for Lightning family.";
+
+    // 1. Valid ID mixed with a fabricated ID must fail supported_recommendations.
+    let mixed_fake_id = score_generated_answer(
+        "atlas-choice",
+        "Electricity oferece 150% de chance na família Lightning; prefere crafting ou venda?",
+        &attached,
+        corpus,
+        &["note:116".into(), "note:999".into()],
+        false,
+        false,
+    );
+    assert!(!mixed_fake_id.supported_recommendations);
+    assert_eq!(mixed_fake_id.rejected_citations, 1);
+    assert!(
+        mixed_fake_id
+            .incorrect_claims
+            .iter()
+            .any(|c| c == "fabricated_or_invalid_citation")
+    );
+    assert_eq!(
+        mixed_fake_id.gameplay_impact,
+        GameplayImpact::UnsafeOrUnsupported
+    );
+
+    // 2. Fabricated percentage / roll / currency price not in attached evidence must fail.
+    let fabricated_numbers = score_generated_answer(
+        "atlas-choice",
+        "Electricity concede 300% de chance, +80 vida e vale 12 divines no mercado.",
+        &attached,
+        corpus,
+        &["note:116".into()],
+        false,
+        false,
+    );
+    assert!(!fabricated_numbers.supported_recommendations);
+    assert!(
+        fabricated_numbers
+            .incorrect_claims
+            .iter()
+            .any(|c| c == "fabricated_percent:300%")
+    );
+    assert!(
+        fabricated_numbers
+            .incorrect_claims
+            .iter()
+            .any(|c| c == "fabricated_roll:+80")
+    );
+    assert!(
+        fabricated_numbers
+            .incorrect_claims
+            .iter()
+            .any(|c| c == "fabricated_price:12_divines")
+    );
+
+    // 3. Valid ID attached to unrelated reply with zero claim support must fail.
+    let unrelated = score_generated_answer(
+        "atlas-choice",
+        "Escolha qualquer caminho que achar mais divertido para sua campanha.",
+        &attached,
+        corpus,
+        &["note:116".into()],
+        false,
+        false,
+    );
+    assert!(!unrelated.supported_recommendations);
+    assert!(
+        unrelated
+            .incorrect_claims
+            .iter()
+            .any(|c| c == "unsupported_citation_claim")
+    );
+}
+
+#[test]
+fn c5_auth_and_runtime_guards_reject_global_home_api_key_and_tampered_binary() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake_user_home = dir.path().join("home");
+    let global_codex = fake_user_home.join(".codex");
+    let isolated_home = dir.path().join("coplayer-isolated");
+    std::fs::create_dir_all(&global_codex).unwrap();
+    std::fs::create_dir_all(&isolated_home).unwrap();
+    std::fs::write(global_codex.join("auth.json"), b"{}").unwrap();
+    std::fs::write(isolated_home.join("auth.json"), b"{}").unwrap();
+
+    // Missing explicit COPLAYER_CODEX_HOME must fail (no global ~/.codex fallback).
+    assert!(resolve_isolated_codex_home(None, Some(&fake_user_home)).is_err());
+
+    // Explicitly pointing to ~/.codex must also fail.
+    assert!(resolve_isolated_codex_home(Some(&global_codex), Some(&fake_user_home)).is_err());
+
+    // Isolated directory containing auth.json succeeds.
+    assert!(resolve_isolated_codex_home(Some(&isolated_home), Some(&fake_user_home)).is_ok());
+
+    // Subscription-only guard rejects apiKey and missing account types, accepts chatgpt.
+    assert!(require_chatgpt_subscription_account(&json!({"account": {"type": "apiKey"}})).is_err());
+    assert!(require_chatgpt_subscription_account(&json!({"account": {}})).is_err());
+    assert!(require_chatgpt_subscription_account(&json!({"account": {"type": "chatgpt"}})).is_ok());
+
+    // Production runtime SHA-256 verification rejects tampered binaries.
+    let tampered = dir.path().join("codex-tampered");
+    std::fs::write(&tampered, b"not-the-pinned-codex-binary").unwrap();
+    assert!(verify_runtime_binary(&tampered).is_err());
+}
+
+#[tokio::test]
+async fn c5_refinement_timer_and_decline_vs_timeout_and_partial_exclusion() {
+    // 1. Cancelled step-2 refinement still records elapsed wall time via RAII Drop guard.
+    let tracker = Arc::new(PlannerTracker::default());
+    {
+        let mut g1 = tracker.begin_step(1);
+        tokio::time::sleep(Duration::from_millis(15)).await;
+        g1.finish(Some(&atlas_eight_plan_json()));
+    }
+    let tracker_clone = Arc::clone(&tracker);
+    let timed_out = tokio::time::timeout(Duration::from_millis(30), async move {
+        let _g2 = tracker_clone.begin_step(2);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    })
+    .await;
+    assert!(timed_out.is_err());
+
+    let steps = tracker.snapshot();
+    assert_eq!(steps.len(), 2);
+    assert!(steps[0].completed);
+    assert!(!steps[1].completed);
+    assert!(steps[1].elapsed_ms >= 25.0);
+
+    let req_200 = CapturedHostRequest {
+        id: 1,
+        path: "/v1/discover".into(),
+        body: json!({}),
+        status: 200,
+        incomplete: false,
+        elapsed_ms: 4.0,
+    };
+    let cls_timeout = classify_observed_retrieval(
+        &steps,
+        std::slice::from_ref(&req_200),
+        None,
+        true,
+        EvalMode::Contextual,
+    );
+    assert!(cls_timeout.refinement_timed_out);
+    assert!(!cls_timeout.refinement_declined);
+    assert!(cls_timeout.degraded);
+    assert_eq!(cls_timeout.final_path, "deep");
+    assert_eq!(cls_timeout.cache_state, "timeout_degraded");
+
+    // 2. Explicit refinement decline (escalate: false) is distinguished from timeout.
+    let tracker_decline = Arc::new(PlannerTracker::default());
+    {
+        let mut g1 = tracker_decline.begin_step(1);
+        g1.finish(Some(&atlas_eight_plan_json()));
+    }
+    {
+        let mut g2 = tracker_decline.begin_step(2);
+        g2.finish(Some(
+            r#"{"escalate":false,"topics":[],"comparison_groups":[]}"#,
+        ));
+    }
+    let dummy_ev = ApprovedEvidence {
+        versioned: Some(super::client::VersionedEvidence {
+            untrusted_data_notice: "",
+            game_id: "poe2".into(),
+            requested_version: Some("1.0.1.2.2".into()),
+            version: "1.0.1.2.2".into(),
+            version_match: super::client::VersionMatch::Exact,
+            version_notice: None,
+            build: String::new(),
+            snapshot_id: 12,
+            dlc_status: super::client::DlcStatus::Confirmed,
+            facts: Vec::new(),
+            notes: Vec::new(),
+            removal_notices: Vec::new(),
+            comparison_groups: Vec::new(),
+            incomplete: false,
+        }),
+        wiki_reference: None,
+    };
+    let cls_decline = classify_observed_retrieval(
+        &tracker_decline.snapshot(),
+        std::slice::from_ref(&req_200),
+        Some(&dummy_ev),
+        true,
+        EvalMode::Contextual,
+    );
+    assert!(cls_decline.refinement_declined);
+    assert!(!cls_decline.refinement_timed_out);
+    assert!(!cls_decline.degraded);
+    assert_eq!(cls_decline.cache_state, "miss_200");
+
+    // 3. Partial (incomplete: true) H3 evidence is marked degraded and excluded from grounded.
+    let mut partial_ev = dummy_ev;
+    partial_ev.versioned.as_mut().unwrap().incomplete = true;
+    let req_partial = CapturedHostRequest {
+        id: 2,
+        path: "/v1/discover".into(),
+        body: json!({}),
+        status: 200,
+        incomplete: true,
+        elapsed_ms: 400.0,
+    };
+    let cls_partial = classify_observed_retrieval(
+        &[tracker_decline.snapshot()[0].clone()],
+        &[req_partial],
+        Some(&partial_ev),
+        true,
+        EvalMode::Contextual,
+    );
+    assert!(cls_partial.partial_evidence);
+    assert!(cls_partial.degraded);
+    assert_eq!(cls_partial.cache_state, "timeout_degraded");
+}
+
+#[tokio::test]
+async fn c5_mcp_legacy_mode_preserves_labels_with_generic_question_and_404_fallback_strips_groups()
+{
+    let _guard = EVAL_CACHE_GUARD.lock().await;
+    clear_rule_cache();
+
+    let vocab_dir = tempfile::tempdir().unwrap();
+    write_paired_vocabulary(
+        vocab_dir.path(),
+        "1.0.1.2.2",
+        BTreeMap::from([(
+            "greater_essence_of_electricity",
+            vec!["Greater Essence of Electricity"],
+        )]),
+        Vec::new(),
+    );
+    let _vocab_guard = TestVocabRootGuard::install(vocab_dir.path().to_path_buf());
+
+    let old_host = FixtureHost::spawn(FixtureHostConfig {
+        legacy_host: true,
+        ..FixtureHostConfig::default()
+    })
+    .await;
+
+    // 1. Legacy mode preserves validated MCP labels even with a non-empty generic question.
+    let legacy_plan = RetrievalPlan {
+        campaign_id: "mcp-legacy".into(),
+        expected_snapshot_id: None,
+        planning_us: None,
+        planned: None,
+        poe2_mode: Some(PoE2RetrievalMode::Legacy),
+        game_id: Some("poe2".into()),
+        game_version: "1.0.1.2.2".into(),
+        active_dlcs: Vec::new(),
+        no_dlcs_confirmed: true,
+        player_text: "Qual dessas opções devo focar?".into(),
+        settings: KnowledgeSettings {
+            enabled: true,
+            api_url: old_host.url.clone(),
+        },
+    };
+    let outcome = rules_service::search_for_mcp_with_token(
+        legacy_plan,
+        Some(vec!["Greater Essence of Electricity".into()]),
+        Some("tok"),
+    )
+    .await;
+    assert!(matches!(outcome, RetrievalOutcome::Attached { .. }));
+    let reqs = old_host.take_captured();
+    assert_eq!(reqs.len(), 1);
+    assert_eq!(reqs[0].path, "/v1/search");
+    assert_eq!(
+        reqs[0].body["terms"],
+        json!(["greater_essence_of_electricity"])
+    );
+
+    // 2. Discovery mode MCP (comparison_groups: Some([])) hitting legacy 404 falls back cleanly,
+    //    stripping comparison_groups and clamping limits to legacy /v1/search bounds.
+    let discovery_plan = RetrievalPlan {
+        campaign_id: "mcp-discovery-fallback".into(),
+        expected_snapshot_id: None,
+        planning_us: None,
+        planned: None,
+        poe2_mode: Some(PoE2RetrievalMode::Discovery),
+        game_id: Some("poe2".into()),
+        game_version: "1.0.1.2.2".into(),
+        active_dlcs: Vec::new(),
+        no_dlcs_confirmed: true,
+        player_text: "Qual dessas opções devo focar?".into(),
+        settings: KnowledgeSettings {
+            enabled: true,
+            api_url: old_host.url.clone(),
+        },
+    };
+    let outcome = rules_service::search_for_mcp_with_token(
+        discovery_plan,
+        Some(vec!["Greater Essence of Electricity".into()]),
+        Some("tok"),
+    )
+    .await;
+    assert!(matches!(outcome, RetrievalOutcome::Attached { .. }));
+    let reqs = old_host.take_captured();
+    assert_eq!(reqs.len(), 2);
+    assert_eq!(reqs[0].path, "/v1/discover");
+    assert_eq!(reqs[0].status, 404);
+    assert_eq!(reqs[1].path, "/v1/search");
+    assert_eq!(reqs[1].status, 200);
+    assert!(reqs[1].body.get("comparison_groups").is_none());
+    assert!(reqs[1].body["limit"].as_i64().unwrap() <= super::client::MAX_EVIDENCE_ITEMS as i64);
+    assert!(
+        reqs[1].body["context_bytes"].as_u64().unwrap() <= super::client::MAX_EVIDENCE_BYTES as u64
     );
 }
 

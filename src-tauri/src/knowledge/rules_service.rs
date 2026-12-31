@@ -287,11 +287,38 @@ pub(crate) async fn execute_batch(
     Ok(outcome)
 }
 
+fn append_legacy_labels(player_text: &mut String, labels: &[String]) {
+    let joined = labels.join(" ");
+    if player_text.trim().is_empty() {
+        *player_text = joined;
+        return;
+    }
+
+    *player_text = format!("{} {joined}", player_text.trim());
+}
+
 /// Shared read-only entry point for MCP `search_game_rules`.
 /// External MCP clients control their own inference and may supply a question or approved labels.
 pub(crate) async fn search_for_mcp(
+    plan: RetrievalPlan,
+    labels: Option<Vec<String>>,
+) -> RetrievalOutcome {
+    search_for_mcp_inner(plan, labels, None).await
+}
+
+#[cfg(test)]
+pub(crate) async fn search_for_mcp_with_token(
+    plan: RetrievalPlan,
+    labels: Option<Vec<String>>,
+    token_override: Option<&str>,
+) -> RetrievalOutcome {
+    search_for_mcp_inner(plan, labels, token_override).await
+}
+
+async fn search_for_mcp_inner(
     mut plan: RetrievalPlan,
     labels: Option<Vec<String>>,
+    token_override: Option<&str>,
 ) -> RetrievalOutcome {
     if !plan.settings.enabled
         || validate_api_url(&plan.settings.api_url).is_ok_and(|u| u.is_empty())
@@ -334,16 +361,22 @@ pub(crate) async fn search_for_mcp(
                     terms: canonical,
                     groups: Vec::new(),
                 });
-            } else if plan.player_text.trim().is_empty() {
-                plan.player_text = canonical.join(" ");
+            } else {
+                append_legacy_labels(&mut plan.player_text, &canonical);
             }
-        } else if plan.player_text.trim().is_empty() {
-            plan.player_text = raw_labels.join(" ");
+        } else {
+            append_legacy_labels(&mut plan.player_text, &raw_labels);
         }
     }
 
     let mut trace = LookupTrace::new("mcp");
-    let outcome = client::run_lookup(&plan, None, DEFAULT_FAST_LOOKUP_TIMEOUT, &mut trace).await;
+    let outcome = client::run_lookup(
+        &plan,
+        token_override,
+        DEFAULT_FAST_LOOKUP_TIMEOUT,
+        &mut trace,
+    )
+    .await;
     trace.finish(&outcome);
 
     outcome
