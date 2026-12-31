@@ -36,6 +36,7 @@ struct Arguments {
     campaign: Option<String>,
     id: Option<String>,
     question: Option<String>,
+    labels: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -991,6 +992,7 @@ async fn call(
         && args.campaign.is_none()
         && args.id.is_none()
         && args.question.is_none()
+        && args.labels.is_none()
     {
         return Ok(json!({"content":text_content(lock()?.shared_campaigns()?)}));
     }
@@ -1005,7 +1007,9 @@ async fn call(
         }
     };
     let content = match params["name"].as_str() {
-        Some("campaign_context") if args.id.is_none() && args.question.is_none() => {
+        Some("campaign_context")
+            if args.id.is_none() && args.question.is_none() && args.labels.is_none() =>
+        {
             let mut context = lock()?.shared_context(&campaign)?;
             context["captureGuidance"]["canCapture"] = json!(
                 session
@@ -1015,7 +1019,7 @@ async fn call(
 
             text_content(context)
         }
-        Some("read_capture") if args.question.is_none() => {
+        Some("read_capture") if args.question.is_none() && args.labels.is_none() => {
             let id = args.id.ok_or("Informe o identificador da captura.")?;
             let (content, read) = lock()?.shared_capture(&campaign, &id)?;
             session.register(read);
@@ -1023,12 +1027,31 @@ async fn call(
             content
         }
         Some("search_game_rules") if args.id.is_none() => {
-            let question = args
-                .question
-                .filter(|q| !q.trim().is_empty() && q.len() <= 4096)
-                .ok_or("Pergunta inválida.")?;
-            let plan = lock()?.shared_rules_plan(&campaign, question)?;
-            match knowledge::client::retrieve(&plan, None, "mcp").await {
+            let question = match args.question {
+                Some(q) if !q.trim().is_empty() && q.len() <= 4096 => Some(q),
+                Some(_) => return Err("Pergunta inválida.".into()),
+                None => None,
+            };
+            let labels = match args.labels {
+                Some(items)
+                    if (1..=32).contains(&items.len())
+                        && items.iter().all(|label| {
+                            !label.trim().is_empty()
+                                && label.len() <= 128
+                                && !label.chars().any(char::is_control)
+                        }) =>
+                {
+                    Some(items)
+                }
+                Some(_) => return Err("Rótulos inválidos.".into()),
+                None => None,
+            };
+            if question.is_none() && labels.is_none() {
+                return Err("Informe uma pergunta ou rótulos válidos.".into());
+            }
+
+            let plan = lock()?.shared_rules_plan(&campaign, question.unwrap_or_default())?;
+            match knowledge::rules_service::search_for_mcp(plan, labels).await {
                 knowledge::RetrievalOutcome::Attached { evidence, .. } => {
                     text_content(json!(evidence))
                 }
@@ -1087,7 +1110,12 @@ async fn respond(frame: &[u8], session: &mut Session<'_>, store: &StorageState) 
             tool("campaign_context","Read campaign ID, memory revision, configuration, dated memory, freshness, pendingConfirmations, captureGuidance and saved capture identifiers.",None),
             tool("read_capture","Reuse a saved image only when requested or manually captured. Explicitly label it as saved and state its timestamp.",Some("id")),
             json!({"name":"capture_game_screen","description":"Take ONE fresh image of the authorized game window. For current facts, proactively offer to capture a specific view yourself. Wait for the player to explicitly request it or signal readiness (pronto) for that offer. Never poll. Returns the image directly. No additional read_capture needed.","inputSchema":{"type":"object","properties":{"campaignId":{"type":"string","minLength":1},"trigger":{"type":"string","enum":["player_request","requested_view_ready"]}},"required":["campaignId","trigger"],"additionalProperties":false}}),
-            tool("search_game_rules","Search the configured Content Host for game mechanics and source references.",Some("question")),
+            json!({"name":"search_game_rules","description":"Search the configured Content Host for game mechanics and source references using a question or approved game labels. Read-only.",
+              "inputSchema":{"type":"object","additionalProperties":false,"properties":{
+                "campaignId":{"type":"string","minLength":1},
+                "question":{"type":"string","minLength":1,"maxLength":4096},
+                "labels":{"type":"array","minItems":1,"maxItems":32,"items":{"type":"string","minLength":1,"maxLength":128}}}},
+              "annotations":{"readOnlyHint":true,"destructiveHint":false}}),
             json!({"name":"compare_poe2_equipment","description":"Compare equipped vs candidate Path of Exile 2 items locally against optional character totals and threat, including verified Phase 3 socket/crafting remedies. Strictly local; never uploads character or item data.",
               "inputSchema":{"type":"object","additionalProperties":false,"properties":{
                 "campaignId":{"type":"string"},
@@ -1664,6 +1692,14 @@ mod tests {
             ),
             ("tools/call", json!({"name":"campaign_context"})),
             ("tools/call", json!({"name":"list_campaigns"})),
+            (
+                "tools/call",
+                json!({"name":"search_game_rules","arguments":{"labels":["Essence Dowsing: Electricity"]}}),
+            ),
+            (
+                "tools/call",
+                json!({"name":"search_game_rules","arguments":{}}),
+            ),
         ];
         let mut replies = Vec::new();
         for (id, (method, params)) in requests.into_iter().enumerate() {
@@ -1686,6 +1722,14 @@ mod tests {
                 .contains("freshness")
         );
         assert_eq!(replies[1]["tools"].as_array().unwrap().len(), 32);
+        let rules_tool = replies[1]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == "search_game_rules")
+            .unwrap();
+        assert_eq!(rules_tool["annotations"]["readOnlyHint"], true);
+        assert!(rules_tool["inputSchema"]["properties"]["labels"].is_object());
         assert_eq!(replies[2]["isError"], true);
         let context: Value =
             serde_json::from_str(replies[3]["content"][0]["text"].as_str().unwrap()).unwrap();
@@ -1715,6 +1759,8 @@ mod tests {
                 .iter()
                 .any(|item| item["active"] == true && item["id"] == second.campaign_id)
         );
+        assert_eq!(replies[9]["isError"], true);
+        assert_eq!(replies[10]["isError"], true);
 
         writer.shutdown().await.unwrap();
         task.await.unwrap();

@@ -803,6 +803,8 @@ mod tests {
                     body: "Removido na 1.15.".into(),
                     provenance_id: "prov:rem:1".into(),
                 }],
+                comparison_groups: Vec::new(),
+                incomplete: false,
             }),
             wiki_reference: Some(crate::knowledge::client::WikiReference {
                 game_id: "victoria_3".into(),

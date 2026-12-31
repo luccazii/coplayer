@@ -1,18 +1,38 @@
-//! Optional PoE2 planning. Only the answer turn can update chat and campaign memory.
+//! Bounded contextual and deep PoE2 retrieval orchestration.
+//! Only the final answer turn can update chat and campaign memory.
 use super::{
     ActiveProviderKind, AnalysisInput, AnalysisJob, ProviderState, Rpc,
     analysis::{trace_model_dispatch, wait_for_cancel},
 };
 use crate::{
-    knowledge::{RetrievalPlan, client::validate_api_url, games, planner},
+    knowledge::{
+        RetrievalOutcome, RetrievalPlan, RetrievalRecord,
+        client::{ApprovedEvidence, validate_api_url},
+        diagnostics::LookupTrace,
+        games, planner,
+        rules_service::{self, ExecutionPath, TurnRulesBudget},
+    },
     memory::AnalysisRequest,
 };
 use serde_json::{Value, json};
-use std::{
-    path::PathBuf,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+#[cfg(test)]
+use std::time::Duration;
+use std::{path::PathBuf, sync::Arc, time::Instant};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RetrievalAdapterMode {
+    /// Codex app-server keeps runtime tools disabled and uses ephemeral structured JSON outputSchema.
+    StructuredPlan,
+    /// OpenCode Go declares one constrained read-only `search_game_rules` tool with structured fallback.
+    ConstrainedToolCall,
+}
+
+pub(crate) fn retrieval_adapter_mode(provider: ActiveProviderKind) -> RetrievalAdapterMode {
+    match provider {
+        ActiveProviderKind::Chatgpt => RetrievalAdapterMode::StructuredPlan,
+        ActiveProviderKind::OpencodeGo => RetrievalAdapterMode::ConstrainedToolCall,
+    }
+}
 
 pub(super) struct PlannerInput {
     pub(super) instructions: String,
@@ -110,35 +130,41 @@ fn input_for(request: &AnalysisRequest, sources: &mut Vec<&'static str>) -> Opti
     })
 }
 
-pub(super) async fn prepare(
-    state: &ProviderState,
-    epoch: u64,
-    job: &mut AnalysisJob,
-    infer: impl AsyncFnOnce(PlannerInput) -> Option<String>,
-) {
-    if std::env::var("COPLAYER_POE2_PLANNER").as_deref() == Ok("1") {
-        prepare_enabled(state, epoch, job, infer).await;
+fn refinement_input(
+    player_text: &str,
+    primary_terms: &[String],
+    linked_candidates: &[usize],
+) -> PlannerInput {
+    let schema = planner::refinement_schema(linked_candidates);
+    let context = json!({
+        "current_text": player_text.chars().take(2000).collect::<String>(),
+        "already_retrieved": primary_terms,
+    });
+    let instructions = format!(
+        "Decide whether a single secondary PoE2 rules lookup is required to answer the player's comparison using linked entities discovered in the first lookup. Output one raw JSON object using this schema: {schema}. Set escalate to false with empty arrays if the first lookup is already sufficient or if a missing player goal should be asked instead. Only choose topic ids from this allowed linked list: {}. Groups use zero-based positions in topics, not ids. Never repeat already_retrieved topics. No prose or player identifiers.",
+        Value::Array(planner::catalog_subset(linked_candidates))
+    );
+
+    PlannerInput {
+        instructions,
+        text: context.to_string(),
+        images: Vec::new(),
+        schema,
     }
 }
 
-pub(super) async fn prepare_enabled(
-    state: &ProviderState,
-    epoch: u64,
-    job: &mut AnalysisJob,
-    infer: impl AsyncFnOnce(PlannerInput) -> Option<String>,
-) {
-    let (Some(plan), AnalysisInput::Structured { request, .. }) = (&mut job.retrieval, &job.input)
-    else {
-        return;
-    };
+async fn should_plan_contextually(
+    plan: &RetrievalPlan,
+    request: &AnalysisRequest,
+) -> Option<(PlannerInput, Vec<&'static str>)> {
     if !enabled(plan) || games::mentions_poe1(&plan.player_text) {
-        return;
+        return None;
     }
 
     let has_image = !request.current.attachments.is_empty();
     let reference = follow_up(&plan.player_text);
     if !has_image && (!reference || request.history.is_empty()) {
-        return;
+        return None;
     }
 
     let version = plan.game_version.clone();
@@ -151,22 +177,38 @@ pub(super) async fn prepare_enabled(
     .await
     .unwrap_or_default();
     if !direct.is_empty() && !reference {
-        return;
+        return None;
     }
 
     let mut sources = Vec::new();
-    let Some(input) = input_for(request, &mut sources) else {
+    let input = input_for(request, &mut sources)?;
+    if !has_image && !sources.contains(&"history") {
+        return None;
+    }
+
+    Some((input, sources))
+}
+
+#[cfg(test)]
+pub(super) async fn prepare_enabled(
+    state: &ProviderState,
+    epoch: u64,
+    job: &mut AnalysisJob,
+    infer: impl AsyncFnOnce(PlannerInput) -> Option<String>,
+) {
+    let (Some(plan), AnalysisInput::Structured { request, .. }) = (&mut job.retrieval, &job.input)
+    else {
         return;
     };
-    if !has_image && !sources.contains(&"history") {
+    let Some((input, sources)) = should_plan_contextually(plan, request).await else {
         return;
-    }
+    };
 
     let started = Instant::now();
     let output = tokio::select! {
         biased;
-        ()=wait_for_cancel(state,epoch)=>return,
-        result=tokio::time::timeout(Duration::from_secs(4),infer(input))=>result.ok().flatten(),
+        () = wait_for_cancel(state, epoch) => return,
+        result = tokio::time::timeout(Duration::from_secs(4), infer(input)) => result.ok().flatten(),
     };
     plan.planning_us = Some(started.elapsed().as_micros());
     plan.planned = output
@@ -175,14 +217,415 @@ pub(super) async fn prepare_enabled(
     if plan.planned.is_none() {
         job.instructions.push_str("\nIf no compatible evidence is available, rely on visible facts only and ask for the missing context. Never imply a successful lookup.");
     }
+}
 
-    if std::env::var("COPLAYER_TRACE_LOOKUPS").as_deref() == Ok("1") {
-        eprintln!(
-            "coplayer_planner planning_us={} validated={}",
-            started.elapsed().as_micros(),
-            plan.planned.is_some()
-        );
+pub(super) async fn orchestrate_retrieval<F, Fut>(
+    state: &ProviderState,
+    epoch: u64,
+    job: &mut AnalysisJob,
+    token_override: Option<&str>,
+    infer: F,
+) -> Result<Option<Option<ApprovedEvidence>>, String>
+where
+    F: Fn(PlannerInput) -> Fut,
+    Fut: std::future::Future<Output = Option<String>>,
+{
+    let planner_enabled = std::env::var("COPLAYER_POE2_PLANNER").as_deref() == Ok("1");
+
+    orchestrate_retrieval_with_budget(
+        state,
+        epoch,
+        job,
+        token_override,
+        planner_enabled,
+        TurnRulesBudget::new(ExecutionPath::Fast),
+        infer,
+    )
+    .await
+}
+
+pub(super) async fn orchestrate_retrieval_with_budget<F, Fut>(
+    state: &ProviderState,
+    epoch: u64,
+    job: &mut AnalysisJob,
+    token_override: Option<&str>,
+    planner_enabled: bool,
+    mut budget: TurnRulesBudget,
+    infer: F,
+) -> Result<Option<Option<ApprovedEvidence>>, String>
+where
+    F: Fn(PlannerInput) -> Fut,
+    Fut: std::future::Future<Output = Option<String>>,
+{
+    let Some(plan_snapshot) = job.retrieval.clone() else {
+        return Ok(Some(None));
+    };
+
+    let entry = match begin_retrieval_status(state, epoch, &job.request_id, &plan_snapshot).await? {
+        Some(entry) => entry,
+        None => return Ok(None),
+    };
+
+    if !plan_snapshot.settings.enabled || plan_snapshot.settings.api_url.trim().is_empty() {
+        let record = RetrievalRecord {
+            status: "disabled".into(),
+            detail: String::new(),
+            snapshot_id: None,
+            evidence_count: 0,
+        };
+        return finish_retrieval_status(state, epoch, job, None, record).await;
     }
+
+    let mut plan = plan_snapshot;
+    let mut trace = LookupTrace::new(entry);
+
+    if planner_enabled
+        && let AnalysisInput::Structured { request, .. } = &job.input
+        && let Some((planner_input, sources)) = should_plan_contextually(&plan, request).await
+    {
+        budget = if budget.initial_path() == ExecutionPath::Fast {
+            TurnRulesBudget::new(ExecutionPath::Contextual)
+        } else {
+            budget
+        };
+        trace.initial_path = budget.initial_path().as_str();
+        trace.final_path = budget.path().as_str();
+
+        if budget.can_run_planner() {
+            set_status_message(
+                state,
+                epoch,
+                &job.request_id,
+                "Analisando contexto para consulta à base…",
+            )
+            .await?;
+
+            let started = Instant::now();
+            let timeout = budget.planner_timeout();
+            let output = tokio::select! {
+                biased;
+                () = wait_for_cancel(state, epoch) => {
+                    cancel_during_retrieval(state, epoch, &job.request_id).await?;
+                    return Ok(None);
+                }
+                result = tokio::time::timeout(timeout, infer(planner_input)) => match result {
+                    Ok(value) => value,
+                    Err(_) => {
+                        budget.mark_timeout("planning");
+                        trace.timeout_stage = budget.timeout_stage();
+                        None
+                    }
+                }
+            };
+            budget.record_model_call();
+            plan.planning_us = Some(started.elapsed().as_micros());
+            plan.planned = output
+                .as_deref()
+                .and_then(|raw| planner::validate(raw, &sources));
+            if plan.planned.is_none() {
+                job.instructions.push_str("\nIf no compatible evidence is available, rely on visible facts only and ask for the missing context. Never imply a successful lookup.");
+            }
+        }
+    }
+
+    set_status_message(
+        state,
+        epoch,
+        &job.request_id,
+        "Consultando base de conhecimento…",
+    )
+    .await?;
+
+    let first_batch = tokio::select! {
+        biased;
+        () = wait_for_cancel(state, epoch) => {
+            cancel_during_retrieval(state, epoch, &job.request_id).await?;
+            return Ok(None);
+        }
+        result = rules_service::execute_batch(&mut budget, &plan, token_override, entry, &mut trace) => result,
+    };
+
+    let outcome = match first_batch {
+        Ok(outcome) => outcome,
+        Err(_) => RetrievalOutcome::Fallback {
+            reason: crate::i18n::pick(
+                "Skipped knowledge lookup due to remaining turn time budget.",
+                "Consulta à base ignorada para preservar o tempo de resposta.",
+            )
+            .into(),
+        },
+    };
+
+    let mut final_outcome = outcome;
+    if let RetrievalOutcome::Attached {
+        evidence: primary_evidence,
+        snapshot_id,
+        evidence_count,
+        detail,
+    } = final_outcome
+    {
+        let primary_incomplete = primary_evidence
+            .versioned
+            .as_ref()
+            .is_some_and(|v| v.incomplete);
+        if primary_incomplete {
+            job.instructions.push_str("\nSome comparison options timed out in the knowledge base. Answer using only verified partial evidence and explicitly note which options are unavailable.");
+        }
+
+        let mut merged_evidence = *primary_evidence;
+        let mut merged_count = evidence_count;
+        let mut merged_detail = detail;
+
+        if !primary_incomplete
+            && let Some(planned) = plan.planned.as_ref()
+            && let linked = planner::linked_candidate_topics(&merged_evidence, &planned.terms)
+            && planner::needs_deep_refinement(planned, &plan.player_text, &linked)
+            && budget.try_escalate_to_deep()
+            && budget.can_run_planner()
+        {
+            trace.final_path = budget.path().as_str();
+            let refine_input = refinement_input(&plan.player_text, &planned.terms, &linked);
+            let refine_timeout = budget.planner_timeout();
+            let refined_raw = tokio::select! {
+                biased;
+                () = wait_for_cancel(state, epoch) => {
+                    cancel_during_retrieval(state, epoch, &job.request_id).await?;
+                    return Ok(None);
+                }
+                result = tokio::time::timeout(refine_timeout, infer(refine_input)) => match result {
+                    Ok(value) => value,
+                    Err(_) => {
+                        budget.mark_timeout("refinement");
+                        trace.timeout_stage = budget.timeout_stage();
+                        None
+                    }
+                }
+            };
+            budget.record_model_call();
+
+            if let Some(Some(secondary_plan)) = refined_raw
+                .as_deref()
+                .and_then(|raw| planner::validate_refinement(raw, &linked, &planned.terms))
+                && budget.can_run_host_batch()
+            {
+                let mut batch2 = plan.clone();
+                batch2.expected_snapshot_id = Some(snapshot_id);
+                batch2.planned = Some(secondary_plan);
+                let second = tokio::select! {
+                    biased;
+                    () = wait_for_cancel(state, epoch) => {
+                        cancel_during_retrieval(state, epoch, &job.request_id).await?;
+                        return Ok(None);
+                    }
+                    result = rules_service::execute_batch(&mut budget, &batch2, token_override, entry, &mut trace) => result,
+                };
+
+                match second {
+                    Ok(RetrievalOutcome::Attached {
+                        evidence: secondary_evidence,
+                        ..
+                    }) => {
+                        if let Ok((combined, count)) = ApprovedEvidence::merge_secondary(
+                            merged_evidence.clone(),
+                            *secondary_evidence,
+                        ) {
+                            merged_evidence = combined;
+                            merged_count = count;
+                            merged_detail = match crate::i18n::current() {
+                                crate::i18n::Locale::En => format!(
+                                    "{merged_count} knowledge base item(s) across 2 pinned batches (snapshot #{snapshot_id}) sent to the AI provider."
+                                ),
+                                crate::i18n::Locale::PtBr => format!(
+                                    "{merged_count} evidência(s) da base em 2 lotes fixados (snapshot #{snapshot_id}) enviadas ao provedor de IA."
+                                ),
+                            };
+                        }
+                    }
+                    Ok(RetrievalOutcome::Fallback { .. }) | Err(_) => {
+                        job.instructions.push_str("\nSecondary linked rules were unavailable or timed out. Answer using the verified primary evidence and disclose missing details.");
+                    }
+                    Ok(RetrievalOutcome::Disabled) => {}
+                }
+            }
+        }
+
+        final_outcome = RetrievalOutcome::Attached {
+            evidence: Box::new(merged_evidence),
+            snapshot_id,
+            evidence_count: merged_count,
+            detail: merged_detail,
+        };
+    }
+
+    trace.finish(&final_outcome);
+
+    let (evidence, record) = match final_outcome {
+        RetrievalOutcome::Attached {
+            evidence,
+            snapshot_id,
+            evidence_count,
+            detail,
+        } => (
+            Some(*evidence),
+            RetrievalRecord {
+                status: "attached".into(),
+                detail,
+                snapshot_id: Some(snapshot_id),
+                evidence_count,
+            },
+        ),
+        RetrievalOutcome::Fallback { reason } => (
+            None,
+            RetrievalRecord {
+                status: "fallback".into(),
+                detail: reason,
+                snapshot_id: None,
+                evidence_count: 0,
+            },
+        ),
+        RetrievalOutcome::Disabled => (
+            None,
+            RetrievalRecord {
+                status: "disabled".into(),
+                detail: String::new(),
+                snapshot_id: None,
+                evidence_count: 0,
+            },
+        ),
+    };
+
+    finish_retrieval_status(state, epoch, job, evidence, record).await
+}
+
+async fn begin_retrieval_status(
+    state: &ProviderState,
+    epoch: u64,
+    request_id: &str,
+    plan: &RetrievalPlan,
+) -> Result<Option<&'static str>, String> {
+    let mut inner = state.inner.lock().await;
+    if inner.epoch != epoch {
+        return Err("Runtime reiniciado.".into());
+    }
+
+    let analysis = inner
+        .status
+        .analysis
+        .as_mut()
+        .filter(|analysis| analysis.request_id == request_id)
+        .ok_or_else(|| crate::i18n::pick("Analysis unavailable.", "Análise indisponível."))?;
+    let entry = analysis.backend.as_str();
+    if analysis.cancel_requested {
+        analysis.status = "cancelled".into();
+        analysis.message = crate::i18n::pick(
+            "Cancelled before sending to the model.",
+            "Cancelado antes do envio ao modelo.",
+        )
+        .into();
+        inner.finish_analysis();
+        return Ok(None);
+    }
+
+    if plan.settings.enabled && !plan.settings.api_url.trim().is_empty() {
+        analysis.message = "Consultando base de conhecimento…".into();
+    }
+
+    Ok(Some(entry))
+}
+
+async fn set_status_message(
+    state: &ProviderState,
+    epoch: u64,
+    request_id: &str,
+    message: &str,
+) -> Result<(), String> {
+    let mut inner = state.inner.lock().await;
+    if inner.epoch != epoch {
+        return Err("Runtime reiniciado.".into());
+    }
+
+    if let Some(analysis) = inner
+        .status
+        .analysis
+        .as_mut()
+        .filter(|a| a.active() && a.request_id == request_id && !a.cancel_requested)
+    {
+        analysis.message = message.into();
+    }
+
+    Ok(())
+}
+
+async fn cancel_during_retrieval(
+    state: &ProviderState,
+    epoch: u64,
+    request_id: &str,
+) -> Result<(), String> {
+    let mut inner = state.inner.lock().await;
+    if inner.epoch != epoch {
+        return Err("Runtime reiniciado.".into());
+    }
+
+    if let Some(analysis) = inner
+        .status
+        .analysis
+        .as_mut()
+        .filter(|analysis| analysis.active() && analysis.request_id == request_id)
+    {
+        analysis.status = "cancelled".into();
+        analysis.message = crate::i18n::pick(
+            "Cancelled during knowledge base lookup; not sent to the model.",
+            "Cancelado durante a consulta à base; não foi enviado ao modelo.",
+        )
+        .into();
+    }
+    inner.finish_analysis();
+
+    Ok(())
+}
+
+async fn finish_retrieval_status(
+    state: &ProviderState,
+    epoch: u64,
+    job: &mut AnalysisJob,
+    evidence: Option<ApprovedEvidence>,
+    record: RetrievalRecord,
+) -> Result<Option<Option<ApprovedEvidence>>, String> {
+    {
+        let mut inner = state.inner.lock().await;
+        if inner.epoch != epoch {
+            return Err("Runtime reiniciado.".into());
+        }
+
+        let analysis = inner
+            .status
+            .analysis
+            .as_mut()
+            .filter(|analysis| analysis.request_id == job.request_id)
+            .ok_or_else(|| crate::i18n::pick("Analysis unavailable.", "Análise indisponível."))?;
+        if analysis.cancel_requested {
+            analysis.status = "cancelled".into();
+            analysis.message = crate::i18n::pick(
+                "Cancelled before sending to the model.",
+                "Cancelado antes do envio ao modelo.",
+            )
+            .into();
+            inner.finish_analysis();
+            return Ok(None);
+        }
+
+        analysis.retrieval_status = record.status.clone();
+        analysis.retrieval_detail = record.detail.clone();
+        analysis.retrieval_snapshot_id = record.snapshot_id;
+        analysis.retrieval_evidence_count = record.evidence_count;
+    }
+
+    if let Some(callback) = job.on_retrieval.take() {
+        let record_copy = record.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || callback(&record_copy)).await;
+    }
+
+    Ok(Some(evidence))
 }
 
 // On timeout or cancellation, stop the isolated turn without interrupting the answer thread.
@@ -277,6 +720,18 @@ pub(super) async fn codex(
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn provider_capabilities_match_codex_and_opencode() {
+        assert_eq!(
+            retrieval_adapter_mode(ActiveProviderKind::Chatgpt),
+            RetrievalAdapterMode::StructuredPlan
+        );
+        assert_eq!(
+            retrieval_adapter_mode(ActiveProviderKind::OpencodeGo),
+            RetrievalAdapterMode::ConstrainedToolCall
+        );
+    }
 
     #[tokio::test]
     async fn codex_planner_is_ephemeral_and_ignores_other_turns() {
