@@ -1,4 +1,5 @@
 //! PoE2 discovery. Candidate labels never become player-confirmed conditions.
+use std::borrow::Cow;
 use std::collections::{HashSet, VecDeque};
 use std::sync::Mutex;
 
@@ -7,9 +8,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{
-    ApprovedComparisonGroup, ComparisonGroupMissingReason, ComparisonGroupStatus, LookupStatus,
-    LookupTrace, RetrievalOutcome, RetrievalPlan, SearchHost, SearchRequest, WireSearchResponse,
-    clean_optional_label, post_search, sanitize_limitations, search_wire,
+    ApprovedComparisonGroup, ComparisonGroupMissingReason, ComparisonGroupStatus, HttpBudget,
+    LookupStatus, LookupTrace, RetrievalOutcome, RetrievalPlan, SearchHost, SearchRequest,
+    WireSearchResponse, clean_optional_label, post_search, sanitize_limitations, search_wire,
     validate_and_filter_response,
 };
 use std::time::Duration;
@@ -222,9 +223,10 @@ pub(super) async fn lookup(
     plan: &RetrievalPlan,
     search: &SearchRequest,
     timeout: Duration,
+    http_budget: &mut HttpBudget,
     trace: &mut LookupTrace,
 ) -> RetrievalOutcome {
-    match request(host, plan, search, timeout, trace).await {
+    match request(host, plan, search, timeout, http_budget, trace).await {
         Ok(outcome) => outcome,
         Err(reason) => {
             trace.status = trace.primary.status;
@@ -238,6 +240,7 @@ async fn request(
     plan: &RetrievalPlan,
     search: &SearchRequest,
     timeout: Duration,
+    http_budget: &mut HttpBudget,
     trace: &mut LookupTrace,
 ) -> Result<RetrievalOutcome, String> {
     let (scope, key) = keys(host, plan, search)?;
@@ -257,10 +260,11 @@ async fn request(
     } else {
         "miss"
     };
-    let response = post_search(host, "discover", &request, &mut trace.primary).await?;
+    let response = post_search(host, "discover", &request, &mut trace.primary, http_budget).await?;
+    let can_fallback_http = http_budget.has_remaining();
     trace.primary.status = LookupStatus::InvalidResponse;
 
-    let (wire, validated_groups, incomplete) = match response.status() {
+    let (wire, validated_groups, incomplete, effective_search) = match response.status() {
         StatusCode::NOT_MODIFIED => {
             let hit = CACHE
                 .lock()
@@ -279,19 +283,37 @@ async fn request(
             .into());
         }
         StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED
-            if search.comparison_groups.is_none() =>
+            if can_fallback_http
+                && search
+                    .comparison_groups
+                    .as_deref()
+                    .is_none_or(<[Vec<usize>]>::is_empty) =>
         {
             trace.cache = "legacy";
+            let mut legacy_search = search.clone();
+            legacy_search.comparison_groups = None;
+            legacy_search.limit = legacy_search.limit.min(super::MAX_EVIDENCE_ITEMS as i64);
+            legacy_search.context_bytes =
+                legacy_search.context_bytes.min(super::MAX_EVIDENCE_BYTES);
             let wire = search_wire(
                 host.client,
                 host.api_url,
                 host.token,
                 host.source,
-                search,
+                &legacy_search,
                 &mut trace.primary,
+                http_budget,
             )
             .await?;
-            (wire, Vec::new(), false)
+            (wire, Vec::new(), false, Cow::Owned(legacy_search))
+        }
+        StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED => {
+            trace.primary.status = LookupStatus::Unavailable;
+            return Err(crate::i18n::pick(
+                "Knowledge host does not support discovery within this turn request limit; disable COPLAYER_POE2_PLANNER or restart with COPLAYER_POE2_RETRIEVAL_MODE=legacy.",
+                "O host da base não suporta descoberta dentro do limite de requisições deste turno; desative COPLAYER_POE2_PLANNER ou reinicie com COPLAYER_POE2_RETRIEVAL_MODE=legacy.",
+            )
+            .into());
         }
         StatusCode::OK => {
             let mut response = response;
@@ -308,7 +330,9 @@ async fn request(
                 bytes.extend_from_slice(&chunk);
             }
             let reply = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
-            validated_evidence(reply, search, &mut trace.primary.status)?
+            let (wire, groups, incomplete) =
+                validated_evidence(reply, search, &mut trace.primary.status)?;
+            (wire, groups, incomplete, Cow::Borrowed(search))
         }
         _ => return Err(invalid()),
     };
@@ -319,11 +343,11 @@ async fn request(
     }
 
     let mut outcome = validate_and_filter_response(
-        &search.game_id,
+        &effective_search.game_id,
         &plan.game_version,
         wire,
         &mut trace.status,
-        search,
+        &effective_search,
     );
     if let RetrievalOutcome::Attached { evidence, .. } = &mut outcome
         && let Some(versioned) = evidence.versioned.as_mut()
@@ -732,6 +756,7 @@ mod tests {
             expected_snapshot_id: None,
             planning_us: None,
             planned: None,
+            poe2_mode: None,
             game_id: Some("poe2".into()),
             game_version: std::env::var("COPLAYER_DISCOVERY_VERSION").unwrap(),
             active_dlcs: vec![],
@@ -757,7 +782,8 @@ mod tests {
             "unknown_h1_fixture_label".into(),
         ];
         let mut trace = LookupTrace::new("integration");
-        let response = post_search(&host, "discover", &search, &mut trace.primary)
+        let mut budget = HttpBudget::new(None);
+        let response = post_search(&host, "discover", &search, &mut trace.primary, &mut budget)
             .await
             .unwrap();
         let reply: DiscoveryResponse = super::super::decode_response(response, &mut trace.primary)
@@ -769,7 +795,16 @@ mod tests {
 
         for expected in ["miss", "hit"] {
             let mut trace = LookupTrace::new("integration");
-            let outcome = lookup(&host, &plan, &search, Duration::from_secs(10), &mut trace).await;
+            let mut lookup_budget = HttpBudget::new(None);
+            let outcome = lookup(
+                &host,
+                &plan,
+                &search,
+                Duration::from_secs(10),
+                &mut lookup_budget,
+                &mut trace,
+            )
+            .await;
             assert_eq!(trace.primary.requests, 1);
             assert_eq!(trace.cache, expected);
             let RetrievalOutcome::Attached {

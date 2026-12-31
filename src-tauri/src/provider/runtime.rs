@@ -80,6 +80,30 @@ const RUNTIME_RELATIVE_PATH: &str = if cfg!(target_os = "windows") {
     "runtime/codex"
 };
 
+pub(crate) fn verify_runtime_binary(binary: &Path) -> Result<(), String> {
+    let mut file = fs::File::open(binary).map_err(|_| {
+        "Runtime não encontrado. Execute npm run prepare:runtime e gere o aplicativo novamente."
+            .to_string()
+    })?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let bytes = file
+            .read(&mut buffer)
+            .map_err(|_| "Falha ao verificar o runtime.".to_string())?;
+        if bytes == 0 {
+            break;
+        }
+        hasher.update(&buffer[..bytes]);
+    }
+
+    if format!("{:x}", hasher.finalize()) != runtime_manifest().executable_sha256 {
+        return Err("O runtime difere do artefato publicado e fixado. Prepare-o novamente.".into());
+    }
+
+    Ok(())
+}
+
 fn runtime_path(app: &AppHandle) -> Result<PathBuf, String> {
     if !cfg!(any(
         all(target_os = "macos", target_arch = "aarch64"),
@@ -103,25 +127,7 @@ fn runtime_path(app: &AppHandle) -> Result<PathBuf, String> {
         resources.join(RUNTIME_RELATIVE_PATH)
     };
 
-    let mut file = fs::File::open(&binary).map_err(|_| {
-        "Runtime não encontrado. Execute npm run prepare:runtime e gere o aplicativo novamente."
-            .to_string()
-    })?;
-    let mut hasher = Sha256::new();
-    let mut buffer = [0u8; 64 * 1024];
-    loop {
-        let bytes = file
-            .read(&mut buffer)
-            .map_err(|_| "Falha ao verificar o runtime.".to_string())?;
-        if bytes == 0 {
-            break;
-        }
-        hasher.update(&buffer[..bytes]);
-    }
-
-    if format!("{:x}", hasher.finalize()) != runtime_manifest().executable_sha256 {
-        return Err("O runtime difere do artefato publicado e fixado. Prepare-o novamente.".into());
-    }
+    verify_runtime_binary(&binary)?;
 
     Ok(binary)
 }

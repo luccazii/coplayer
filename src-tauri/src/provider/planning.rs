@@ -6,7 +6,7 @@ use super::{
 };
 use crate::{
     knowledge::{
-        RetrievalOutcome, RetrievalPlan, RetrievalRecord,
+        PoE2RetrievalMode, RetrievalOutcome, RetrievalPlan, RetrievalRecord,
         client::{ApprovedEvidence, validate_api_url},
         diagnostics::LookupTrace,
         games, planner,
@@ -34,7 +34,7 @@ pub(crate) fn retrieval_adapter_mode(provider: ActiveProviderKind) -> RetrievalA
     }
 }
 
-pub(super) struct PlannerInput {
+pub(crate) struct PlannerInput {
     pub(super) instructions: String,
     pub(super) text: String,
     pub(super) images: Vec<(PathBuf, String)>,
@@ -219,7 +219,7 @@ pub(super) async fn prepare_enabled(
     }
 }
 
-pub(super) async fn orchestrate_retrieval<F, Fut>(
+pub(crate) async fn orchestrate_retrieval<F, Fut>(
     state: &ProviderState,
     epoch: u64,
     job: &mut AnalysisJob,
@@ -230,7 +230,12 @@ where
     F: Fn(PlannerInput) -> Fut,
     Fut: std::future::Future<Output = Option<String>>,
 {
-    let planner_enabled = std::env::var("COPLAYER_POE2_PLANNER").as_deref() == Ok("1");
+    let planner_enabled = job
+        .retrieval
+        .as_ref()
+        .map(RetrievalPlan::effective_poe2_mode)
+        .unwrap_or_else(PoE2RetrievalMode::from_env)
+        .planner_enabled();
 
     orchestrate_retrieval_with_budget(
         state,
@@ -244,7 +249,7 @@ where
     .await
 }
 
-pub(super) async fn orchestrate_retrieval_with_budget<F, Fut>(
+pub(crate) async fn orchestrate_retrieval_with_budget<F, Fut>(
     state: &ProviderState,
     epoch: u64,
     job: &mut AnalysisJob,
@@ -679,7 +684,7 @@ impl Drop for PendingTurn {
     }
 }
 
-pub(super) async fn codex(
+pub(crate) async fn codex(
     rpc: &Arc<Rpc>,
     model: &str,
     cwd: PathBuf,

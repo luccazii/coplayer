@@ -1306,6 +1306,7 @@ async fn contextual_routing_prefers_current_images_and_keeps_the_plan_private() 
         expected_snapshot_id: None,
         planning_us: None,
         planned: None,
+        poe2_mode: None,
     };
     let mut job = AnalysisJob {
         request_id: "msg-2".into(),
@@ -1509,6 +1510,7 @@ async fn milestone_b_handles_cancellation_and_slow_host_timeout_cleanly() {
         expected_snapshot_id: None,
         planning_us: None,
         planned: None,
+        poe2_mode: None,
     };
     let mut job = AnalysisJob {
         request_id: "msg-cancel".into(),
@@ -1737,6 +1739,7 @@ async fn milestone_b_orchestration_enforces_contextual_deep_and_timeout_bounds()
         expected_snapshot_id: None,
         planning_us: None,
         planned: None,
+        poe2_mode: None,
     };
     let mut job = AnalysisJob {
         request_id: "msg-deep".into(),

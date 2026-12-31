@@ -21,6 +21,39 @@ static PILOT: LazyLock<Arc<Vocabulary>> = LazyLock::new(|| {
 });
 
 static CACHE: Mutex<Option<CachedVocabulary>> = Mutex::new(None);
+#[cfg(test)]
+static TEST_VOCAB_ROOT: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+#[cfg(test)]
+pub(crate) struct TestVocabRootGuard {
+    previous: Option<PathBuf>,
+}
+
+#[cfg(test)]
+impl TestVocabRootGuard {
+    pub(crate) fn install(root: PathBuf) -> Self {
+        let mut slot = TEST_VOCAB_ROOT.lock().unwrap_or_else(|e| e.into_inner());
+        let previous = slot.replace(root);
+        drop(slot);
+        if let Ok(mut cache) = CACHE.lock() {
+            *cache = None;
+        }
+
+        Self { previous }
+    }
+}
+
+#[cfg(test)]
+impl Drop for TestVocabRootGuard {
+    fn drop(&mut self) {
+        let mut slot = TEST_VOCAB_ROOT.lock().unwrap_or_else(|e| e.into_inner());
+        *slot = self.previous.take();
+        drop(slot);
+        if let Ok(mut cache) = CACHE.lock() {
+            *cache = None;
+        }
+    }
+}
 
 #[derive(Deserialize)]
 struct Export {
@@ -203,6 +236,15 @@ struct CachedVocabulary {
 }
 
 pub(crate) fn vocabulary_root() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(root) = TEST_VOCAB_ROOT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+    {
+        return Some(root);
+    }
+
     if let Some(root) = env::var_os("COPLAYER_POE2_DIR") {
         let path = PathBuf::from(root);
 

@@ -3,8 +3,17 @@ pub(crate) mod auth;
 mod events;
 pub(crate) mod images;
 pub(crate) mod opencode;
+#[cfg(test)]
+pub(crate) mod planning;
+#[cfg(not(test))]
 mod planning;
+#[cfg(test)]
+pub(crate) mod protocol;
+#[cfg(not(test))]
 mod protocol;
+#[cfg(test)]
+pub(crate) mod rpc;
+#[cfg(not(test))]
 mod rpc;
 pub(crate) mod runtime;
 pub(crate) mod structured;
@@ -304,6 +313,46 @@ fn storage_context(app: &AppHandle) -> Result<(PathBuf, ProviderSettings), Strin
 }
 
 impl ProviderState {
+    #[cfg(test)]
+    pub(crate) async fn register_test_analysis(
+        &self,
+        request_id: &str,
+        backend: ActiveProviderKind,
+    ) -> u64 {
+        let mut inner = self.inner.lock().await;
+        inner.status.analysis = Some(Analysis {
+            request_id: request_id.into(),
+            status: "starting".into(),
+            backend,
+            structured: true,
+            ..Analysis::default()
+        });
+
+        inner.epoch
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn test_analysis_snapshot(&self) -> Option<Analysis> {
+        self.inner.lock().await.status.analysis.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn request_test_cancel(&self) {
+        {
+            let mut inner = self.inner.lock().await;
+            if let Some(analysis) = inner
+                .status
+                .analysis
+                .as_mut()
+                .filter(|analysis| analysis.active())
+            {
+                analysis.cancel_requested = true;
+                analysis.status = "cancelling".into();
+            }
+        }
+        self.cancel_notify.notify_waiters();
+    }
+
     pub(crate) async fn refresh_opencode_models(&self, app: &AppHandle) -> Result<(), String> {
         let (data_dir, _) = storage_context(app)?;
         let Some((api_key, _)) = resolve_api_key(&data_dir) else {

@@ -6,7 +6,7 @@ use sha2::{Digest, Sha256};
 
 use super::client::{self, validate_api_url};
 use super::diagnostics::LookupTrace;
-use super::{RetrievalOutcome, RetrievalPlan, planner};
+use super::{PoE2RetrievalMode, RetrievalOutcome, RetrievalPlan, planner};
 
 pub(crate) const CONTEXTUAL_DEADLINE: Duration = Duration::from_millis(8_000);
 pub(crate) const DEEP_DEADLINE: Duration = Duration::from_millis(15_000);
@@ -67,6 +67,7 @@ pub(crate) struct TurnRulesBudget {
     reserved_generation: Duration,
     model_calls: u8,
     host_batches: u8,
+    host_requests: u8,
     seen_queries: HashSet<[u8; 32]>,
     pinned_snapshot_id: Option<i64>,
     timeout_stage: &'static str,
@@ -97,6 +98,7 @@ impl TurnRulesBudget {
             reserved_generation,
             model_calls: 0,
             host_batches: 0,
+            host_requests: 0,
             seen_queries: HashSet::new(),
             pinned_snapshot_id: None,
             timeout_stage: "none",
@@ -113,6 +115,19 @@ impl TurnRulesBudget {
 
     pub(crate) fn host_batches(&self) -> u8 {
         self.host_batches
+    }
+
+    pub(crate) fn remaining_host_requests(&self) -> usize {
+        usize::from(
+            self.path
+                .max_host_requests()
+                .saturating_sub(self.host_requests),
+        )
+    }
+
+    pub(crate) fn record_http_requests(&mut self, count: usize) {
+        let added = u8::try_from(count).unwrap_or(u8::MAX);
+        self.host_requests = self.host_requests.saturating_add(added);
     }
 
     pub(crate) fn pinned_snapshot_id(&self) -> Option<i64> {
@@ -165,11 +180,15 @@ impl TurnRulesBudget {
 
     pub(crate) fn can_run_host_batch(&self) -> bool {
         self.host_batches < self.path.max_host_requests()
+            && self.remaining_host_requests() > 0
             && self.remaining_for_work() >= MIN_LOOKUP_BUDGET
     }
 
     pub(crate) fn try_escalate_to_deep(&mut self) -> bool {
-        if self.path != ExecutionPath::Contextual || self.host_batches != 1 || self.model_calls != 1
+        if self.path != ExecutionPath::Contextual
+            || self.host_batches != 1
+            || self.host_requests >= ExecutionPath::Deep.max_host_requests()
+            || self.model_calls != 1
         {
             return false;
         }
@@ -191,7 +210,8 @@ impl TurnRulesBudget {
         &mut self,
         query_fingerprint: [u8; 32],
     ) -> Result<Duration, BatchSkipReason> {
-        if self.host_batches >= self.path.max_host_requests() {
+        if self.host_batches >= self.path.max_host_requests() || self.remaining_host_requests() == 0
+        {
             return Err(BatchSkipReason::HostCapReached);
         }
 
@@ -258,6 +278,7 @@ pub(crate) async fn execute_batch(
         return Ok(RetrievalOutcome::Disabled);
     }
 
+    let remaining_http = budget.remaining_host_requests();
     let fingerprint = query_fingerprint(plan);
     let timeout = budget.claim_query_batch(fingerprint)?;
     let mut effective_plan = plan.clone();
@@ -269,7 +290,18 @@ pub(crate) async fn execute_batch(
     trace.final_path = budget.path().as_str();
     trace.batches = budget.host_batches();
 
-    let outcome = client::run_lookup(&effective_plan, token_override, timeout, trace).await;
+    let requests_before = trace.primary.requests + trace.wiki.requests;
+    let outcome = client::run_lookup_with_http_cap(
+        &effective_plan,
+        token_override,
+        timeout,
+        Some(remaining_http),
+        trace,
+    )
+    .await;
+    let requests_sent =
+        (trace.primary.requests + trace.wiki.requests).saturating_sub(requests_before);
+    budget.record_http_requests(requests_sent);
     if let RetrievalOutcome::Attached { snapshot_id, .. } = &outcome {
         budget.pin_snapshot(*snapshot_id);
     }
@@ -287,11 +319,38 @@ pub(crate) async fn execute_batch(
     Ok(outcome)
 }
 
+fn append_legacy_labels(player_text: &mut String, labels: &[String]) {
+    let joined = labels.join(" ");
+    if player_text.trim().is_empty() {
+        *player_text = joined;
+        return;
+    }
+
+    *player_text = format!("{} {joined}", player_text.trim());
+}
+
 /// Shared read-only entry point for MCP `search_game_rules`.
 /// External MCP clients control their own inference and may supply a question or approved labels.
 pub(crate) async fn search_for_mcp(
+    plan: RetrievalPlan,
+    labels: Option<Vec<String>>,
+) -> RetrievalOutcome {
+    search_for_mcp_inner(plan, labels, None).await
+}
+
+#[cfg(test)]
+pub(crate) async fn search_for_mcp_with_token(
+    plan: RetrievalPlan,
+    labels: Option<Vec<String>>,
+    token_override: Option<&str>,
+) -> RetrievalOutcome {
+    search_for_mcp_inner(plan, labels, token_override).await
+}
+
+async fn search_for_mcp_inner(
     mut plan: RetrievalPlan,
     labels: Option<Vec<String>>,
+    token_override: Option<&str>,
 ) -> RetrievalOutcome {
     if !plan.settings.enabled
         || validate_api_url(&plan.settings.api_url).is_ok_and(|u| u.is_empty())
@@ -327,19 +386,29 @@ pub(crate) async fn search_for_mcp(
                 }
             }
 
-            plan.planned = Some(planner::ValidatedPlan {
-                intent: "explain".into(),
-                missing: "none".into(),
-                terms: canonical,
-                groups: Vec::new(),
-            });
-        } else if plan.player_text.trim().is_empty() {
-            plan.player_text = raw_labels.join(" ");
+            if plan.effective_poe2_mode() != PoE2RetrievalMode::Legacy {
+                plan.planned = Some(planner::ValidatedPlan {
+                    intent: "explain".into(),
+                    missing: "none".into(),
+                    terms: canonical,
+                    groups: Vec::new(),
+                });
+            } else {
+                append_legacy_labels(&mut plan.player_text, &canonical);
+            }
+        } else {
+            append_legacy_labels(&mut plan.player_text, &raw_labels);
         }
     }
 
     let mut trace = LookupTrace::new("mcp");
-    let outcome = client::run_lookup(&plan, None, DEFAULT_FAST_LOOKUP_TIMEOUT, &mut trace).await;
+    let outcome = client::run_lookup(
+        &plan,
+        token_override,
+        DEFAULT_FAST_LOOKUP_TIMEOUT,
+        &mut trace,
+    )
+    .await;
     trace.finish(&outcome);
 
     outcome
@@ -361,6 +430,7 @@ mod tests {
                 terms: terms.into_iter().map(str::to_string).collect(),
                 groups: vec![vec![0]],
             }),
+            poe2_mode: None,
             game_id: Some("poe2".into()),
             game_version: "1.0.1.2.2".into(),
             active_dlcs: Vec::new(),

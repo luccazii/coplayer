@@ -373,6 +373,7 @@ fn cancellation_during_in_flight_retrieval_aborts_before_provider_turn() {
                 expected_snapshot_id: None,
                 planning_us: None,
                 planned: None,
+                poe2_mode: None,
                 game_id: Some("victoria_3".into()),
                 game_version: "1.0".into(),
                 active_dlcs: Vec::new(),
