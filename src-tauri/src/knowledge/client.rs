@@ -117,6 +117,12 @@ struct WireFactEvidence {
     #[serde(default)]
     excluded_dlcs: Vec<String>,
     provenance_id: String,
+    #[serde(default)]
+    source_label: Option<String>,
+    #[serde(default)]
+    patch: Option<String>,
+    #[serde(default)]
+    limitations: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -126,9 +132,17 @@ struct WireNoteEvidence {
     body: String,
     provenance_id: String,
     #[serde(default)]
+    required_dlcs: Vec<String>,
+    #[serde(default)]
+    excluded_dlcs: Vec<String>,
+    #[serde(default)]
     verified_version: Option<String>,
     #[serde(default)]
     stale_dependencies: bool,
+    #[serde(default)]
+    source_label: Option<String>,
+    #[serde(default)]
+    limitations: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -144,6 +158,10 @@ struct WireRemovalNotice {
     replacement_entity_key: Option<String>,
     body: String,
     provenance_id: String,
+    #[serde(default)]
+    source_label: Option<String>,
+    #[serde(default)]
+    limitations: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -170,6 +188,7 @@ struct WireSearchResponse {
 #[derive(Clone, Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ApprovedFact {
+    pub citation_id: String,
     pub id: i64,
     pub subject: String,
     pub relation: String,
@@ -182,11 +201,18 @@ pub struct ApprovedFact {
     pub required_dlcs: Vec<String>,
     pub excluded_dlcs: Vec<String>,
     pub provenance_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub patch: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub limitations: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ApprovedNote {
+    pub citation_id: String,
     pub id: i64,
     pub topic: String,
     pub body: String,
@@ -194,11 +220,16 @@ pub struct ApprovedNote {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub verified_version: Option<String>,
     pub stale_dependencies: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub limitations: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ApprovedRemovalNotice {
+    pub citation_id: String,
     pub id: i64,
     pub entity_key: String,
     pub entity_type: String,
@@ -209,6 +240,10 @@ pub struct ApprovedRemovalNotice {
     pub replacement_entity_key: Option<String>,
     pub body: String,
     pub provenance_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_label: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub limitations: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -219,6 +254,14 @@ pub enum ComparisonGroupStatus {
     TimedOut,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ComparisonGroupMissingReason {
+    UnsupportedRule,
+    BudgetTruncated,
+    TimedOut,
+}
+
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ApprovedComparisonGroup {
@@ -226,10 +269,20 @@ pub struct ApprovedComparisonGroup {
     pub term_indices: Vec<usize>,
     pub entity_keys: Vec<String>,
     pub status: ComparisonGroupStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missing_reason: Option<ComparisonGroupMissingReason>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patch: Option<String>,
     pub fact_ids: Vec<i64>,
     pub note_ids: Vec<i64>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub removal_notice_ids: Vec<i64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub provenance_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub source_labels: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub limitations: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub missing_terms: Vec<String>,
 }
@@ -315,6 +368,13 @@ impl ApprovedEvidence {
             }
         }
 
+        let kept_provenances: std::collections::HashSet<&str> = base
+            .removal_notices
+            .iter()
+            .map(|n| n.provenance_id.as_str())
+            .chain(base.facts.iter().map(|f| f.provenance_id.as_str()))
+            .chain(base.notes.iter().map(|n| n.provenance_id.as_str()))
+            .collect();
         let offset = base.comparison_groups.len();
         for mut group in extra.comparison_groups {
             group.group_index += offset;
@@ -323,12 +383,16 @@ impl ApprovedEvidence {
             group
                 .removal_notice_ids
                 .retain(|id| seen_notices.contains(id));
+            group
+                .provenance_ids
+                .retain(|id| kept_provenances.contains(id.as_str()));
             if group.status == ComparisonGroupStatus::Complete
                 && group.fact_ids.is_empty()
                 && group.note_ids.is_empty()
                 && group.removal_notice_ids.is_empty()
             {
                 group.status = ComparisonGroupStatus::Missing;
+                group.missing_reason = Some(ComparisonGroupMissingReason::BudgetTruncated);
             }
             base.comparison_groups.push(group);
         }
@@ -1128,13 +1192,25 @@ fn approve_wiki_reference(wire: WireSearchResponse) -> Option<WikiReference> {
                     .as_deref()
                     .is_none_or(|v| v == WIKI_REFERENCE_VERSION)
         })
-        .map(|note| ApprovedNote {
-            id: note.id,
-            topic: note.topic,
-            body: note.body,
-            provenance_id: note.provenance_id,
-            verified_version: None,
-            stale_dependencies: false,
+        .map(|note| {
+            let mut limitations = sanitize_limitations(note.limitations);
+            super::citations::push_unique_limitation(
+                &mut limitations,
+                "unverified_patch_applicability",
+            );
+
+            ApprovedNote {
+                citation_id: format!("wiki:{}", note.id),
+                id: note.id,
+                topic: note.topic,
+                body: note.body,
+                provenance_id: note.provenance_id,
+                verified_version: None,
+                stale_dependencies: false,
+                source_label: clean_optional_label(note.source_label)
+                    .or_else(|| Some("Victoria 3 Wiki".into())),
+                limitations,
+            }
         })
         .filter(|note| fits_budget(note, &mut remaining_bytes))
         .take(WIKI_REFERENCE_ITEMS)
@@ -1372,6 +1448,7 @@ fn validate_and_filter_response(
         .into_iter()
         .filter(fact_is_shareable)
         .map(|fact| ApprovedFact {
+            citation_id: format!("fact:{}", fact.id),
             id: fact.id,
             subject: fact.subject_entity_key,
             relation: fact.relation,
@@ -1384,6 +1461,9 @@ fn validate_and_filter_response(
             required_dlcs: fact.required_dlcs,
             excluded_dlcs: fact.excluded_dlcs,
             provenance_id: fact.provenance_id,
+            source_label: clean_optional_label(fact.source_label),
+            patch: clean_optional_label(fact.patch).or_else(|| Some(wire_version.to_string())),
+            limitations: sanitize_limitations(fact.limitations),
         })
         .collect();
 
@@ -1400,13 +1480,23 @@ fn validate_and_filter_response(
                         .as_deref()
                         .is_none_or(|v| v == expected_note_version))
         })
-        .map(|note| ApprovedNote {
-            id: note.id,
-            topic: note.topic,
-            body: note.body,
-            provenance_id: note.provenance_id,
-            verified_version: note.verified_version.filter(|v| !v.trim().is_empty()),
-            stale_dependencies: note.stale_dependencies,
+        .map(|note| {
+            let mut limitations = sanitize_limitations(note.limitations);
+            if !note.required_dlcs.is_empty() || !note.excluded_dlcs.is_empty() {
+                super::citations::push_unique_limitation(&mut limitations, "dlc_scoped");
+            }
+
+            ApprovedNote {
+                citation_id: format!("note:{}", note.id),
+                id: note.id,
+                topic: note.topic,
+                body: note.body,
+                provenance_id: note.provenance_id,
+                verified_version: note.verified_version.filter(|v| !v.trim().is_empty()),
+                stale_dependencies: note.stale_dependencies,
+                source_label: clean_optional_label(note.source_label),
+                limitations,
+            }
         })
         .collect();
 
@@ -1414,18 +1504,26 @@ fn validate_and_filter_response(
         .removal_notices
         .into_iter()
         .filter(removal_notice_is_shareable)
-        .map(|notice| ApprovedRemovalNotice {
-            id: notice.id,
-            entity_key: notice.entity_key,
-            entity_type: notice.entity_type,
-            aliases: notice.aliases,
-            last_present_version: notice.last_present_version,
-            removed_in_version: notice.removed_in_version,
-            replacement_entity_key: notice
-                .replacement_entity_key
-                .filter(|value| !value.trim().is_empty()),
-            body: notice.body,
-            provenance_id: notice.provenance_id,
+        .map(|notice| {
+            let mut limitations = sanitize_limitations(notice.limitations);
+            super::citations::push_unique_limitation(&mut limitations, "removed_in_patch");
+
+            ApprovedRemovalNotice {
+                citation_id: format!("notice:{}", notice.id),
+                id: notice.id,
+                entity_key: notice.entity_key,
+                entity_type: notice.entity_type,
+                aliases: notice.aliases,
+                last_present_version: notice.last_present_version,
+                removed_in_version: notice.removed_in_version,
+                replacement_entity_key: notice
+                    .replacement_entity_key
+                    .filter(|value| !value.trim().is_empty()),
+                body: notice.body,
+                provenance_id: notice.provenance_id,
+                source_label: clean_optional_label(notice.source_label),
+                limitations,
+            }
         })
         .collect();
 
@@ -1543,6 +1641,24 @@ fn validate_and_filter_response(
     }
 }
 
+fn clean_optional_label(raw: Option<String>) -> Option<String> {
+    raw.map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty() && !contains_prohibited_local_path(value))
+}
+
+fn sanitize_limitations(raw: Vec<String>) -> Vec<String> {
+    let mut cleaned = Vec::new();
+    for entry in raw {
+        let trimmed = entry.trim();
+        if trimmed.is_empty() || trimmed.len() > 64 || contains_prohibited_local_path(trimmed) {
+            continue;
+        }
+        super::citations::push_unique_limitation(&mut cleaned, trimmed);
+    }
+
+    cleaned
+}
+
 fn contains_prohibited_local_path(value: &str) -> bool {
     value.contains("/Users/")
         || value.contains("/Library/")
@@ -1565,11 +1681,17 @@ fn fact_is_shareable(fact: &WireFactEvidence) -> bool {
         fact.provenance_id.as_str(),
         fact.object_entity_key.as_deref().unwrap_or_default(),
         fact.text_value.as_deref().unwrap_or_default(),
+        fact.source_label.as_deref().unwrap_or_default(),
+        fact.patch.as_deref().unwrap_or_default(),
     ];
 
     !fields
         .iter()
         .any(|field| contains_prohibited_local_path(field))
+        && !fact
+            .limitations
+            .iter()
+            .any(|item| contains_prohibited_local_path(item))
 }
 
 fn note_is_shareable(note: &WireNoteEvidence) -> bool {
@@ -1583,6 +1705,14 @@ fn note_is_shareable(note: &WireNoteEvidence) -> bool {
     !contains_prohibited_local_path(&note.topic)
         && !contains_prohibited_local_path(&note.body)
         && !contains_prohibited_local_path(&note.provenance_id)
+        && !note
+            .source_label
+            .as_deref()
+            .is_some_and(contains_prohibited_local_path)
+        && !note
+            .limitations
+            .iter()
+            .any(|item| contains_prohibited_local_path(item))
 }
 
 fn removal_notice_is_shareable(notice: &WireRemovalNotice) -> bool {
@@ -1602,6 +1732,7 @@ fn removal_notice_is_shareable(notice: &WireRemovalNotice) -> bool {
         notice.replacement_entity_key.as_deref().unwrap_or_default(),
         notice.body.as_str(),
         notice.provenance_id.as_str(),
+        notice.source_label.as_deref().unwrap_or_default(),
     ];
 
     !fields
@@ -1611,6 +1742,10 @@ fn removal_notice_is_shareable(notice: &WireRemovalNotice) -> bool {
             .aliases
             .iter()
             .any(|alias| contains_prohibited_local_path(alias))
+        && !notice
+            .limitations
+            .iter()
+            .any(|item| contains_prohibited_local_path(item))
 }
 
 fn apply_budget(

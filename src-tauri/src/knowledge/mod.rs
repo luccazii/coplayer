@@ -1,5 +1,6 @@
 //! Private knowledge base configuration, token lookup, OAuth session storage, and retrieval types.
 pub(crate) mod auth;
+pub(crate) mod citations;
 pub(crate) mod client;
 pub(crate) mod diagnostics;
 pub(crate) mod games;
@@ -128,18 +129,22 @@ pub enum RetrievalOutcome {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RetrievalRecord {
     pub status: String,
+    pub outcome: String,
     pub detail: String,
     pub snapshot_id: Option<i64>,
     pub evidence_count: u32,
+    pub sources: Vec<citations::KnowledgeSourceView>,
 }
 
 impl Default for RetrievalRecord {
     fn default() -> Self {
         Self {
             status: "not_used".into(),
+            outcome: "not_used".into(),
             detail: String::new(),
             snapshot_id: None,
             evidence_count: 0,
+            sources: Vec::new(),
         }
     }
 }

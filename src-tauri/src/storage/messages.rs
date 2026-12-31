@@ -98,6 +98,7 @@ impl Store {
                     (SELECT count(*) FROM attachments WHERE message_id=m.id),
                     a.status, a.provider, a.model, a.response, a.detail,
                     a.retrieval_status, a.retrieval_detail, a.retrieval_snapshot_id, a.retrieval_evidence_count,
+                    a.retrieval_outcome, a.citation_status, a.retrieval_sources_json, a.cited_sources_json,
                     e.author,e.kind
              FROM messages m LEFT JOIN chat_analyses a ON a.message_id=m.id
              LEFT JOIN external_messages e ON e.message_id=m.id
@@ -108,6 +109,9 @@ impl Store {
                 let analysis = row
                     .get::<_, Option<String>>(8)?
                     .map(|status| {
+                        let retrieval_sources_json: String = row.get(19)?;
+                        let cited_sources_json: String = row.get(20)?;
+
                         Ok::<_, rusqlite::Error>(ChatAnalysis {
                             status,
                             provider: row.get(9)?,
@@ -119,12 +123,16 @@ impl Store {
                             retrieval_detail: row.get(14)?,
                             retrieval_snapshot_id: row.get(15)?,
                             retrieval_evidence_count: row.get(16)?,
+                            retrieval_outcome: row.get(17)?,
+                            citation_status: row.get(18)?,
+                            retrieval_sources: decode_sources_json(&retrieval_sources_json),
+                            cited_sources: decode_sources_json(&cited_sources_json),
                         })
                     })
                     .transpose()?;
                 Ok(LocalMessage {
-                    external_author: row.get(17)?,
-                    external_kind: row.get(18)?,
+                    external_author: row.get(21)?,
+                    external_kind: row.get(22)?,
                     id: row.get(0)?,
                     campaign_id: row.get(1)?,
                     chat_id: row.get(2)?,
@@ -822,11 +830,15 @@ impl Store {
         self.connection
             .query_row(
                 "SELECT a.status, a.provider, a.model, a.response, a.detail,
-                        a.retrieval_status, a.retrieval_detail, a.retrieval_snapshot_id, a.retrieval_evidence_count
+                        a.retrieval_status, a.retrieval_detail, a.retrieval_snapshot_id, a.retrieval_evidence_count,
+                        a.retrieval_outcome, a.citation_status, a.retrieval_sources_json, a.cited_sources_json
                  FROM chat_analyses a JOIN messages m ON m.id=a.message_id
                  WHERE m.id=?1 AND m.campaign_id=?2 AND m.chat_id=?3",
                 params![message_id, campaign_id, chat_id],
                 |row| {
+                    let retrieval_sources_json: String = row.get(11)?;
+                    let cited_sources_json: String = row.get(12)?;
+
                     Ok(ChatAnalysis {
                         status: row.get(0)?,
                         provider: row.get(1)?,
@@ -838,6 +850,10 @@ impl Store {
                         retrieval_detail: row.get(6)?,
                         retrieval_snapshot_id: row.get(7)?,
                         retrieval_evidence_count: row.get(8)?,
+                        retrieval_outcome: row.get(9)?,
+                        citation_status: row.get(10)?,
+                        retrieval_sources: decode_sources_json(&retrieval_sources_json),
+                        cited_sources: decode_sources_json(&cited_sources_json),
                     })
                 },
             )
@@ -851,17 +867,43 @@ impl Store {
         message_id: &str,
         record: &RetrievalRecord,
     ) -> Result<(), String> {
+        let outcome = if record.outcome.is_empty() {
+            match record.status.as_str() {
+                "attached" => "attached",
+                "disabled" => "disabled",
+                "fallback" => "unavailable",
+                _ => "not_used",
+            }
+        } else {
+            record.outcome.as_str()
+        };
+        let citation_status = if outcome == "attached" {
+            "pending"
+        } else {
+            "not_applicable"
+        };
+        let sources_json = serde_json::to_string(&record.sources).unwrap_or_else(|_| "[]".into());
+
         self.connection
             .execute(
                 "UPDATE chat_analyses
-                 SET retrieval_status=?2, retrieval_detail=?3, retrieval_snapshot_id=?4, retrieval_evidence_count=?5
+                 SET retrieval_status=?2,
+                     retrieval_outcome=?3,
+                     retrieval_detail=?4,
+                     retrieval_snapshot_id=?5,
+                     retrieval_evidence_count=?6,
+                     retrieval_sources_json=?7,
+                     citation_status=?8
                  WHERE message_id=?1 AND status='pending'",
                 params![
                     message_id,
                     record.status,
+                    outcome,
                     record.detail,
                     record.snapshot_id,
-                    record.evidence_count
+                    record.evidence_count,
+                    sources_json,
+                    citation_status,
                 ],
             )
             .map_err(failure)?;
@@ -869,6 +911,7 @@ impl Store {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) fn finish_chat_analysis(
         &self,
         message_id: &str,
@@ -876,12 +919,49 @@ impl Store {
         response: &str,
         detail: &str,
     ) -> Result<(), String> {
+        self.finish_chat_analysis_with_citations(
+            message_id,
+            status,
+            response,
+            detail,
+            "not_applicable",
+            &[],
+        )
+    }
+
+    pub(crate) fn finish_chat_analysis_with_citations(
+        &self,
+        message_id: &str,
+        status: &str,
+        response: &str,
+        detail: &str,
+        citation_status: &str,
+        cited_sources: &[crate::knowledge::citations::KnowledgeSourceView],
+    ) -> Result<(), String> {
+        let valid_status = match citation_status {
+            "not_applicable" | "pending" | "verified" | "none_cited" | "unverified" => {
+                citation_status
+            }
+            _ => "not_applicable",
+        };
+        let cited_json = serde_json::to_string(cited_sources).unwrap_or_else(|_| "[]".into());
+
         self.connection
             .execute(
-                "UPDATE chat_analyses SET status=?2, response=?3, detail=?4 WHERE message_id=?1 AND status='pending'",
-                params![message_id, status, response, detail],
+                "UPDATE chat_analyses
+                 SET status=?2, response=?3, detail=?4, citation_status=?5, cited_sources_json=?6
+                 WHERE message_id=?1 AND status='pending'",
+                params![
+                    message_id,
+                    status,
+                    response,
+                    detail,
+                    valid_status,
+                    cited_json
+                ],
             )
             .map_err(failure)?;
+
         Ok(())
     }
 
@@ -919,4 +999,8 @@ fn validate_submission_input(input: &SubmitMessage) -> Result<&str, String> {
 
 fn same_ids(rows: &[(Attachment, String)], ids: &[String]) -> bool {
     rows.len() == ids.len() && rows.iter().all(|(item, _)| ids.contains(&item.id))
+}
+
+fn decode_sources_json(raw: &str) -> Vec<crate::knowledge::citations::KnowledgeSourceView> {
+    serde_json::from_str(raw).unwrap_or_default()
 }

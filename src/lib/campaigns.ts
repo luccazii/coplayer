@@ -175,6 +175,31 @@ export interface LocalMessage {
   analysis: ChatAnalysis | null;
 }
 
+export type RetrievalOutcome =
+  | "not_used"
+  | "disabled"
+  | "attached"
+  | "no_results"
+  | "unavailable";
+
+export type CitationStatus =
+  | "not_applicable"
+  | "pending"
+  | "verified"
+  | "none_cited"
+  | "unverified";
+
+export interface KnowledgeSourceView {
+  citationId: string;
+  kind: string;
+  label: string;
+  sourceLabel: string;
+  provenanceId: string;
+  patch?: string | null;
+  limitations?: string[];
+  staleDependencies?: boolean;
+}
+
 export interface ChatAnalysis {
   status: "pending" | "starting" | "running" | "cancelling" | "completed" | "cancelled" | "failed";
   provider?: ActiveProviderKind;
@@ -183,9 +208,13 @@ export interface ChatAnalysis {
   reasoning?: string;
   detail: string;
   retrievalStatus?: "not_used" | "disabled" | "attached" | "fallback";
+  retrievalOutcome?: RetrievalOutcome;
+  citationStatus?: CitationStatus;
   retrievalDetail?: string;
   retrievalSnapshotId?: number | null;
   retrievalEvidenceCount?: number;
+  retrievalSources?: KnowledgeSourceView[];
+  citedSources?: KnowledgeSourceView[];
 }
 
 export interface ChatCaptureEvent {

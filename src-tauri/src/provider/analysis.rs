@@ -708,31 +708,41 @@ pub(super) async fn resolve_retrieval_with_token(
             snapshot_id,
             evidence_count,
             detail,
-        } => (
-            Some(*evidence),
-            RetrievalRecord {
-                status: "attached".into(),
-                detail,
-                snapshot_id: Some(snapshot_id),
-                evidence_count,
-            },
-        ),
+        } => {
+            let sources = knowledge::citations::sources_from_evidence(&evidence);
+
+            (
+                Some(*evidence),
+                RetrievalRecord {
+                    status: "attached".into(),
+                    outcome: "attached".into(),
+                    detail,
+                    snapshot_id: Some(snapshot_id),
+                    evidence_count,
+                    sources,
+                },
+            )
+        }
         RetrievalOutcome::Fallback { reason } => (
             None,
             RetrievalRecord {
                 status: "fallback".into(),
+                outcome: "unavailable".into(),
                 detail: reason,
                 snapshot_id: None,
                 evidence_count: 0,
+                sources: Vec::new(),
             },
         ),
         RetrievalOutcome::Disabled => (
             None,
             RetrievalRecord {
                 status: "disabled".into(),
+                outcome: "disabled".into(),
                 detail: String::new(),
                 snapshot_id: None,
                 evidence_count: 0,
+                sources: Vec::new(),
             },
         ),
     };
@@ -759,9 +769,17 @@ pub(super) async fn resolve_retrieval_with_token(
         }
 
         analysis.retrieval_status = record.status.clone();
+        analysis.retrieval_outcome = record.outcome.clone();
         analysis.retrieval_detail = record.detail.clone();
         analysis.retrieval_snapshot_id = record.snapshot_id;
         analysis.retrieval_evidence_count = record.evidence_count;
+        analysis.retrieval_sources = record.sources.clone();
+        analysis.citation_status = if record.outcome == "attached" {
+            "pending".into()
+        } else {
+            "not_applicable".into()
+        };
+        analysis.cited_sources.clear();
     }
 
     if let Some(callback) = job.on_retrieval.take() {

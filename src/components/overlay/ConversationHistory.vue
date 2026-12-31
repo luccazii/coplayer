@@ -13,6 +13,7 @@ import MarkdownContent from "../markdown/MarkdownContent.vue";
 import ChatConfirmationList from "./ChatConfirmationList.vue";
 import ChatOpenQuestionList, { type OpenQuestionSubmission } from "./ChatOpenQuestionList.vue";
 import OverlayIcons from "./OverlayIcons.vue";
+import KnowledgeSourcesDisclosure from "./KnowledgeSourcesDisclosure.vue";
 import Poe2CompareSnapshot from "./Poe2CompareSnapshot.vue";
 import ReasoningDisclosure from "./ReasoningDisclosure.vue";
 import { analysisActive, analysisStatusLabel, analysisThinking } from "../../lib/analysis";
@@ -213,13 +214,10 @@ watch(
               {{ t("common.cancel") }}
             </button>
           </div>
-          <p
-            v-if="message.analysis.retrievalDetail?.trim()"
-            class="retrieval-meta"
-            :class="{ attached: message.analysis.retrievalStatus === 'attached' }"
-          >
-            {{ message.analysis.retrievalDetail }}
-          </p>
+          <KnowledgeSourcesDisclosure
+            :analysis="message.analysis"
+            variant="history"
+          />
           <p
             v-if="message.analysis.text && message.analysis.status !== 'completed'"
             class="partial-tag"
@@ -463,14 +461,6 @@ watch(
   margin: 0 0 4px;
   font-size: 11px;
   color: #fbbf24;
-}
-.retrieval-meta {
-  margin: 0 0 6px;
-  font-size: 11px;
-  color: #9fb0b8;
-}
-.retrieval-meta.attached {
-  color: #7dd3fc;
 }
 .assistant-body {
   color: #e6eef2;

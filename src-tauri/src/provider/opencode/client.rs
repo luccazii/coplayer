@@ -26,9 +26,10 @@ fn structured_json_output_appendix(locale: crate::i18n::Locale) -> String {
         "\
 Output format requirement (mandatory):
 Return ONLY a single raw JSON object without markdown code fences or prose outside the JSON.
-The JSON object must have exactly these top-level keys, emitted in this exact order (\"schemaVersion\", then \"reply\", then \"proposals\") so \"reply\" streams as early as possible:
+The JSON object must have exactly these top-level keys, emitted in this exact order (\"schemaVersion\", then \"reply\", then \"citations\", then \"proposals\") so \"reply\" streams as early as possible:
 - \"schemaVersion\": 1
-- \"reply\": string (your full {reply_language} advisory response in Markdown)
+- \"reply\": string (your full {reply_language} advisory response in Markdown; do not print raw bracketed citation IDs like [note:1] in the prose)
+- \"citations\": array of exact `citationId` strings from `knowledgeBaseEvidence` that were actually used in your answer (empty [] if none were used or no evidence was attached)
 - \"proposals\": array of campaign memory proposal objects (may be empty []).
 Each proposal object in \"proposals\" must include:
 \"concept\" (\"country\"|\"in_game_date\"|\"objective\"|\"priority_order\"|\"goal_target\"|\"decision\"|\"open_question\"|\"indicator\"), \
@@ -561,6 +562,7 @@ async fn cancel_and_finish(state: &ProviderState, epoch: u64, message: &str) {
         .filter(|analysis| analysis.active())
     {
         analysis.structured_outcome = None;
+        analysis.clear_pending_citations();
         analysis.status = "cancelled".into();
         analysis.message = message.into();
     }
@@ -883,6 +885,7 @@ pub(crate) async fn analyze_opencode_inner(
 
     if analysis.cancel_requested {
         analysis.structured_outcome = None;
+        analysis.clear_pending_citations();
         analysis.status = "cancelled".into();
         analysis.message = "Análise interrompida; conteúdo parcial não é uma conclusão.".into();
         inner.finish_analysis();
@@ -897,16 +900,37 @@ pub(crate) async fn analyze_opencode_inner(
     }
 
     match parse_structured_output(&analysis.raw_text) {
-        StructuredParseOutcome::Valid { reply, proposals } => {
+        StructuredParseOutcome::Valid {
+            reply,
+            citations,
+            citations_malformed,
+            proposals,
+        } => {
             analysis.text = reply.clone();
-            analysis.structured_outcome = Some(StructuredParseOutcome::Valid { reply, proposals });
+            analysis.finalize_citations(&citations, citations_malformed);
+            analysis.structured_outcome = Some(StructuredParseOutcome::Valid {
+                reply,
+                citations,
+                citations_malformed,
+                proposals,
+            });
             analysis.status = "completed".into();
             analysis.message = "Resposta concluída pela assinatura OpenCode Go.".into();
         }
-        StructuredParseOutcome::MalformedProposals { reply, reason } => {
+        StructuredParseOutcome::MalformedProposals {
+            reply,
+            citations,
+            citations_malformed,
+            reason,
+        } => {
             analysis.text = reply.clone();
-            analysis.structured_outcome =
-                Some(StructuredParseOutcome::MalformedProposals { reply, reason });
+            analysis.finalize_citations(&citations, citations_malformed);
+            analysis.structured_outcome = Some(StructuredParseOutcome::MalformedProposals {
+                reply,
+                citations,
+                citations_malformed,
+                reason,
+            });
             analysis.status = "completed".into();
             analysis.message = "Resposta concluída pela assinatura OpenCode Go. Memória da campanha mantida sem alterações (propostas inválidas descartadas).".into();
         }

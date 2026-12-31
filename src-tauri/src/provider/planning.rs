@@ -269,9 +269,11 @@ where
     if !plan_snapshot.settings.enabled || plan_snapshot.settings.api_url.trim().is_empty() {
         let record = RetrievalRecord {
             status: "disabled".into(),
+            outcome: "disabled".into(),
             detail: String::new(),
             snapshot_id: None,
             evidence_count: 0,
+            sources: Vec::new(),
         };
         return finish_retrieval_status(state, epoch, job, None, record).await;
     }
@@ -347,13 +349,16 @@ where
 
     let outcome = match first_batch {
         Ok(outcome) => outcome,
-        Err(_) => RetrievalOutcome::Fallback {
-            reason: crate::i18n::pick(
-                "Skipped knowledge lookup due to remaining turn time budget.",
-                "Consulta à base ignorada para preservar o tempo de resposta.",
-            )
-            .into(),
-        },
+        Err(_) => {
+            trace.status = crate::knowledge::diagnostics::LookupStatus::Timeout;
+            RetrievalOutcome::Fallback {
+                reason: crate::i18n::pick(
+                    "Skipped knowledge lookup due to remaining turn time budget.",
+                    "Consulta à base ignorada para preservar o tempo de resposta.",
+                )
+                .into(),
+            }
+        }
     };
 
     let mut final_outcome = outcome;
@@ -368,8 +373,16 @@ where
             .versioned
             .as_ref()
             .is_some_and(|v| v.incomplete);
+        let has_missing_groups = primary_evidence.versioned.as_ref().is_some_and(|v| {
+            v.comparison_groups
+                .iter()
+                .any(|g| g.status == crate::knowledge::client::ComparisonGroupStatus::Missing)
+        });
         if primary_incomplete {
-            job.instructions.push_str("\nSome comparison options timed out in the knowledge base. Answer using only verified partial evidence and explicitly note which options are unavailable.");
+            job.instructions.push_str("\nSome comparison options timed out in the knowledge base (status: timed_out). Distinguish timed-out options from unsupported rules, answer using only verified partial evidence, and explicitly note which options could not be loaded.");
+        }
+        if has_missing_groups {
+            job.instructions.push_str("\nSome comparison options lack supported rules or exceeded the evidence budget (status: missing; check missingReason). Leave unsupported claims out and attribute visible labels to the screenshot only.");
         }
 
         let mut merged_evidence = *primary_evidence;
@@ -465,31 +478,41 @@ where
             snapshot_id,
             evidence_count,
             detail,
-        } => (
-            Some(*evidence),
-            RetrievalRecord {
-                status: "attached".into(),
-                detail,
-                snapshot_id: Some(snapshot_id),
-                evidence_count,
-            },
-        ),
+        } => {
+            let sources = crate::knowledge::citations::sources_from_evidence(&evidence);
+
+            (
+                Some(*evidence),
+                RetrievalRecord {
+                    status: "attached".into(),
+                    outcome: "attached".into(),
+                    detail,
+                    snapshot_id: Some(snapshot_id),
+                    evidence_count,
+                    sources,
+                },
+            )
+        }
         RetrievalOutcome::Fallback { reason } => (
             None,
             RetrievalRecord {
                 status: "fallback".into(),
+                outcome: trace.status.retrieval_outcome_kind().into(),
                 detail: reason,
                 snapshot_id: None,
                 evidence_count: 0,
+                sources: Vec::new(),
             },
         ),
         RetrievalOutcome::Disabled => (
             None,
             RetrievalRecord {
                 status: "disabled".into(),
+                outcome: "disabled".into(),
                 detail: String::new(),
                 snapshot_id: None,
                 evidence_count: 0,
+                sources: Vec::new(),
             },
         ),
     };
@@ -615,9 +638,17 @@ async fn finish_retrieval_status(
         }
 
         analysis.retrieval_status = record.status.clone();
+        analysis.retrieval_outcome = record.outcome.clone();
         analysis.retrieval_detail = record.detail.clone();
         analysis.retrieval_snapshot_id = record.snapshot_id;
         analysis.retrieval_evidence_count = record.evidence_count;
+        analysis.retrieval_sources = record.sources.clone();
+        analysis.citation_status = if record.outcome == "attached" {
+            "pending".into()
+        } else {
+            "not_applicable".into()
+        };
+        analysis.cited_sources.clear();
     }
 
     if let Some(callback) = job.on_retrieval.take() {

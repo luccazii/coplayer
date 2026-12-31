@@ -1794,3 +1794,103 @@ async fn milestone_b_orchestration_enforces_contextual_deep_and_timeout_bounds()
     assert_eq!(versioned.notes.len(), 2);
     assert_eq!(versioned.comparison_groups.len(), 2);
 }
+
+#[tokio::test]
+async fn opencode_verifies_citations_separately_and_never_infers_from_attachment() {
+    use crate::knowledge::citations::KnowledgeSourceView;
+
+    for (raw_citations, expected_status, expected_cited_count) in [
+        (json!(["note:10", "fact:999"]), "verified", 1usize),
+        (json!([]), "none_cited", 0usize),
+        (json!(["fact:999"]), "unverified", 0usize),
+    ] {
+        let dir = TempDir::new("opencode-citations");
+        let (request, _, _) = sample_request(&dir);
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let _ = read_http_request(&mut stream).await;
+
+            let full_json = json!({
+                "schemaVersion": 1,
+                "reply": "Comparação baseada apenas no que foi verificado.",
+                "citations": raw_citations,
+                "proposals": []
+            })
+            .to_string();
+
+            let sse = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n\
+                 data: {}\n\n\
+                 data: {}\n\n\
+                 data: [DONE]\n\n",
+                json!({"choices":[{"delta":{"content": full_json}}]}),
+                json!({"choices":[{"delta":{},"finish_reason":"stop"}]}),
+            );
+            stream.write_all(sse.as_bytes()).await.unwrap();
+        });
+
+        let state = ProviderState::default();
+        let mut job = AnalysisJob {
+            request_id: "msg-2".into(),
+            input: AnalysisInput::Structured {
+                request: Box::new(request),
+                output_schema: structured_analysis_schema(),
+                image_count: 2,
+            },
+            instructions: "System rules.".into(),
+            retrieval: None,
+            on_retrieval: None,
+            completion: None,
+        };
+
+        {
+            let mut inner = state.inner.lock().await;
+            inner.status.analysis = Some(Analysis {
+                request_id: "msg-2".into(),
+                status: "starting".into(),
+                model: "kimi-k2.5".into(),
+                backend: ActiveProviderKind::OpencodeGo,
+                scoped_to_chat: true,
+                structured: true,
+                retrieval_status: "attached".into(),
+                retrieval_outcome: "attached".into(),
+                citation_status: "pending".into(),
+                retrieval_sources: vec![KnowledgeSourceView {
+                    citation_id: "note:10".into(),
+                    kind: "note".into(),
+                    label: "atlas".into(),
+                    source_label: "RePoE export".into(),
+                    provenance_id: "prov:atlas:10".into(),
+                    patch: Some("1.0.1.2.2".into()),
+                    limitations: vec!["partial_export_only".into()],
+                    stale_dependencies: false,
+                }],
+                ..Analysis::default()
+            });
+        }
+
+        let spec = OpenCodeModelSpec {
+            id: "kimi-k2.5".into(),
+            name: "Kimi".into(),
+            protocol: OpenCodeProtocol::ChatCompletions,
+            endpoint_url: format!("http://{addr}/openai/v1/chat/completions"),
+            context_limit: Some(128_000),
+            output_limit: Some(8_192),
+        };
+
+        analyze_opencode_inner(&state, 0, &mut job, &spec, "oc_sk_cite", true)
+            .await
+            .unwrap();
+        server.await.unwrap();
+
+        let inner = state.inner.lock().await;
+        let analysis = inner.status.analysis.as_ref().unwrap();
+        assert_eq!(analysis.status, "completed");
+        assert_eq!(analysis.retrieval_outcome, "attached");
+        assert_eq!(analysis.citation_status, expected_status);
+        assert_eq!(analysis.cited_sources.len(), expected_cited_count);
+    }
+}
