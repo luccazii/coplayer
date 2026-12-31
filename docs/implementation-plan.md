@@ -2,6 +2,10 @@
 
 Planejamento aprovado em 2026-11-07. Subfases **0.1–0.3 concluídas**; 0.3 aceita pelo jogador no escopo de janela comum, com limitações registradas. **0.5 concluída no macOS**; **0.4 retomada, em andamento**, para preparar e avaliar o pacote no Legion Go S com SteamOS. **1.1 concluída**, com campanhas, configuração de origem e rascunhos por chat persistentes; **1.2 concluída no escopo sintético acordado**, com captura/composição e persistência verificadas no aplicativo nativo; regressão no Victoria 3 pendente. **1.3 em andamento no macOS**, para integrar o envio pela assinatura ao chat da campanha. Este documento organiza entregas; as regras de produto continuam em [Produto e MVP](product-decisions.md) e seus testes em [Aceitação](acceptance-criteria.md).
 
+## Game integration baseline
+
+The [eight-phase integration plan](game-integration/README.md) uses Victoria 3 as the reference and Big Ambitions to validate the shared architecture across Coplayer and its optional knowledge service. The checklists track future work independently of existing acceptance results.
+
 ## Campaign memory implementation phases
 
 The [six-phase campaign memory plan](campaign-memory/README.md) covers recent exchanges, historical screenshots, structured analysis, local persistence, selective retrieval and the campaign panel. The orchestrator decides when validation is needed and may group checks across phases. No per-phase validation run is required. Existing subphase status and acceptance evidence remain unchanged.
